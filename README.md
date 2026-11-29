@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ```toml
 [dependencies]
-oxirush-utils = { version = "0.3", features = ["tree", "fields"] }
+oxirush-utils = { version = "0.4", features = ["tree", "fields"] }
 # for the examples of this page
 serde_json = "1"
 serde_norway = "0.9"
