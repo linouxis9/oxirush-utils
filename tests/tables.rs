@@ -23,6 +23,7 @@
 use oxirush_utils::fields::Path;
 use oxirush_utils::tables::{
     self, Checking, Missing, Placed, Placing, Protocol, Raw, Row, Scope, Table, TableFinding,
+    WrongMessage,
 };
 
 /// A protocol of one-octet keys, whose IEs are a key, a length and octets.
@@ -316,6 +317,7 @@ fn a_missing_row_is_named_with_its_table() {
         scope: "Create Session Request",
         id: "7.2.1-1",
         row: "RAT Type",
+        mandatory: true,
     };
     assert_eq!(
         missing.to_string(),
@@ -325,9 +327,42 @@ fn a_missing_row_is_named_with_its_table() {
         scope: "PFCP Version Not Supported Response",
         id: "7.4.4.7",
         row: "Cause",
+        mandatory: true,
     };
     assert_eq!(
         missing.to_string(),
         "the mandatory Cause of the PFCP Version Not Supported Response (§7.4.4.7) is missing"
+    );
+    // A row of another presence, which a reader requires
+    let missing = Missing {
+        scope: "Create Session Response",
+        id: "7.2.2-1",
+        row: "PAA",
+        mandatory: false,
+    };
+    assert_eq!(
+        missing.to_string(),
+        "the PAA of the Create Session Response (Table 7.2.2-1) is missing"
+    );
+}
+
+/// The error of a message of another type than the one asked for names both.
+#[test]
+fn a_wrong_message_names_both() {
+    let wrong = WrongMessage {
+        expected: "Create Session Response",
+        found: Some("Echo Request"),
+    };
+    assert_eq!(
+        wrong.to_string(),
+        "the message is the Echo Request, not the Create Session Response"
+    );
+    let wrong = WrongMessage {
+        expected: "Create Session Response",
+        found: None,
+    };
+    assert_eq!(
+        wrong.to_string(),
+        "the message is of no table, not the Create Session Response"
     );
 }

@@ -283,6 +283,8 @@ macro_rules! bits {
             }
         }
 
+        $crate::bits!(@read $ty $( [$field { $crate::bits!(@type $width [$($kind)? $(+ $octet2 $low2 $width2)?]) }] )*);
+
         impl $ty {
             /// The first field whose value is wider than its bits: encode() refuses it.
             #[allow(unused_comparisons)]
@@ -382,6 +384,25 @@ macro_rules! bits {
     // A field of one bit is a flag; of a few, a number or a value of its table (`as`); of
     // two parts (`+`), a number whose high bits are in the first and low bits in the second.
     (@type $width:tt [+ $octet2:literal $low2:literal $width2:tt]) => { u16 };
+    // A value of one field reads as that field; one of several, as itself.
+    (@read $ty:ident [$field:ident { $($t:tt)* }]) => {
+        impl $crate::fields::Read for $ty {
+            type Value<'a> = $($t)*;
+            #[inline]
+            fn read(&self) -> Self::Value<'_> {
+                self.$field
+            }
+        }
+    };
+    (@read $ty:ident $($fields:tt)*) => {
+        impl $crate::fields::Read for $ty {
+            type Value<'a> = &'a $ty;
+            #[inline]
+            fn read(&self) -> &$ty {
+                self
+            }
+        }
+    };
     // What its tree takes: a flag, a number of its bits or a name of its table.
     (@takes $width:tt [+ $octet2:literal $low2:literal $width2:tt]) => {
         &$crate::tree::Takes::Number((1 << ($width + $width2)) - 1)
@@ -469,6 +490,21 @@ macro_rules! bits {
     };
 }
 
+/// The [`Read`](crate::fields::Read) of values written by hand, which read as themselves:
+/// the accessor of their row gives the value.
+#[macro_export]
+macro_rules! reads_itself {
+    ($($ty:ty),* $(,)?) => {$(
+        impl $crate::fields::Read for $ty {
+            type Value<'a> = &'a $ty;
+            #[inline]
+            fn read(&self) -> &$ty {
+                self
+            }
+        }
+    )*};
+}
+
 /// A value of a layout of its clause: fields that are always there, then an octet of
 /// flags and fields each present when its condition over the flags holds, then the octets
 /// that a later release adds ("present only if explicitly specified"), which the value
@@ -495,7 +531,7 @@ macro_rules! bits {
 macro_rules! layout {
     ([$codec:path, $rules_trait:path, $ie_type:path, $deviation:ty, $error:ty, $error_of:path] $(
         $(#[$meta:meta])*
-        pub struct $ty:ident $clause:literal $(part $part:literal)? {
+        pub struct $ty:ident $clause:literal $(part $part:literal)? $(read $read:ident : $read_ty:ty)? {
             $( fields { $( $head:ident $head_name:literal : $hkind:ty ),* $(,)? } )?
             $(
                 flags($fk:ty) { $( $flag:ident $flag_name:literal : $bit:literal $(/ $width:literal $(as $fkind:ident)?)? ),* $(,)? }
@@ -528,6 +564,8 @@ macro_rules! layout {
             /// ignores, `"unknown octets"` in a tree.
             pub extra: $crate::fields::Octets,
         }
+
+        $crate::layout!(@read $ty [$($read $read_ty)?]);
 
         impl $ty {
             /// Its name in an error and in a refusal of its tree: that of its IE type, or
@@ -815,6 +853,26 @@ macro_rules! layout {
         }
     )*};
     (@spare $fk:ty) => { "Spare" };
+    // A value that names one of its fields reads as it, of a type that is Copy; another,
+    // as itself.
+    (@read $ty:ident []) => {
+        impl $crate::fields::Read for $ty {
+            type Value<'a> = &'a $ty;
+            #[inline]
+            fn read(&self) -> &$ty {
+                self
+            }
+        }
+    };
+    (@read $ty:ident [$field:ident $t:ty]) => {
+        impl $crate::fields::Read for $ty {
+            type Value<'a> = $t;
+            #[inline]
+            fn read(&self) -> $t {
+                self.$field
+            }
+        }
+    };
     (@named $ie_type:path, [] $ty:ident) => { <$ty as $ie_type>::TYPE_NAME };
     (@named $ie_type:path, [$part:literal] $ty:ident) => { $part };
     // A part of a value, which no IE is: a field of that value after its length of two

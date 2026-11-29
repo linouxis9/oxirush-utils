@@ -115,6 +115,14 @@ macro_rules! table {
             )*],
         };
 
+        impl $crate::fields::Read for $ty {
+            type Value<'a> = &'a $ty;
+            #[inline]
+            fn read(&self) -> &$ty {
+                self
+            }
+        }
+
         impl $ty {
             /// The table of the scope.
             pub fn table() -> &'static crate::$tm::Table {
@@ -544,32 +552,42 @@ macro_rules! table {
             }
         }
     };
-    // The accessor of a mandatory row, which a received scope may lack: its value, or the
-    // values of a list, or `Missing` of the row.
-    (@required M [] $tm:ident $vty:ident $row:literal $field:ident) => {
-        #[doc = concat!("The mandatory ", $row, " IE: `Missing` where the scope lacks it, as a received one may.")]
-        pub fn $field(&self) -> Result<&$vty, $crate::tables::Missing> {
-            crate::$tm::FieldValues::<$vty>::first(&self.$field).ok_or($crate::tables::Missing {
-                scope: <Self as $crate::tables::Scope>::table().name,
-                id: <Self as $crate::tables::Scope>::table().id,
-                row: $row,
-            })
+    // The accessor of a row, which a received scope may lack: the value of its IE (that of
+    // its one field, or the IE), or the IEs of a list, or `Missing` of the row.
+    (@required $p:ident [] $tm:ident $vty:ident $row:literal $field:ident) => {
+        #[doc = concat!("The ", $row, " IE, or its value where it has one field: `Missing` where the scope lacks it. The field `", stringify!($field), "` is the IE where it may be absent.")]
+        #[inline]
+        pub fn $field(&self) -> Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
+            match crate::$tm::FieldValues::<$vty>::first(&self.$field) {
+                Some(value) => Ok($crate::fields::Read::read(value)),
+                None => Err($crate::table!(@missing $p $row)),
+            }
         }
     };
-    (@required M [* $($max:literal)?] $tm:ident $vty:ident $row:literal $field:ident) => {
-        #[doc = concat!("The mandatory ", $row, " IEs, one at least: `Missing` where the scope has none, as a received one may.")]
+    (@required $p:ident [* $($max:literal)?] $tm:ident $vty:ident $row:literal $field:ident) => {
+        #[doc = concat!("The ", $row, " IEs, one at least: `Missing` where the scope has none. The field `", stringify!($field), "` is the list, which may be empty.")]
+        #[inline]
         pub fn $field(&self) -> Result<&[$vty], $crate::tables::Missing> {
             match crate::$tm::FieldValues::<$vty>::values(&self.$field) {
-                [] => Err($crate::tables::Missing {
-                    scope: <Self as $crate::tables::Scope>::table().name,
-                    id: <Self as $crate::tables::Scope>::table().id,
-                    row: $row,
-                }),
+                [] => Err($crate::table!(@missing $p $row)),
                 values => Ok(values),
             }
         }
     };
-    (@required $p:ident $repeat:tt $tm:ident $vty:ident $row:literal $field:ident) => {};
+    (@missing M $row:literal) => {
+        $crate::table!(@missing_of true $row)
+    };
+    (@missing $p:ident $row:literal) => {
+        $crate::table!(@missing_of false $row)
+    };
+    (@missing_of $mandatory:literal $row:literal) => {
+        $crate::tables::Missing {
+            scope: <Self as $crate::tables::Scope>::table().name,
+            id: <Self as $crate::tables::Scope>::table().id,
+            row: $row,
+            mandatory: $mandatory,
+        }
+    };
     // The setter of a row in place: of a row there once, `set_`, which gives it its value;
     // of a list, `push_`, which adds one at its end.
     (@setter [] $tm:ident $vty:ident $row:literal $set:ident $push:ident $field:ident) => {
@@ -785,6 +803,30 @@ macro_rules! messages {
                 }
             }
         )*
+
+        impl crate::$mm::Message {
+            $(
+                #[doc = concat!("The ", stringify!($ty), " that the message is, or `WrongMessage`, which names both: `match` on its `body` dispatches on the type.")]
+                #[inline]
+                pub fn [<as_ $ty:snake>](&self) -> Result<&crate::$rm::$ty, $crate::tables::WrongMessage> {
+                    let found = self.body.name();
+                    self.body.[<as_ $ty:snake>]().ok_or($crate::tables::WrongMessage {
+                        expected: <crate::$rm::$ty as $crate::tables::Scope>::table().name,
+                        found,
+                    })
+                }
+
+                #[doc = concat!("The ", stringify!($ty), " that the message is, to change in place, or `WrongMessage`.")]
+                #[inline]
+                pub fn [<as_ $ty:snake _mut>](&mut self) -> Result<&mut crate::$rm::$ty, $crate::tables::WrongMessage> {
+                    let found = self.body.name();
+                    self.body.[<as_ $ty:snake _mut>]().ok_or($crate::tables::WrongMessage {
+                        expected: <crate::$rm::$ty as $crate::tables::Scope>::table().name,
+                        found,
+                    })
+                }
+            )*
+        }
 
         impl Body {
             $(

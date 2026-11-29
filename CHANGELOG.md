@@ -2,6 +2,24 @@
 
 All notable changes to `oxirush-utils` are recorded here.
 
+## 0.5.0 - unreleased
+
+### Added
+
+- `fields::Read`: what the accessor of a row gives of its IE. `bits!` writes it for each
+  value, `layout!` for each value and, with `read FIELD: TYPE`, as that field, `table!`
+  for each scope, and `reads_itself!` for a value written by hand.
+- `tables::WrongMessage`, and `as_<message>()` and `as_<message>_mut()` of the message
+  that `messages!` writes beside its body: the message of a type, or `WrongMessage`,
+  which names the type asked for and the type of the message.
+
+### Changed
+
+- Breaking: every row of a scope that `table!` writes has an accessor named as its field,
+  not only the mandatory ones, and the accessor of a row there once gives what `Read`
+  gives: the value of an IE of one field (a `CauseValue`, a number), or the IE.
+- Breaking: `Missing` has `mandatory`, and says "the mandatory" only of a mandatory row.
+
 ## 0.4.0 - 2026-11-29
 
 ### Added

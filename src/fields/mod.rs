@@ -40,6 +40,18 @@ mod octets;
 pub use kinds::*;
 pub use octets::{Octets, together};
 
+/// What the accessor of a row gives of its IE: the value of an IE of one field, as the
+/// number of a Recovery or the value of a Cause, and the IE itself otherwise.
+/// [`layout!`](crate::layout), [`bits!`](crate::bits) and [`table!`](crate::table) write it.
+pub trait Read {
+    /// What the accessor gives.
+    type Value<'a>
+    where
+        Self: 'a;
+    /// The value of the IE, or the IE.
+    fn read(&self) -> Self::Value<'_>;
+}
+
 /// The octets of a value that [`bits!`](crate::bits) reads and writes its fields in, over
 /// the value itself: an octet, or [`Octets`].
 pub trait Storage {

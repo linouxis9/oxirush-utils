@@ -455,6 +455,8 @@ pub struct Missing {
     pub id: &'static str,
     /// The name of the row.
     pub row: &'static str,
+    /// Whether the table has the row mandatory.
+    pub mandatory: bool,
 }
 
 impl core::fmt::Display for Missing {
@@ -464,15 +466,37 @@ impl core::fmt::Display for Missing {
         } else {
             "§"
         };
+        let mandatory = if self.mandatory { "mandatory " } else { "" };
         write!(
             f,
-            "the mandatory {} of the {} ({what}{}) is missing",
+            "the {mandatory}{} of the {} ({what}{}) is missing",
             self.row, self.scope, self.id
         )
     }
 }
 
 impl core::error::Error for Missing {}
+
+/// A message of another type than the one that a reader asks for, as the accessor of a
+/// message that [`messages!`](crate::messages) writes gives it: the names of both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WrongMessage {
+    /// The name of the message asked for.
+    pub expected: &'static str,
+    /// The name of the message, or `None` for a type that the tables do not have.
+    pub found: Option<&'static str>,
+}
+
+impl core::fmt::Display for WrongMessage {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.found {
+            Some(found) => write!(f, "the message is the {found}, not the {}", self.expected),
+            None => write!(f, "the message is of no table, not the {}", self.expected),
+        }
+    }
+}
+
+impl core::error::Error for WrongMessage {}
 
 /// The key of an IE of a scope's protocol.
 type Key<S> = <<S as Scope>::P as Protocol>::Key;
