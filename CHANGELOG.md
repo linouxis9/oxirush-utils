@@ -2,7 +2,7 @@
 
 All notable changes to `oxirush-utils` are recorded here.
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2026-11-29
 
 ### Added
 
