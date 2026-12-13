@@ -20,9 +20,10 @@
 
 use super::forms::{key, same_name};
 use super::members::not_a_member;
-use super::path::{MAX_SEGMENTS, MAX_SELECTED, escape, position, segments};
+use super::path::{AsPath, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
 use super::value::{Map, Value};
 use super::{Error, ErrorKind};
+use alloc::borrow::Cow;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -594,25 +595,26 @@ impl Family for Plain {
 
 /// The segments of `path` from the tree, with what the root is short for in its place,
 /// and whether the path starts with the root.
-fn resolve(root: Root<'_>, path: &str) -> Result<(Vec<String>, bool), Error> {
-    let mut parts = segments(path)?;
+fn resolve<'p>(root: Root<'_>, path: &'p Path) -> Result<(Cow<'p, [String]>, bool), Error> {
+    let parts = path.segments();
     if root.name.is_empty() {
-        return Ok((parts, false));
+        return Ok((Cow::Borrowed(parts), false));
     }
     let rooted = parts
         .first()
         .is_some_and(|first| same_name(first, root.name));
     if rooted {
         let stands_for = root.stands_for.iter().map(|part| part.to_string());
-        parts.splice(..1, stands_for);
+        let parts = stands_for.chain(parts[1..].iter().cloned());
+        return Ok((Cow::Owned(parts.collect()), true));
     } else if root.required {
         let reason = format!(
             "{path} is not a path of this tree: it starts with /{}",
             root.name
         );
-        return Err(Error::new(ErrorKind::Path, path, reason));
+        return Err(Error::new(ErrorKind::Path, path.as_str(), reason));
     }
-    Ok((parts, rooted))
+    Ok((Cow::Borrowed(parts), false))
 }
 
 /// Why a name selects nothing in an object of `shape`: the names that its type has,
@@ -782,10 +784,11 @@ fn advance<'v, F: Family>(
 fn walk<'v, F: Family>(
     family: &F,
     tree: &'v Value,
-    path: &str,
+    path: &Path,
     edit: Option<Edit>,
 ) -> Result<Vec<Place<'v, F::Shape>>, Error> {
-    match walk_to_open(family, tree, path, edit)? {
+    let (path, parsed) = (path.as_str(), path);
+    match walk_to_open(family, tree, parsed, edit)? {
         Walked::Places(places) => Ok(places),
         // Only an edit that opens is told that a value is opened.
         Walked::Open(..) => Err(Error::new(
@@ -808,10 +811,11 @@ enum Walked<'v, S> {
 fn walk_to_open<'v, F: Family>(
     family: &F,
     tree: &'v Value,
-    path: &str,
+    path: &Path,
     edit: Option<Edit>,
 ) -> Result<Walked<'v, F::Shape>, Error> {
     let (parts, rooted) = resolve(family.root(), path)?;
+    let path = path.as_str();
     // The segments that the root stands for are in the place of the root, the first
     // segment as the path is written.
     let stands_for = family.root().stands_for.len();
@@ -878,17 +882,17 @@ fn walk_to_open<'v, F: Family>(
 ///
 /// # Errors
 ///
-/// The kinds `Path` and `Limit` of [`segments`], and `Limit` for more than 65,536 values;
-/// `NoSuchMember` for a name that the value at that place does not have, so that a
-/// misspelt name is not a member that is absent; `NotAList` for a segment that is no
-/// position in a list; `Scalar` for a path that goes on into a number or a string; and
-/// what the family refuses.
-pub fn select_in<'v, F: Family>(
+/// The kinds `Path` and `Limit` of [`segments`](super::segments), and `Limit` for more
+/// than 65,536 values; `NoSuchMember` for a name that the value at that place does not
+/// have, so that a misspelt name is not a member that is absent; `NotAList` for a segment
+/// that is no position in a list; `Scalar` for a path that goes on into a number or a
+/// string; and what the family refuses.
+pub fn select_in<'v, F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &'v Value,
-    path: &str,
+    path: &P,
 ) -> Result<Vec<&'v Value>, Error> {
-    let places = walk(family, tree, path, None)?;
+    let places = walk(family, tree, &*path.as_path()?, None)?;
     let values = places.into_iter().filter_map(|place| there(family, &place));
     Ok(values.collect())
 }
@@ -909,12 +913,12 @@ fn there<'v, F: Family>(family: &F, place: &Place<'v, F::Shape>) -> Option<&'v V
 /// # Errors
 ///
 /// Those of [`select_in`].
-pub fn places_in<'v, F: Family>(
+pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &'v Value,
-    path: &str,
+    path: &P,
 ) -> Result<Vec<Place<'v, F::Shape>>, Error> {
-    walk(family, tree, path, None)
+    walk(family, tree, &*path.as_path()?, None)
 }
 
 /// The values at `path` in a tree of objects and lists: [`select_in`] for [`Plain`].
@@ -936,7 +940,7 @@ pub fn places_in<'v, F: Family>(
 /// # Errors
 ///
 /// Those of [`select_in`].
-pub fn select<'v>(tree: &'v Value, path: &str) -> Result<Vec<&'v Value>, Error> {
+pub fn select<'v, P: AsPath + ?Sized>(tree: &'v Value, path: &P) -> Result<Vec<&'v Value>, Error> {
     select_in(&Plain, tree, path)
 }
 
@@ -1094,12 +1098,13 @@ fn list<F: Family>(
 /// nothing, as an entry past the length of a list. After an error the tree is as it was: an edit is done in the place of the
 /// tree, which keeps what it changes and puts it back when a place cannot take the
 /// edit, so that it is done whole or not at all, and nothing of the tree is copied.
-pub fn set_in<F: Family>(
+pub fn set_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
-    path: &str,
+    path: &P,
     value: impl Into<Value>,
 ) -> Result<(), Error> {
+    let path = &*path.as_path()?;
     match value.into() {
         Value::Null if !null_is_value_at(family, tree, path) => {
             edit(family, tree, path, Edit::Remove, None)
@@ -1110,7 +1115,7 @@ pub fn set_in<F: Family>(
 
 /// Whether `path` selects places where `null` is a value, and only such places: `null`
 /// is then set there, where elsewhere it takes a member out.
-fn null_is_value_at<F: Family>(family: &F, tree: &Value, path: &str) -> bool {
+fn null_is_value_at<F: Family>(family: &F, tree: &Value, path: &Path) -> bool {
     match walk(family, tree, path, Some(Edit::Set)) {
         Ok(places) => {
             !places.is_empty()
@@ -1129,8 +1134,12 @@ fn null_is_value_at<F: Family>(family: &F, tree: &Value, path: &str) -> bool {
 ///
 /// Those of [`set_in`]: a member that is not there, or that is `null`, is nothing to
 /// take out.
-pub fn remove_in<F: Family>(family: &F, tree: &mut Value, path: &str) -> Result<(), Error> {
-    edit(family, tree, path, Edit::Remove, None)
+pub fn remove_in<F: Family, P: AsPath + ?Sized>(
+    family: &F,
+    tree: &mut Value,
+    path: &P,
+) -> Result<(), Error> {
+    edit(family, tree, &*path.as_path()?, Edit::Remove, None)
 }
 
 /// Add `value` to a list of a tree of the family `family`: before the entry at `path`,
@@ -1139,13 +1148,19 @@ pub fn remove_in<F: Family>(family: &F, tree: &mut Value, path: &str) -> Result<
 /// # Errors
 ///
 /// Those of [`set_in`], and the kind `NotAList` for a path that ends at a member.
-pub fn insert_in<F: Family>(
+pub fn insert_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
-    path: &str,
+    path: &P,
     value: impl Into<Value>,
 ) -> Result<(), Error> {
-    edit(family, tree, path, Edit::Insert, Some(value.into()))
+    edit(
+        family,
+        tree,
+        &*path.as_path()?,
+        Edit::Insert,
+        Some(value.into()),
+    )
 }
 
 /// [`set_in`] for [`Plain`]: a tree of objects and lists.
@@ -1168,7 +1183,11 @@ pub fn insert_in<F: Family>(
 /// # Errors
 ///
 /// Those of [`set_in`].
-pub fn set(tree: &mut Value, path: &str, value: impl Into<Value>) -> Result<(), Error> {
+pub fn set<P: AsPath + ?Sized>(
+    tree: &mut Value,
+    path: &P,
+    value: impl Into<Value>,
+) -> Result<(), Error> {
     set_in(&Plain, tree, path, value)
 }
 
@@ -1188,7 +1207,7 @@ pub fn set(tree: &mut Value, path: &str, value: impl Into<Value>) -> Result<(), 
 /// # Errors
 ///
 /// Those of [`remove_in`].
-pub fn remove(tree: &mut Value, path: &str) -> Result<(), Error> {
+pub fn remove<P: AsPath + ?Sized>(tree: &mut Value, path: &P) -> Result<(), Error> {
     remove_in(&Plain, tree, path)
 }
 
@@ -1211,7 +1230,11 @@ pub fn remove(tree: &mut Value, path: &str) -> Result<(), Error> {
 /// # Errors
 ///
 /// Those of [`insert_in`].
-pub fn insert(tree: &mut Value, path: &str, value: impl Into<Value>) -> Result<(), Error> {
+pub fn insert<P: AsPath + ?Sized>(
+    tree: &mut Value,
+    path: &P,
+    value: impl Into<Value>,
+) -> Result<(), Error> {
     insert_in(&Plain, tree, path, value)
 }
 
@@ -1230,14 +1253,15 @@ fn keys(at: &Option<Rc<Link>>) -> Vec<Key> {
 fn edit<F: Family>(
     family: &F,
     tree: &mut Value,
-    path: &str,
+    path: &Path,
     operation: Edit,
     value: Option<Value>,
 ) -> Result<(), Error> {
+    let (path, parsed) = (path.as_str(), path);
     let nothing = || Error::new(ErrorKind::NothingSelected, path, "the path selects nothing");
     // The places of the edit, as keys: nothing of the tree is borrowed after this.
     let places: Vec<(Vec<Key>, Removal, F::Shape)> = {
-        let places = walk(family, tree, path, Some(operation))?;
+        let places = walk(family, tree, parsed, Some(operation))?;
         let edited = places.iter().filter(|place| match operation {
             Edit::Set | Edit::Open => true,
             // What is not there is not taken out, and nothing is inserted before it.
@@ -1334,13 +1358,19 @@ fn edit<F: Family>(
 /// # Errors
 ///
 /// Those of [`select_in`]: the tree is then as it was, with nothing opened.
-pub fn open_in<F: Family>(family: &F, tree: &mut Value, path: &str) -> Result<(), Error> {
+pub fn open_in<F: Family, P: AsPath + ?Sized>(
+    family: &F,
+    tree: &mut Value,
+    path: &P,
+) -> Result<(), Error> {
+    let parsed = &*path.as_path()?;
+    let path = parsed.as_str();
     let mut undo = Vec::new();
     // Each turn opens what the family opens at one segment, at each of its places, and
     // the next takes the path again from the tree to the segments after it: a path has
     // as many turns as segments at most, and a turn walks the tree once.
     for _ in 0..=MAX_SEGMENTS {
-        let walked = walk_to_open(family, tree, path, Some(Edit::Open));
+        let walked = walk_to_open(family, tree, parsed, Some(Edit::Open));
         let opened = match walked {
             Ok(Walked::Places(_)) => return Ok(()),
             Ok(Walked::Open(opened)) => opened,

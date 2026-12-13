@@ -104,7 +104,7 @@ pub use forms::{
     alternative, bits, hex, named, nearest, octets, same_name, signed, text, unhex, unsigned,
 };
 pub use members::{Members, Read, Reading, Refused, Tree, from_value, member, read};
-pub use path::{escape, position, segments};
+pub use path::{AsPath, Path, escape, position, segments};
 pub use takes::Takes;
 pub use value::{Entry, Map, Number, Value};
 

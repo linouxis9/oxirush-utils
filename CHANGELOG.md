@@ -2,6 +2,15 @@
 
 All notable changes to `oxirush-utils` are recorded here.
 
+## Unreleased
+
+### Added
+
+- `tree::Path`, a path read once, and `tree::AsPath`: each function of a path
+  (`select`, `select_in`, `places_in`, `set`, `set_in`, `remove`, `remove_in`, `insert`,
+  `insert_in`, `open_in`) takes the text of a path, anything that is `AsRef<str>`, or a
+  `Path`, which it does not read again.
+
 ## 0.5.0 - 2026-11-29
 
 ### Added

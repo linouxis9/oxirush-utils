@@ -370,6 +370,45 @@ fn a_path_takes_a_name_by_its_letters_and_a_position_as_decimal_writes_it() {
     );
 }
 
+/// A path read once selects as its text does, with the root that the family gives it,
+/// reports the same errors, and edits as its text does.
+#[test]
+fn a_path_read_once_selects_and_edits_as_its_text() {
+    let tree = registration_request();
+    let listed = tree::paths_in(&Nas, &tree);
+    let texts = (listed.iter().map(|(path, _)| path.as_str())).chain([
+        "/nas/*",
+        "/nas",
+        "",
+        "/nas/fgs_mobile_identity/value",
+        "/other",
+    ]);
+    for text in texts {
+        let path = tree::Path::new(text).unwrap();
+        assert_eq!(path.as_str(), text);
+        assert_eq!(
+            tree::select_in(&Nas, &tree, &path),
+            tree::select_in(&Nas, &tree, text),
+            "{text}"
+        );
+    }
+    let plain = tree!({"slices": [{"sst": 1}]});
+    let (mut by_text, mut by_path) = (plain.clone(), plain);
+    tree::set(&mut by_text, "/slices/0/sd", tree!("0000ff")).unwrap();
+    let path: tree::Path = "/slices/0/sd".parse().unwrap();
+    tree::set(&mut by_path, &path, tree!("0000ff")).unwrap();
+    assert_eq!(by_path, by_text);
+    // Any text is a path.
+    let text = String::from("/slices/0/sd");
+    let cow = std::borrow::Cow::Borrowed("/slices/0/sd");
+    assert_eq!(tree::select(&by_path, &text), tree::select(&by_path, &path));
+    assert_eq!(tree::select(&by_path, &cow), tree::select(&by_path, &path));
+    assert_eq!(
+        tree::Path::new("slices").unwrap_err(),
+        tree::segments("slices").unwrap_err()
+    );
+}
+
 /// oxirush-nas `every_path_of_every_fixture_selects_its_value`, and the same of
 /// oxirush-ngap, on the trees of this file.
 #[test]

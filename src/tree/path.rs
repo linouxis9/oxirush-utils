@@ -15,7 +15,8 @@
    limitations under the License.
 */
 
-//! The grammar of a path: the segments of a JSON pointer, with a position, `*` and `-`.
+//! The grammar of a path: the segments of a JSON pointer, with a position, `*` and `-`;
+//! a path read once.
 
 use super::{Error, ErrorKind};
 use alloc::borrow::Cow;
@@ -94,6 +95,91 @@ pub fn segments(path: &str) -> Result<Vec<String>, Error> {
         parts.push(decoded);
     }
     Ok(parts)
+}
+
+/// A path read once: its text, and its segments as [`segments`] gives them. A path that
+/// is read many times is parsed once, and each function that takes a path takes it as
+/// it is.
+///
+/// ```
+/// use oxirush_utils::tree;
+/// use oxirush_utils::tree::Path;
+///
+/// let path = Path::new("/slices/*/sst")?;
+/// assert_eq!(path.segments(), ["slices", "*", "sst"]);
+/// assert_eq!(path.as_str(), "/slices/*/sst");
+///
+/// let tree = tree!({"slices": [{"sst": 1}, {"sst": 2}]});
+/// assert_eq!(tree::select(&tree, &path)?, tree::select(&tree, "/slices/*/sst")?);
+/// assert!(Path::new("slices").is_err());
+/// # Ok::<(), tree::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Path {
+    text: String,
+    segments: Vec<String>,
+}
+
+impl Path {
+    /// The path that `text` writes.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`segments`].
+    pub fn new(text: &str) -> Result<Self, Error> {
+        Ok(Self {
+            segments: segments(text)?,
+            text: text.into(),
+        })
+    }
+
+    /// The path as it was written.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Its segments, without their escapes: none for the empty path, the path of the
+    /// tree itself.
+    pub fn segments(&self) -> &[String] {
+        &self.segments
+    }
+}
+
+impl core::fmt::Display for Path {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl core::str::FromStr for Path {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        Self::new(text)
+    }
+}
+
+/// What a function of a path takes: the text of a path, which it reads (a `&str`, a
+/// `String`, a `Cow<str>`, anything that is text), or a [`Path`] that was read already.
+pub trait AsPath {
+    /// The path, read.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`segments`], for text.
+    fn as_path(&self) -> Result<Cow<'_, Path>, Error>;
+}
+
+impl<T: AsRef<str> + ?Sized> AsPath for T {
+    fn as_path(&self) -> Result<Cow<'_, Path>, Error> {
+        Path::new(self.as_ref()).map(Cow::Owned)
+    }
+}
+
+impl AsPath for Path {
+    fn as_path(&self) -> Result<Cow<'_, Path>, Error> {
+        Ok(Cow::Borrowed(self))
+    }
 }
 
 /// The position that a segment is: a number as decimal writes it, without a sign and
