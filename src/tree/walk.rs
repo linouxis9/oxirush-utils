@@ -23,7 +23,6 @@ use super::members::not_a_member;
 use super::path::{AsPath, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
 use super::value::{Map, Value};
 use super::{Error, ErrorKind};
-use alloc::borrow::Cow;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -593,20 +592,21 @@ impl Family for Plain {
 
 // ── The walk ────────────────────────────────────────────────────────────────
 
-/// The segments of `path` from the tree, with what the root is short for in its place,
-/// and whether the path starts with the root.
-fn resolve<'p>(root: Root<'_>, path: &'p Path) -> Result<(Cow<'p, [String]>, bool), Error> {
+/// The segments of `path` from the tree: what the root is short for, and the segments
+/// after the root; and whether the path starts with the root.
+fn resolve<'a, 'p>(
+    root: Root<'a>,
+    path: &'p Path,
+) -> Result<(&'a [&'a str], &'p [String], bool), Error> {
     let parts = path.segments();
     if root.name.is_empty() {
-        return Ok((Cow::Borrowed(parts), false));
+        return Ok((&[], parts, false));
     }
     let rooted = parts
         .first()
         .is_some_and(|first| same_name(first, root.name));
     if rooted {
-        let stands_for = root.stands_for.iter().map(|part| part.to_string());
-        let parts = stands_for.chain(parts[1..].iter().cloned());
-        return Ok((Cow::Owned(parts.collect()), true));
+        return Ok((root.stands_for, &parts[1..], true));
     } else if root.required {
         let reason = format!(
             "{path} is not a path of this tree: it starts with /{}",
@@ -614,7 +614,7 @@ fn resolve<'p>(root: Root<'_>, path: &'p Path) -> Result<(Cow<'p, [String]>, boo
         );
         return Err(Error::new(ErrorKind::Path, path.as_str(), reason));
     }
-    Ok((Cow::Borrowed(parts), false))
+    Ok((&[], parts, false))
 }
 
 /// Why a name selects nothing in an object of `shape`: the names that its type has,
@@ -814,11 +814,14 @@ fn walk_to_open<'v, F: Family>(
     path: &Path,
     edit: Option<Edit>,
 ) -> Result<Walked<'v, F::Shape>, Error> {
-    let (parts, rooted) = resolve(family.root(), path)?;
+    let root = family.root();
+    let (stands_for, after, rooted) = resolve(root, path)?;
+    let count = stands_for.len() + after.len();
+    let parts = (stands_for.iter().copied()).chain(after.iter().map(String::as_str));
     let path = path.as_str();
     // The segments that the root stands for are in the place of the root, the first
     // segment as the path is written.
-    let stands_for = family.root().stands_for.len();
+    let stands_for = stands_for.len();
     let written = |index: usize| match rooted {
         true => index.checked_sub(stands_for).map(|after| after + 1),
         false => Some(index),
@@ -829,13 +832,15 @@ fn walk_to_open<'v, F: Family>(
         at: None,
         entry: None,
     }];
-    for (index, part) in parts.iter().enumerate() {
+    // The list of the places before the last segment, kept for those after the next.
+    let mut spare = Vec::new();
+    for (index, part) in parts.enumerate() {
         let mut next = Next {
-            found: Vec::new(),
+            found: spare,
             from: None,
             tracking: edit.is_some(),
             edit,
-            last: index + 1 == parts.len(),
+            last: index + 1 == count,
             index: written(index),
             opened: Vec::new(),
             scanned: 0,
@@ -866,7 +871,8 @@ fn walk_to_open<'v, F: Family>(
         if let (true, Some(refusal)) = (next.found.is_empty(), refusal) {
             return Err(refusal);
         }
-        places = next.found;
+        spare = core::mem::replace(&mut places, next.found);
+        spare.clear();
     }
     Ok(Walked::Places(places))
 }
