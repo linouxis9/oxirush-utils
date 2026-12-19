@@ -269,3 +269,48 @@ mod shadowed {
         assert_eq!(One::from_value(0).name(), Some("zero"));
     }
 }
+
+/// The field kinds read their octets in place, from the octets of the value, and
+/// `into_owned()` gives the same field, which outlives them, under its `Owned` alias.
+mod borrowed {
+    use oxirush_utils::fields::{
+        Counted, Extra, Field, IntoOwned, List, Lv8, Octets, OwnedLv8, OwnedOctets, OwnedTextLv16,
+        TextLv16,
+    };
+
+    #[test]
+    fn a_kind_borrows_what_it_reads_and_its_owned_form_outlives_it() {
+        let received = vec![3, b'a', b'b', b'c', 0, 2, b'h', b'i', 0xff];
+        let mut rest = &received[..];
+        let label = Lv8::read(&mut rest).unwrap();
+        let text = TextLv16::read(&mut rest).unwrap();
+        assert!(label.0.is_borrowed() && text.0.is_borrowed());
+        assert_eq!(rest, [0xff]);
+        let kept: (OwnedLv8, OwnedTextLv16) = (label.into_owned(), text.into_owned());
+        drop(received);
+        assert!(!kept.0.0.is_borrowed());
+        assert_eq!((&kept.0.0[..], &kept.1.0[..]), (&b"abc"[..], &b"hi"[..]));
+    }
+
+    #[test]
+    fn a_list_of_kinds_and_the_containers_make_each_owned() {
+        let received = vec![2, 1, 7, 2, 8, 9];
+        let counted = Counted::<Lv8>::read(&mut &received[..]).unwrap();
+        assert!(counted.0.iter().all(|label| label.0.is_borrowed()));
+        let kept = (
+            counted.into_owned(),
+            Some(Octets::from(&received[..2])).into_owned(),
+            Box::new(Octets::from(&received[2..])).into_owned(),
+            List::from([Octets::from(&received[..1])]).into_owned(),
+        );
+        drop(received);
+        assert_eq!(kept.0.0.len(), 2);
+        assert_eq!(kept.0.0[1].0, [8, 9]);
+        let octets: &OwnedOctets = kept.1.as_ref().unwrap();
+        assert_eq!(
+            (&octets[..], &kept.2[..], &kept.3[0][..]),
+            (&[2, 1][..], &[7, 2, 8, 9][..], &[2][..])
+        );
+        assert_eq!(Extra::default().into_owned(), Extra::EMPTY);
+    }
+}
