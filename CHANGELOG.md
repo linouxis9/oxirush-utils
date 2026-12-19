@@ -6,6 +6,9 @@ All notable changes to `oxirush-utils` are recorded here.
 
 ### Added
 
+- `Suci::check_nas_octets_tolerant` and `ImsiSuci::check_nas_octets_tolerant`: the faults
+  and the error of `from_nas_octets_tolerant`, without the SUCI. That of an IMSI is
+  checked without an allocation, where its read allocates the MSIN twice.
 - `tree::Path`, a path read once, and `tree::AsPath`: each function of a path
   (`select`, `select_in`, `places_in`, `set`, `set_in`, `remove`, `remove_in`, `insert`,
   `insert_in`, `open_in`) takes the text of a path, anything that is `AsRef<str>`, or a

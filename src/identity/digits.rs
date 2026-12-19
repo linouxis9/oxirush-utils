@@ -86,18 +86,25 @@ pub mod tbcd {
     /// A filler stands anywhere but in the high half of the last octet.
     pub fn decode(octets: &[u8]) -> Result<String, Error> {
         let mut text = String::with_capacity(2 * octets.len());
+        each(octets, |character| text.push(character))?;
+        Ok(text)
+    }
+
+    /// Each character of the TBCD string that `octets` are, given to `take` in turn, with
+    /// the error of [`decode`].
+    pub(crate) fn each(octets: &[u8], mut take: impl FnMut(char)) -> Result<(), Error> {
         for (index, octet) in octets.iter().enumerate() {
             let (low, high) = (octet & 0x0f, octet >> 4);
             let last = index + 1 == octets.len();
             if low == FILLER || (high == FILLER && !last) {
                 return Err(Error::new("tbcd", Fault::Digit { given: FILLER }));
             }
-            text.push(char::from(CHARACTERS[usize::from(low)]));
+            take(char::from(CHARACTERS[usize::from(low)]));
             if high != FILLER {
-                text.push(char::from(CHARACTERS[usize::from(high)]));
+                take(char::from(CHARACTERS[usize::from(high)]));
             }
         }
-        Ok(text)
+        Ok(())
     }
 }
 
@@ -220,13 +227,26 @@ pub(crate) fn decimal(
     min: usize,
     max: usize,
 ) -> Result<(), Error> {
-    if let Some(given) = text.chars().find(|character| !character.is_ascii_digit()) {
+    let other = text.chars().find(|character| !character.is_ascii_digit());
+    decimal_count(member, other, text.len(), min, max)
+}
+
+/// [`decimal`] of a text that is read a character at a time: the first of its characters
+/// that is no decimal digit, if one is, and how many characters it has.
+pub(crate) fn decimal_count(
+    member: &'static str,
+    other: Option<char>,
+    length: usize,
+    min: usize,
+    max: usize,
+) -> Result<(), Error> {
+    if let Some(given) = other {
         let expected = "decimal digits";
         return Err(Error::new(member, Fault::Character { given, expected }));
     }
-    match (min..=max).contains(&text.len()) {
+    match (min..=max).contains(&length) {
         true => Ok(()),
-        false => Err(Error::length(member, "digits", text.len(), min, max)),
+        false => Err(Error::length(member, "digits", length, min, max)),
     }
 }
 

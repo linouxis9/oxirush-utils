@@ -21,6 +21,8 @@
 
 use super::digits::decimal;
 #[cfg(feature = "alloc")]
+use super::digits::decimal_count;
+#[cfg(feature = "alloc")]
 use super::nai::{MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain};
 use super::plmn::FILLER;
 use super::{Error, Fault};
@@ -324,12 +326,7 @@ impl ImsiSuci {
                 Fault::Value { given: 0, expected },
             ));
         }
-        if matches!(key_id, 0 | 255) {
-            let expected = "1 to 254 for a scheme that conceals";
-            let given = key_id.into();
-            let fault = Fault::Value { given, expected };
-            return Err(Error::new("home-network-public-key-identifier", fault));
-        }
+        concealing_key(key_id)?;
         Ok(Self {
             plmn,
             routing_indicator,
@@ -346,20 +343,7 @@ impl ImsiSuci {
     /// C.1). The input is the MSIN in packed BCD (annex C.3.1): one octet for two of its
     /// digits.
     fn output_length(&self) -> Option<Error> {
-        let input = (15 - self.plmn.digits().len()).div_ceil(2);
-        let (shortest, longest) = match self.scheme {
-            ProtectionScheme::PROFILE_A => {
-                (PROFILE_A_KEY + 1 + MAC_TAG, PROFILE_A_KEY + input + MAC_TAG)
-            }
-            ProtectionScheme::PROFILE_B => {
-                (PROFILE_B_KEY + 1 + MAC_TAG, PROFILE_B_KEY + input + MAC_TAG)
-            }
-            _ => (1, 3000 + input),
-        };
-        let length = self.output.len();
-        let unit = "octets";
-        (!(shortest..=longest).contains(&length))
-            .then(|| Error::length("scheme-output", unit, length, shortest, longest))
+        output_length(self.plmn, self.scheme, self.output.len())
     }
 
     /// The PLMN of the home network.
@@ -456,6 +440,83 @@ impl ImsiSuci {
     /// Octets that are no SUCI of an IMSI however they are read: another type of
     /// identity, the SUPI format of a NAI, and what the parts refuse.
     pub fn from_nas_octets_tolerant(octets: &[u8]) -> Result<Tolerated<Self>, Error> {
+        let (read, mut faults) = Read::of(octets)?;
+        let Read {
+            plmn,
+            routing_indicator,
+            scheme,
+            key_id,
+            output,
+        } = read;
+        let suci = match scheme.is_null() {
+            true => {
+                null_key(key_id)?;
+                let msin = tbcd::decode(output).map_err(|error| error.of("msin"))?;
+                Self::null(plmn, routing_indicator, &msin)?
+            }
+            false => {
+                let output = output.to_vec();
+                let suci = Self::of_any_output(plmn, routing_indicator, scheme, key_id, output)?;
+                // The output is opaque to every node but the home network, whose
+                // de-concealment decides: one of another length is read, as a fault.
+                if let Some(fault) = suci.output_length() {
+                    faults.push(fault);
+                }
+                suci
+            }
+        };
+        Ok((suci, faults))
+    }
+
+    /// The faults that [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant)
+    /// gives, and its error, without the SUCI: it allocates nothing.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
+    pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
+        let (read, mut faults) = Read::of(octets)?;
+        match read.scheme.is_null() {
+            true => {
+                null_key(read.key_id)?;
+                let (mut length, mut other) = (0, None);
+                tbcd::each(read.output, |character| {
+                    length += 1;
+                    if !character.is_ascii_digit() && other.is_none() {
+                        other = Some(character);
+                    }
+                })
+                .map_err(|error| error.of("msin"))?;
+                let longest = 15 - read.plmn.digits().len();
+                decimal_count("msin", other, length, 1, longest)?;
+            }
+            false => {
+                concealing_key(read.key_id)?;
+                let length = read.output.len();
+                if let Some(fault) = output_length(read.plmn, read.scheme, length) {
+                    faults.push(fault);
+                }
+            }
+        }
+        Ok(faults)
+    }
+}
+
+/// The parts of the octets of the SUCI of an IMSI, as a receiver reads them, with the
+/// scheme output that they borrow.
+#[cfg(feature = "alloc")]
+struct Read<'a> {
+    plmn: Plmn,
+    routing_indicator: RoutingIndicator,
+    scheme: ProtectionScheme,
+    key_id: u8,
+    output: &'a [u8],
+}
+
+#[cfg(feature = "alloc")]
+impl<'a> Read<'a> {
+    /// The parts, and the departures that a receiver reads as faults.
+    fn of(octets: &'a [u8]) -> Result<(Self, Faults), Error> {
         let member = "suci";
         let [first, p1, p2, p3, r1, r2, scheme, key_id, output @ ..] = octets else {
             return Err(Error::length(member, "octets", octets.len(), 9, usize::MAX));
@@ -487,33 +548,58 @@ impl ImsiSuci {
                 Fault::Spare { given: *scheme },
             ));
         }
-        let plmn = Plmn::from_nas_octets([*p1, *p2, *p3])?;
-        let routing_indicator = RoutingIndicator::from_nas_octets([*r1, *r2])?;
-        let scheme = ProtectionScheme::new(scheme & 0x0f)?;
-        let suci = match scheme.is_null() {
-            true => {
-                if *key_id != 0 {
-                    let expected = "0 for the null scheme";
-                    let given = (*key_id).into();
-                    let fault = Fault::Value { given, expected };
-                    return Err(Error::new("home-network-public-key-identifier", fault));
-                }
-                let msin = tbcd::decode(output).map_err(|error| error.of("msin"))?;
-                Self::null(plmn, routing_indicator, &msin)?
-            }
-            false => {
-                let output = output.to_vec();
-                let suci = Self::of_any_output(plmn, routing_indicator, scheme, *key_id, output)?;
-                // The output is opaque to every node but the home network, whose
-                // de-concealment decides: one of another length is read, as a fault.
-                if let Some(fault) = suci.output_length() {
-                    faults.push(fault);
-                }
-                suci
-            }
+        let read = Self {
+            plmn: Plmn::from_nas_octets([*p1, *p2, *p3])?,
+            routing_indicator: RoutingIndicator::from_nas_octets([*r1, *r2])?,
+            scheme: ProtectionScheme::new(scheme & 0x0f)?,
+            key_id: *key_id,
+            output,
         };
-        Ok((suci, faults))
+        Ok((read, faults))
     }
+}
+
+#[cfg(feature = "alloc")]
+/// The key identifier of the null scheme, which is 0.
+fn null_key(key_id: u8) -> Result<(), Error> {
+    if key_id != 0 {
+        let expected = "0 for the null scheme";
+        let given = key_id.into();
+        let fault = Fault::Value { given, expected };
+        return Err(Error::new("home-network-public-key-identifier", fault));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+/// The key identifier of a scheme that conceals, which is 1 to 254.
+fn concealing_key(key_id: u8) -> Result<(), Error> {
+    if matches!(key_id, 0 | 255) {
+        let expected = "1 to 254 for a scheme that conceals";
+        let given = key_id.into();
+        let fault = Fault::Value { given, expected };
+        return Err(Error::new("home-network-public-key-identifier", fault));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+/// Why the output of `scheme` has another length than `length`, for a SUCI of the PLMN
+/// `plmn`: see [`ImsiSuci::output_length`].
+fn output_length(plmn: Plmn, scheme: ProtectionScheme, length: usize) -> Option<Error> {
+    let input = (15 - plmn.digits().len()).div_ceil(2);
+    let (shortest, longest) = match scheme {
+        ProtectionScheme::PROFILE_A => {
+            (PROFILE_A_KEY + 1 + MAC_TAG, PROFILE_A_KEY + input + MAC_TAG)
+        }
+        ProtectionScheme::PROFILE_B => {
+            (PROFILE_B_KEY + 1 + MAC_TAG, PROFILE_B_KEY + input + MAC_TAG)
+        }
+        _ => (1, 3000 + input),
+    };
+    let unit = "octets";
+    (!(shortest..=longest).contains(&length))
+        .then(|| Error::length("scheme-output", unit, length, shortest, longest))
 }
 
 #[cfg(feature = "alloc")]
@@ -721,6 +807,29 @@ impl Suci {
                 let (suci, faults) = ImsiSuci::from_nas_octets_tolerant(octets)?;
                 Ok((Self::Imsi(suci), faults))
             }
+        }
+    }
+
+    /// The faults that [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant)
+    /// gives, and its error, without the SUCI: that of an IMSI is checked without an
+    /// allocation, and that of a NAI is read.
+    ///
+    /// ```
+    /// use oxirush_utils::identity::Suci;
+    ///
+    /// // The null scheme, the MSIN 0000000001 of the PLMN 208 93
+    /// let octets = [0x01, 0x02, 0xf8, 0x39, 0xf0, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10];
+    /// assert!(Suci::check_nas_octets_tolerant(&octets)?.is_empty());
+    /// # Ok::<(), oxirush_utils::identity::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Those of [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
+    pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
+        match octets.first().map(|first| (first >> 4) & 0x07) {
+            Some(1..=3) => NaiSuci::from_nas_octets_tolerant(octets).map(|(_, faults)| faults),
+            _ => ImsiSuci::check_nas_octets_tolerant(octets),
         }
     }
 

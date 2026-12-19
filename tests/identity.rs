@@ -1440,6 +1440,55 @@ fn any_suci_of_an_imsi_is_read_from_what_it_writes() {
     );
 }
 
+#[test]
+fn the_check_of_a_suci_gives_the_faults_and_the_error_of_its_read() {
+    let mut numbers = Numbers(5);
+    let checked = |octets: &[u8]| {
+        let read = Suci::from_nas_octets_tolerant(octets).map(|(_, faults)| faults);
+        assert_eq!(
+            Suci::check_nas_octets_tolerant(octets),
+            read,
+            "{octets:02x?}"
+        );
+    };
+    for _ in 0..100_000 {
+        let mut octets: Vec<u8> = (0..1 + numbers.next() % 16)
+            .map(|_| numbers.next() as u8)
+            .collect();
+        // Most start as a SUCI of an IMSI does, under each scheme and with fillers
+        // anywhere in the MSIN.
+        if octets.len() >= 9 && numbers.next() & 7 != 0 {
+            octets[..8].copy_from_slice(&[0x01, 0x02, 0xf8, 0x39, 0xf0, 0xff, 0x00, 0x00]);
+            octets[0] |= [0, 0x08, 0x40, 0x80][numbers.next() as usize % 4];
+            octets[6] = [0, 1, 2, 12, 0x10][numbers.next() as usize % 5];
+            octets[7] = [0, 1, 255][numbers.next() as usize % 3];
+            for octet in &mut octets[8..] {
+                match numbers.next() % 4 {
+                    0 => *octet |= 0xf0,
+                    1 => *octet &= 0x99,
+                    _ => {}
+                }
+            }
+            if let 1 | 2 = octets[6] {
+                let shortest = 40 + usize::from(octets[6]);
+                let length = 8 + shortest - 1 + numbers.next() as usize % 7;
+                octets.resize_with(length, || numbers.next() as u8);
+            }
+        }
+        checked(&octets);
+    }
+    let null = [
+        0x01, 0x02, 0xf8, 0x39, 0xf0, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+    ];
+    checked(&null);
+    assert!(Suci::check_nas_octets_tolerant(&null).unwrap().is_empty());
+    checked(
+        &nai_suci("type1.rid678.schid0.userid0999999999@example.com")
+            .to_nas_octets()
+            .unwrap(),
+    );
+}
+
 // ── The SUCI in the form of a NAI ───────────────────────────────────────────
 
 fn nai_suci(text: &str) -> NaiSuci {
