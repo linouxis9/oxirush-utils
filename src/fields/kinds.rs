@@ -1575,7 +1575,7 @@ impl<'a> Field<'a> for SecretLv8<'a> {
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
-        Lv8(self.0.clone()).write(out);
+        Lv8(Octets::borrowed(&self.0)).write(out);
     }
     #[inline]
     fn size(&self) -> usize {
@@ -1682,7 +1682,7 @@ impl<'a> Field<'a> for SecretTextLv8<'a> {
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
-        Lv8(self.0.clone()).write(out);
+        Lv8(Octets::borrowed(&self.0)).write(out);
     }
     #[inline]
     fn size(&self) -> usize {
@@ -1694,7 +1694,7 @@ impl<'a> Field<'a> for SecretTextLv8<'a> {
     }
     #[inline]
     fn check<D: Deviate>(&self, path: &Path<'_>, clause: &'static str, found: &mut Vec<D>) {
-        Lv8(self.0.clone()).check(path, clause, found);
+        Lv8(Octets::borrowed(&self.0)).check(path, clause, found);
     }
 }
 
@@ -1703,7 +1703,7 @@ impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
     const TAKES: &'static crate::tree::Takes = TextLv8::TAKES;
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
-        TextLv8(self.0.clone()).to_tree()
+        TextLv8(Octets::borrowed(&self.0)).to_tree()
     }
     #[inline]
     fn from_tree(
@@ -1775,7 +1775,7 @@ impl<'a> Digits<'a> {
     /// The digits, as `tbcd::encode` gives back their octets.
     #[inline]
     pub fn digits(&self) -> Option<alloc::string::String> {
-        DigitsLv8(self.0.clone()).digits()
+        DigitsLv8(Octets::borrowed(&self.0)).digits()
     }
 
     /// The octets of `digits`.
