@@ -22,8 +22,11 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Deref;
 
+/// How many owned octets are kept in place, without an allocation.
+const INLINE: usize = 22;
+
 /// The octets of a value: borrowed from the octets that they were decoded from, or
-/// owned.
+/// owned: in place up to 22 octets, and on the heap above.
 ///
 /// A decoder borrows: the APN of a message is a slice of the message, and reading it
 /// allocates nothing. A value that is built owns its octets, or borrows them from the
@@ -48,107 +51,164 @@ use core::ops::Deref;
 /// let kept: Octets<'static> = borrowed.into_owned();
 /// assert_eq!(format!("{kept:?}"), "08696e");
 /// ```
-#[derive(Clone, Default)]
-pub struct Octets<'a>(Cow<'a, [u8]>);
+#[derive(Clone)]
+pub struct Octets<'a>(Repr<'a>);
+
+#[derive(Clone)]
+enum Repr<'a> {
+    Borrowed(&'a [u8]),
+    Inline { length: u8, octets: [u8; INLINE] },
+    Heap(Box<[u8]>),
+}
+
+/// [`Octets`] that borrow nothing, to keep in a struct.
+pub type OwnedOctets = Octets<'static>;
+
+impl Default for Octets<'_> {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
 
 impl<'a> Octets<'a> {
     /// No octet.
-    pub const EMPTY: Self = Self(Cow::Borrowed(&[]));
+    pub const EMPTY: Self = Self(Repr::Borrowed(&[]));
 
     /// Octets that are borrowed.
     pub const fn borrowed(octets: &'a [u8]) -> Self {
-        Self(Cow::Borrowed(octets))
+        Self(Repr::Borrowed(octets))
     }
 
     /// Octets that are owned.
-    pub const fn owned(octets: Vec<u8>) -> Octets<'static> {
-        Octets(Cow::Owned(octets))
+    pub fn owned(octets: Vec<u8>) -> Octets<'static> {
+        if octets.len() <= INLINE {
+            return copied(&octets);
+        }
+        Octets(Repr::Heap(octets.into_boxed_slice()))
     }
 
     /// The octets.
+    #[inline]
     pub fn as_slice(&self) -> &[u8] {
-        &self.0
+        match &self.0 {
+            Repr::Borrowed(octets) => octets,
+            Repr::Inline { length, octets } => &octets[..usize::from(*length)],
+            Repr::Heap(octets) => octets,
+        }
     }
 
     /// Whether the octets are borrowed.
     pub fn is_borrowed(&self) -> bool {
-        matches!(self.0, Cow::Borrowed(_))
+        matches!(self.0, Repr::Borrowed(_))
     }
 
     /// The octets for as long as what they are borrowed from, when they are borrowed:
     /// the slice outlives this value.
     pub fn as_borrowed(&self) -> Option<&'a [u8]> {
         match self.0 {
-            Cow::Borrowed(octets) => Some(octets),
-            Cow::Owned(_) => None,
+            Repr::Borrowed(octets) => Some(octets),
+            _ => None,
         }
     }
 
     /// The same octets, owned and kept as long as they are needed: `Octets<'static>`
-    /// is the type to write in a struct. They are copied when they were borrowed.
+    /// is the type to write in a struct. They are copied when they were borrowed, in
+    /// place up to 22 octets.
     #[doc(alias("to_owned", "owned", "keep"))]
     pub fn into_owned(self) -> Octets<'static> {
-        Octets(Cow::Owned(self.0.into_owned()))
+        match self.0 {
+            Repr::Borrowed(octets) => copied(octets),
+            Repr::Inline { length, octets } => Octets(Repr::Inline { length, octets }),
+            Repr::Heap(octets) => Octets(Repr::Heap(octets)),
+        }
     }
 
-    /// The octets as a vector: they are copied when they were borrowed.
+    /// The octets as a vector: they are copied unless they are on the heap.
     pub fn into_vec(self) -> Vec<u8> {
-        self.0.into_owned()
+        match self.0 {
+            Repr::Heap(octets) => octets.into_vec(),
+            _ => self.as_slice().to_vec(),
+        }
     }
 
-    /// The octets, to change them: they are copied first when they were borrowed.
-    pub fn to_mut(&mut self) -> &mut Vec<u8> {
-        self.0.to_mut()
+    /// The octets, to change them in place: they are copied first when they were
+    /// borrowed.
+    pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        if let Repr::Borrowed(octets) = self.0 {
+            *self = copied(octets);
+        }
+        match &mut self.0 {
+            Repr::Borrowed(_) => &mut [],
+            Repr::Inline { length, octets } => &mut octets[..usize::from(*length)],
+            Repr::Heap(octets) => octets,
+        }
     }
+}
+
+/// Owned octets, a copy of `octets`.
+fn copied(octets: &[u8]) -> Octets<'static> {
+    if octets.len() <= INLINE {
+        let mut inline = [0; INLINE];
+        inline[..octets.len()].copy_from_slice(octets);
+        return Octets(Repr::Inline {
+            length: octets.len() as u8,
+            octets: inline,
+        });
+    }
+    Octets(Repr::Heap(octets.into()))
 }
 
 impl Deref for Octets<'_> {
     type Target = [u8];
 
+    #[inline]
     fn deref(&self) -> &[u8] {
-        &self.0
+        self.as_slice()
     }
 }
 
 impl AsRef<[u8]> for Octets<'_> {
     fn as_ref(&self) -> &[u8] {
-        &self.0
+        self.as_slice()
     }
 }
 
 impl<'a> From<&'a [u8]> for Octets<'a> {
     fn from(octets: &'a [u8]) -> Self {
-        Self(Cow::Borrowed(octets))
+        Self::borrowed(octets)
     }
 }
 
 impl<'a, const N: usize> From<&'a [u8; N]> for Octets<'a> {
     fn from(octets: &'a [u8; N]) -> Self {
-        Self(Cow::Borrowed(octets))
+        Self::borrowed(octets)
     }
 }
 
 impl<'a> From<&'a Vec<u8>> for Octets<'a> {
     fn from(octets: &'a Vec<u8>) -> Self {
-        Self(Cow::Borrowed(octets))
+        Self::borrowed(octets)
     }
 }
 
 impl From<Vec<u8>> for Octets<'_> {
     fn from(octets: Vec<u8>) -> Self {
-        Self(Cow::Owned(octets))
+        Octets::owned(octets)
     }
 }
 
 impl<const N: usize> From<[u8; N]> for Octets<'_> {
     fn from(octets: [u8; N]) -> Self {
-        Self(Cow::Owned(octets.to_vec()))
+        copied(&octets)
     }
 }
 
 impl<'a> From<Cow<'a, [u8]>> for Octets<'a> {
     fn from(octets: Cow<'a, [u8]>) -> Self {
-        Self(octets)
+        match octets {
+            Cow::Borrowed(octets) => Self::borrowed(octets),
+            Cow::Owned(octets) => Octets::owned(octets),
+        }
     }
 }
 
@@ -229,11 +289,14 @@ impl super::Storage for Octets<'_> {
 
     #[inline]
     fn set_octet(&mut self, at: usize, value: u8) {
-        let octets = self.to_mut();
-        if octets.len() <= at {
-            octets.resize(at + 1, 0);
+        if at < self.len() {
+            self.as_mut_slice()[at] = value;
+            return;
         }
+        let mut octets = core::mem::take(self).into_vec();
+        octets.resize(at + 1, 0);
         octets[at] = value;
+        *self = Octets::owned(octets);
     }
 }
 
@@ -408,9 +471,9 @@ mod tests {
         assert_eq!(Vec::from(kept), [1, 2, 3]);
 
         let mut changed = borrowed;
-        changed.to_mut().push(4);
-        assert_eq!(changed, [1, 2, 3, 4]);
-        assert_eq!(format!("{changed:?}"), "01020304");
+        changed.as_mut_slice()[2] = 4;
+        assert_eq!(changed, [1, 2, 4]);
+        assert_eq!(format!("{changed:?}"), "010204");
     }
 
     #[test]
@@ -423,5 +486,37 @@ mod tests {
         assert_eq!(octets, [9, 2, 0, 4]);
         assert_eq!(received, [1, 2]);
         assert_eq!(octets.octet(7), 0);
+    }
+
+    #[test]
+    fn the_inline_form_takes_24_octets() {
+        // What a `Cow` takes on a target of 64 bits; on one of 32, a `Cow` takes 12
+        assert_eq!(core::mem::size_of::<Octets<'_>>(), 24);
+        if cfg!(target_pointer_width = "64") {
+            assert_eq!(core::mem::size_of::<Cow<'_, [u8]>>(), 24);
+        }
+    }
+
+    #[test]
+    fn owned_octets_of_22_are_in_place_and_more_on_the_heap() {
+        assert!(matches!(
+            Octets::owned(vec![1; 22]).0,
+            Repr::Inline { length: 22, .. }
+        ));
+        assert!(matches!(Octets::owned(vec![1; 23]).0, Repr::Heap(_)));
+        let received = [1u8, 2, 3];
+        let kept = Octets::from(&received).into_owned();
+        assert!(matches!(kept.0, Repr::Inline { length: 3, .. }));
+        assert_eq!(kept, [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_borrowed_octet_that_is_changed_is_copied_first() {
+        let received = [1u8, 2, 3];
+        let mut octets = Octets::from(&received);
+        octets.as_mut_slice()[0] = 9;
+        assert_eq!(octets, [9, 2, 3]);
+        assert_eq!(received, [1, 2, 3]);
+        assert!(!octets.is_borrowed());
     }
 }

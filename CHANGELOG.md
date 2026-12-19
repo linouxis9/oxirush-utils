@@ -20,10 +20,14 @@ All notable changes to `oxirush-utils` are recorded here.
 
 ### Changed
 
-- Breaking: `fields::Octets<'a>` is the octets of oxirush-aper: borrowed from the octets
-  that a value is decoded from, or owned (a `Cow`), with the same methods.
-  `Octets::copied` is gone: `Octets::from(slice)` borrows, and
-  `Octets::from(slice.to_vec())` or `Octets::from([..])` owns.
+- Breaking: `fields::Octets<'a>` is borrowed from the octets that a value is decoded
+  from, or owned as in 0.5: in place up to 22 octets, and on the heap above, at their
+  exact length. `into_owned()` copies borrowed octets in place up to 22, so keeping a
+  decoded value allocates only for its longer octet strings. `Octets::copied` is gone:
+  `Octets::from(slice)` borrows, and `Octets::from(slice.to_vec())` or
+  `Octets::from([..])` owns. `OwnedOctets` names `Octets<'static>`. In oxirush-pfcp, a
+  Session Establishment Request with 16 PDRs, decoded then made owned, takes 23
+  allocations, against 57 with the octets on the heap and 70 in its 0.1.
 - Breaking: a value decodes from `&'a [u8]` and borrows its octets: `Field<'a>`,
   `FieldTree<'a>`, and the octet kinds (`Lv8<'a>`, `Lv16<'a>`, `Rest<'a>`, `Fqdn<'a>`,
   `TextLv8<'a>`, `DigitsLv8<'a>` and the others) have a lifetime. The codec trait that a

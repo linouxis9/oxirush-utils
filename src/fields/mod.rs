@@ -40,7 +40,7 @@ mod octets;
 
 pub use kinds::*;
 pub use list::{IntoIter, List};
-pub use octets::{Extra, Octets, together};
+pub use octets::{Extra, Octets, OwnedOctets, together};
 
 /// What the accessor of a row gives of its IE: the value of an IE of one field, as the
 /// number of a Recovery or the value of a Cause, and the IE itself otherwise.
