@@ -182,16 +182,16 @@ macro_rules! table {
                 &[<$ty:snake:upper _TABLE>]
             }
 
-            #[allow(unused_assignments, unused_variables, unused_mut)]
+            // A match, which the compiler makes a jump table or a search, where a chain of
+            // comparisons tried each row in turn.
+            #[allow(unreachable_patterns)]
             fn position(ie_type: <$proto as $crate::tables::Protocol>::Key) -> Option<usize> {
-                let mut at = 0;
-                $(
-                    if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return Some(at);
-                    }
-                    at += 1;
-                )*
-                None
+                #[allow(non_camel_case_types, dead_code)]
+                enum Row { $($field),* }
+                match ie_type {
+                    $( $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) => Some(Row::$field as usize), )*
+                    _ => None,
+                }
             }
 
             const PRESIZE: bool = false $( || $crate::table!(@large {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?)) )*;
@@ -217,12 +217,11 @@ macro_rules! table {
             }
 
             fn place<'i, M: $crate::fields::MakeOctets<'i, 'a>>(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key, body: &'i [u8]) -> crate::$im::Placing {
-                $(
-                    if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return $crate::table!(@place {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field, body);
-                    }
-                )*
-                crate::$im::Placing::Unexpected
+                #[allow(unreachable_patterns)]
+                match ie_type {
+                    $( $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) => $crate::table!(@place {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field, body), )*
+                    _ => crate::$im::Placing::Unexpected,
+                }
             }
 
             fn emit(&self, ie_type: <$proto as $crate::tables::Protocol>::Key, nth: usize, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<bool, $error> {
