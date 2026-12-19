@@ -251,7 +251,7 @@ macro_rules! bits {
         }
 
         impl<'a> $codec for $ty {
-            fn decode(octets: &'a [u8]) -> Option<Self> {
+            fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
                 if octets.len() < $min {
                     return None;
                 }
@@ -691,11 +691,11 @@ macro_rules! layout {
 
         impl<'a> $codec for $ty $(<$lt>)? {
             #[allow(unused_variables)]
-            fn decode(octets: &'a [u8]) -> Option<Self> {
+            fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
                 let mut rest = octets;
-                $($( let $head = <$hkind as $crate::fields::Field>::read(&mut rest)?; )*)?
+                $($( let $head = <$hkind as $crate::fields::Field>::read_with::<M>(&mut rest)?; )*)?
                 $(
-                    let first = <$fk as $crate::fields::Field>::read(&mut rest)?;
+                    let first = <$fk as $crate::fields::Field>::read_with::<M>(&mut rest)?;
                     $( let $flag = $crate::layout!(@bits read [$($width $(as $fkind)?)?] first, $bit); )*
                     $(
                         let $field = $crate::layout!(@decode [$($cond)?] $crate::layout!(@read rest, [$kind $(<$klt>)? $(<$param $(<$plt>)?>)?] $(, $length)?));
@@ -924,11 +924,11 @@ macro_rules! layout {
     };
     (@part $codec:path, $ty:ident [$($lt:lifetime)?] $part:literal) => {
         impl<'a> $crate::fields::Field<'a> for $ty $(<$lt>)? {
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
-                let length = usize::from(<u16 as $crate::fields::Field>::read(octets)?);
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+                let length = usize::from(<u16 as $crate::fields::Field>::read_with::<M>(octets)?);
                 let (within, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
-                <Self as $codec>::decode(within)
+                <Self as $codec>::decode_with::<M>(within)
             }
             fn write(&self, out: &mut $crate::__alloc::vec::Vec<u8>) {
                 // put() refuses one that does not encode, or is longer than its length says.
@@ -978,11 +978,11 @@ macro_rules! layout {
     (@from_tree [$cond:expr] $reading:ident, $read:expr, $name:expr, $kind:ty) => { $reading.optional($read, $name, <$kind as $crate::fields::FieldTree>::from_tree) };
     // A field read from the octets left, or from the first `length` of them, the others
     // being the next field's or the unknown octets.
-    (@read $rest:ident, [$($kind:tt)+]) => { <$($kind)+ as $crate::fields::Field>::read(&mut $rest) };
+    (@read $rest:ident, [$($kind:tt)+]) => { <$($kind)+ as $crate::fields::Field>::read_with::<M>(&mut $rest) };
     (@read $rest:ident, [$($kind:tt)+], $length:expr) => {{
         let (mut head, tail) = $rest.split_at(usize::min($length, $rest.len()));
         $rest = tail;
-        <$($kind)+ as $crate::fields::Field>::read(&mut head)
+        <$($kind)+ as $crate::fields::Field>::read_with::<M>(&mut head)
     }};
     // A field of the octet of flags is one of `bits!`: a flag of one bit, or a number
     // of `width` bits or a value of its table (`as`), at its bit of the octet.
@@ -1196,7 +1196,7 @@ macro_rules! named_values {
         /// `Narrow` field.
         impl<'a> $crate::fields::Field<'a> for $ty {
             const OCTETS: Option<usize> = Some(1);
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
                 let (&first, rest) = octets.split_first()?;
                 *octets = rest;
                 Some(Self::from_value(first))

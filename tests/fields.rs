@@ -274,8 +274,8 @@ mod shadowed {
 /// `into_owned()` gives the same field, which outlives them, under its `Owned` alias.
 mod borrowed {
     use oxirush_utils::fields::{
-        Counted, Extra, Field, IntoOwned, List, Lv8, Octets, OwnedLv8, OwnedOctets, OwnedTextLv16,
-        TextLv16,
+        Borrowing, Copying, Counted, Extra, Field, IntoOwned, List, Lv8, Octets, OwnedLv8,
+        OwnedOctets, OwnedTextLv16, TextLv16,
     };
 
     #[test]
@@ -290,6 +290,29 @@ mod borrowed {
         drop(received);
         assert!(!kept.0.0.is_borrowed());
         assert_eq!((&kept.0.0[..], &kept.1.0[..]), (&b"abc"[..], &b"hi"[..]));
+    }
+
+    #[test]
+    fn a_kind_read_by_copying_borrows_nothing() {
+        let received = vec![3, b'a', b'b', b'c', 2, 1, 7, 2, 8, 9];
+        let mut rest = &received[..];
+        let label: OwnedLv8 = Lv8::read_with::<Copying>(&mut rest).unwrap();
+        let counted: Counted<OwnedLv8> = Counted::read_with::<Copying>(&mut rest).unwrap();
+        assert!(rest.is_empty());
+        drop(received);
+        assert!(!label.0.is_borrowed() && counted.0.iter().all(|label| !label.0.is_borrowed()));
+        assert_eq!(
+            (&label.0[..], &counted.0[1].0[..]),
+            (&b"abc"[..], &[8, 9][..])
+        );
+        // Borrowing reads as `read` does
+        let received = [1, 5];
+        assert!(
+            Lv8::read_with::<Borrowing>(&mut &received[..])
+                .unwrap()
+                .0
+                .is_borrowed()
+        );
     }
 
     #[test]

@@ -216,7 +216,7 @@ macro_rules! table {
                 $( $crate::table!(@reserve {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] self.$field, [<count_ $field>]); )*
             }
 
-            fn place(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key, body: &'a [u8]) -> crate::$im::Placing {
+            fn place<'i, M: $crate::fields::MakeOctets<'i, 'a>>(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key, body: &'i [u8]) -> crate::$im::Placing {
                 $(
                     if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
                         return $crate::table!(@place {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field, body);
@@ -302,7 +302,7 @@ macro_rules! table {
             fn reread(&self) -> Option<Self> {
                 let mut octets = $crate::__alloc::vec::Vec::new();
                 crate::$tm::encode_scope(self, &mut octets).ok()?;
-                crate::$tm::decode_scope::<$ty<'_>>(&octets).ok().map($crate::fields::IntoOwned::into_owned)
+                crate::$tm::decode_scope::<$crate::fields::Copying, $ty<'static>>(&octets).ok()
             }
         }
 
@@ -430,13 +430,13 @@ macro_rules! table {
         $crate::table!(@place_once $fam $p ($t) $f, $body)
     };
     (@place_once {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} Cb ($t:ty) $f:expr, $body:expr) => {
-        $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$tm::decode_boxed(&mut $f, $body))
+        $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$tm::decode_boxed::<M, _>(&mut $f, $body))
     };
     (@place_once {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} Ob ($t:ty) $f:expr, $body:expr) => {
-        $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$tm::decode_boxed(&mut $f, $body))
+        $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$tm::decode_boxed::<M, _>(&mut $f, $body))
     };
     (@place_once {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $p:ident ($t:ty) $f:expr, $body:expr) => {
-        $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$im::Listed::decode_into(&mut $f, $body))
+        $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$im::Listed::decode_into::<M>(&mut $f, $body))
     };
     // A row there once that has its value repeats it; one that has none takes it when it
     // decodes.
@@ -450,7 +450,7 @@ macro_rules! table {
     (@place {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [* $($max:literal)?] $p:ident ($t:ty) $f:expr, $body:expr) => {
         if $crate::table!(@full {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$($max)?] $f) {
             crate::$im::Placing::Repeated
-        } else if <$t as crate::$im::Listed>::decode_push(&mut $f, $body) {
+        } else if <$t as crate::$im::Listed>::decode_push::<M>(&mut $f, $body) {
             crate::$im::Placing::Placed
         } else {
             crate::$im::Placing::Malformed
@@ -483,8 +483,8 @@ macro_rules! table {
 
     (@kind {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} group $ty:ident) => {
         impl<'a> crate::$im::Codec<'a> for $ty<'a> {
-            fn decode(octets: &'a [u8]) -> Option<Self> {
-                crate::$tm::decode_scope(octets).ok()
+            fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
+                crate::$tm::decode_scope::<M, Self>(octets).ok()
             }
 
             fn encode(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<(), $error> {
@@ -498,19 +498,19 @@ macro_rules! table {
 
         impl<'a> crate::$im::Listed<'a> for $ty<'a> {
             // A grouped IE is large: it is decoded in its place, and not moved there.
-            fn decode_into(slot: &mut Option<Self>, octets: &'a [u8]) -> bool {
+            fn decode_into<'i, M: $crate::fields::MakeOctets<'i, 'a>>(slot: &mut Option<Self>, octets: &'i [u8]) -> bool {
                 let scope = slot.insert(Self::default());
-                if crate::$tm::decode_scope_into(scope, octets).is_err() {
+                if crate::$tm::decode_scope_sized::<M, Self>(scope, octets, false).is_err() {
                     *slot = None;
                     return false;
                 }
                 true
             }
 
-            fn decode_push(list: &mut impl $crate::tables::Entries<Self>, octets: &'a [u8]) -> bool {
+            fn decode_push<'i, M: $crate::fields::MakeOctets<'i, 'a>>(list: &mut impl $crate::tables::Entries<Self>, octets: &'i [u8]) -> bool {
                 list.push(Self::default());
                 let last = list.len() - 1;
-                if crate::$tm::decode_scope_into(&mut list[last], octets).is_err() {
+                if crate::$tm::decode_scope_sized::<M, Self>(&mut list[last], octets, false).is_err() {
                     list.pop();
                     return false;
                 }
@@ -925,15 +925,15 @@ macro_rules! messages {
                 [$( crate::$rm::$ty::table().name ),*]
             }
 
-            pub(crate) fn decode(message_type: u8, octets: &'a [u8]) -> Result<Self, crate::$im::IeFault> {
+            pub(crate) fn decode<'i, M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> Result<Self, crate::$im::IeFault> {
                 Ok(match message_type {
                     $( $code => {
                         // The message is decoded in its box, and not moved there.
                         let mut body = $crate::__alloc::boxed::Box::<crate::$rm::$ty<'a>>::default();
-                        crate::$tm::decode_scope_sized(&mut *body, octets, true)?;
+                        crate::$tm::decode_scope_sized::<M, _>(&mut *body, octets, true)?;
                         Self::$ty(body)
                     } )*
-                    other => Self::Other { message_type: other, octets: $crate::fields::Octets::borrowed(octets) },
+                    other => Self::Other { message_type: other, octets: M::octets(octets) },
                 })
             }
 

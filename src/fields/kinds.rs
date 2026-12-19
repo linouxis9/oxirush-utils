@@ -7,7 +7,7 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 
 #[cfg(feature = "tree")]
 use super::text_from_tree;
-use super::{Deviate, FieldError, Finding, Octets, Path, together};
+use super::{Borrowing, Deviate, FieldError, Finding, MakeOctets, Octets, Path, together};
 
 /// A field of a layout: its octets, read in network order.
 pub trait Field<'a>: Sized {
@@ -16,8 +16,14 @@ pub trait Field<'a>: Sized {
     /// The cells narrower than an octet that it lays out, which the test `spec` compares
     /// with the figure: none for a field of whole octets.
     const CELLS: &'static [NarrowCell] = &[];
-    /// Read the field, and step over it.
-    fn read(octets: &mut &'a [u8]) -> Option<Self>;
+    /// Read the field, and step over it, with the octets that it holds made by `M`:
+    /// borrowed from `octets`, or copied.
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self>;
+    /// Read the field, which borrows its octets, and step over it.
+    #[inline]
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+        Self::read_with::<Borrowing>(octets)
+    }
     /// Write the field, which fits its bits: [`put`] refuses one that does not.
     fn write(&self, out: &mut Vec<u8>);
     /// Its length.
@@ -282,7 +288,7 @@ macro_rules! number_field {
             const OCTETS: Option<usize> = Some(core::mem::size_of::<$t>());
 
             #[inline]
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
                 take(octets).map(<$t>::from_be_bytes)
             }
             #[inline]
@@ -321,7 +327,7 @@ macro_rules! signed_field {
             const OCTETS: Option<usize> = Some(core::mem::size_of::<$t>());
 
             #[inline]
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
                 take(octets).map(<$t>::from_be_bytes)
             }
             #[inline]
@@ -406,8 +412,8 @@ impl<'a, E: Narrowable> Field<'a> for Narrow<E> {
         width: E::BITS as u8,
     }];
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        let octet = u8::read(octets)?;
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        let octet = u8::read_with::<M>(octets)?;
         Some(Self {
             value: E::from_value(octet & mask::<E>()),
             spare: octet & !mask::<E>(),
@@ -520,8 +526,8 @@ impl<'a, const BITS: u32> Field<'a> for Number<BITS> {
     const OCTETS: Option<usize> = Some(1);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        u8::read(octets).map(Self)
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        u8::read_with::<M>(octets).map(Self)
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -557,7 +563,7 @@ impl<'a> Field<'a> for U40 {
     const OCTETS: Option<usize> = Some(5);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         let [a, b, c, d, e] = take::<5>(octets)?;
         Some(Self(u64::from_be_bytes([0, 0, 0, a, b, c, d, e])))
     }
@@ -612,7 +618,7 @@ impl<'a, const N: usize> Field<'a> for [u8; N] {
     const OCTETS: Option<usize> = Some(N);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         take::<N>(octets)
     }
     #[inline]
@@ -661,11 +667,11 @@ macro_rules! __length_value {
     ($ty:ident $length:ty, $tree:ident $(($fields:expr, $takes:expr))?) => {
         impl<'a> $crate::fields::Field<'a> for $ty<'a> {
             #[inline]
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
-                let length = usize::from(<$length as $crate::fields::Field>::read(octets)?);
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+                let length = usize::from(<$length as $crate::fields::Field>::read_with::<M>(octets)?);
                 let (value, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
-                Some(Self($crate::fields::Octets::borrowed(value)))
+                Some(Self(M::octets(value)))
             }
             #[inline]
             fn write(&self, out: &mut $crate::__alloc::vec::Vec<u8>) {
@@ -729,9 +735,9 @@ impl<'a> Field<'a> for Rest<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         let all = core::mem::take(octets);
-        Some(Self(Octets::borrowed(all)))
+        Some(Self(M::octets(all)))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -779,8 +785,8 @@ impl<'a> Field<'a> for Percent {
     const OCTETS: Option<usize> = Some(1);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        u8::read(octets).map(Self)
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        u8::read_with::<M>(octets).map(Self)
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -830,8 +836,8 @@ impl<'a> Field<'a> for Spare {
     const OCTETS: Option<usize> = Some(1);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        u8::read(octets).map(Self)
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        u8::read_with::<M>(octets).map(Self)
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -886,11 +892,11 @@ pub struct Counted<T>(pub Vec<T>);
 
 impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        let count = u8::read(octets)?;
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        let count = u8::read_with::<M>(octets)?;
         let mut values = Vec::with_capacity(usize::from(count).min(octets.len()));
         for _ in 0..count {
-            values.push(T::read(octets)?);
+            values.push(T::read_with::<M>(octets)?);
         }
         Some(Self(values))
     }
@@ -955,10 +961,10 @@ impl<'a, T: Field<'a>> Field<'a> for Each<T> {
     const CELLS: &'static [NarrowCell] = T::CELLS;
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         let mut values = Vec::new();
         while !octets.is_empty() {
-            values.push(T::read(octets)?);
+            values.push(T::read_with::<M>(octets)?);
         }
         Some(Self(values))
     }
@@ -1008,13 +1014,13 @@ pub struct Entries16<T>(pub Vec<T>);
 
 impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        let length = usize::from(u16::read(octets)?);
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        let length = usize::from(u16::read_with::<M>(octets)?);
         let (mut within, rest) = octets.split_at_checked(length)?;
         *octets = rest;
         let mut entries = Vec::new();
         while !within.is_empty() {
-            entries.push(T::read(&mut within)?);
+            entries.push(T::read_with::<M>(&mut within)?);
         }
         Some(Self(entries))
     }
@@ -1126,7 +1132,7 @@ impl<'a> Field<'a> for PlmnId {
         },
     ];
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         take(octets).map(Self)
     }
     #[inline]
@@ -1174,7 +1180,7 @@ impl<'a> Field<'a> for U24 {
     const OCTETS: Option<usize> = Some(3);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         let [a, b, c] = take::<3>(octets)?;
         Some(Self(u32::from_be_bytes([0, a, b, c])))
     }
@@ -1224,7 +1230,7 @@ macro_rules! address_field {
             const OCTETS: Option<usize> = Some($n);
 
             #[inline]
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
                 take::<$n>(octets).map(<$t>::from)
             }
             #[inline]
@@ -1281,8 +1287,8 @@ impl<'a> Field<'a> for Ipv4Address {
     const OCTETS: Option<usize> = Some(4);
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        Ipv4Addr::read(octets).map(Self)
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Ipv4Addr::read_with::<M>(octets).map(Self)
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1500,8 +1506,8 @@ impl<'a> Field<'a> for Fqdn<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        Some(Self(Octets::borrowed(core::mem::take(octets))))
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Some(Self(M::octets(core::mem::take(octets))))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1570,8 +1576,8 @@ impl fmt::Debug for SecretLv8<'_> {
 
 impl<'a> Field<'a> for SecretLv8<'a> {
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        Lv8::read(octets).map(|value| Self(value.0))
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Lv8::read_with::<M>(octets).map(|value| Self(value.0))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1631,8 +1637,8 @@ impl<'a> Field<'a> for SecretRest<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        Rest::read(octets).map(|value| Self(value.0))
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Rest::read_with::<M>(octets).map(|value| Self(value.0))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1677,8 +1683,8 @@ impl fmt::Debug for SecretTextLv8<'_> {
 
 impl<'a> Field<'a> for SecretTextLv8<'a> {
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        Lv8::read(octets).map(|value| Self(value.0))
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Lv8::read_with::<M>(octets).map(|value| Self(value.0))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1803,8 +1809,8 @@ impl<'a> Field<'a> for Digits<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &'a [u8]) -> Option<Self> {
-        Rest::read(octets).map(|value| Self(value.0))
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Rest::read_with::<M>(octets).map(|value| Self(value.0))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1873,11 +1879,11 @@ macro_rules! identity_lv8 {
     ($($ty:ident($length:ty) $as_text:ident $takes:ident $from_text:expr),*) => {$(
         impl<'a> Field<'a> for $ty<'a> {
             #[inline]
-            fn read(octets: &mut &'a [u8]) -> Option<Self> {
-                let length = usize::from(<$length as Field>::read(octets)?);
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+                let length = usize::from(<$length as Field>::read_with::<M>(octets)?);
                 let (value, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
-                Some(Self(Octets::borrowed(value)))
+                Some(Self(M::octets(value)))
             }
             #[inline]
             fn write(&self, out: &mut Vec<u8>) {

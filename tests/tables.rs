@@ -20,7 +20,7 @@
 
 #![cfg(feature = "tables")]
 
-use oxirush_utils::fields::Path;
+use oxirush_utils::fields::{Copying, MakeOctets, Path};
 use oxirush_utils::tables::{
     self, Checking, Missing, Placed, Placing, Protocol, Raw, Row, Scope, Table, TableFinding,
     WrongMessage,
@@ -120,7 +120,7 @@ impl Protocol for Toy {
         true
     }
 
-    fn raw(key: u8, content: &[u8]) -> ToyRaw {
+    fn raw<'i, 'o, M: MakeOctets<'i, 'o>>(key: u8, content: &'i [u8]) -> ToyRaw {
         ToyRaw {
             key,
             length: content.len(),
@@ -223,7 +223,7 @@ impl<'a> Scope<'a> for Bare {
 
     fn presize(&mut self, _octets: &[u8]) {}
 
-    fn place(&mut self, _ie_type: u8, _body: &[u8]) -> Placing {
+    fn place<'i, M: MakeOctets<'i, 'a>>(&mut self, _ie_type: u8, _body: &'i [u8]) -> Placing {
         Placing::Unexpected
     }
 
@@ -276,7 +276,7 @@ impl<'a> Scope<'a> for Bare {
     fn reread(&self) -> Option<Self> {
         let mut octets = Vec::new();
         tables::encode_scope(self, &mut octets).ok()?;
-        tables::decode_scope(&octets).ok()
+        tables::decode_scope::<Copying, _>(&octets).ok()
     }
 }
 

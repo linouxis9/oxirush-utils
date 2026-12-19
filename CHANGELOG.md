@@ -18,6 +18,11 @@ All notable changes to `oxirush-utils` are recorded here.
   nothing. To keep a part of a decoded value, `part.clone().into_owned()`: the clone of
   borrowed octets copies none, and `into_owned()` of a `Vec` or a `List` keeps its
   allocation.
+- `fields::MakeOctets`, with `Borrowing` and `Copying`: how a decode makes the octets of
+  the values that it reads. `Field::read_with`, the `Codec::decode_with` of a protocol,
+  `Scope::place`, `Protocol::raw` and `tables::decode_scope` take it, so that one decode
+  either borrows the octets or copies each as it reads it, into a value of `'static`
+  without a value that borrows. `Scope::reread` decodes so.
 - `fields::List`: a list that holds its first value in place, and the others on the
   heap from the second, with the methods of a `Vec` that do not need its values in one
   allocation, and `tables::Entries`, what a `Vec` and a `List` have in common for a row.
@@ -71,9 +76,11 @@ All notable changes to `oxirush-utils` are recorded here.
 | `pub struct SdfFilter "8.2.5" { ... flow_description "...": TextLv16 if fd, }` in `layout!` | `pub struct SdfFilter<'a> "8.2.5" { ... flow_description "...": TextLv16<'a> if fd, }` |
 | a row `network_instance: "Network Instance" O NetworkInstance [N4],` in `table!` | `... O NetworkInstance<'a> [N4],` |
 | `1 "Create PDR" grouped "7.5.2.2-1" => CreatePdr;` in `ies!` | `... => CreatePdr<'a>;` |
-| `impl Codec for X { fn decode(octets: &[u8]) ... }` | `impl<'a> Codec<'a> for X<'a> { fn decode(octets: &'a [u8]) ... }` |
-| `impl Field for X { fn read(octets: &mut &[u8]) -> Option<Self> }` | `impl<'a> Field<'a> for X { fn read(octets: &mut &'a [u8]) -> Option<Self> }` |
-| `type Raw = RawIe;` and `fn raw(key, content: &[u8]) -> RawIe` of a `Protocol` | `type Raw<'a> = RawIe<'a>;` and `fn raw(key, content: &[u8]) -> RawIe<'_>` |
+| `impl Codec for X { fn decode(octets: &[u8]) ... }`, the trait of the values of a protocol, which `bits!`, `layout!` and `table!` implement | `impl<'a> Codec<'a> for X<'a> { fn decode_with<'i, M: MakeOctets<'i, 'a>>(octets: &'i [u8]) ... }`, its octets made by `M::octets(slice)`; the trait has `decode(octets: &'a [u8])`, which calls `decode_with::<Borrowing>` |
+| `impl Field for X { fn read(octets: &mut &[u8]) -> Option<Self> }` | `impl<'a> Field<'a> for X { fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> }`, the fields that it holds read with `read_with::<M>`; `read` is provided |
+| `type Raw = RawIe;` and `fn raw(key, content: &[u8]) -> RawIe` of a `Protocol` | `type Raw<'a> = RawIe<'a>;` and `fn raw<'i, 'o, M: MakeOctets<'i, 'o>>(key, content: &'i [u8]) -> RawIe<'o>` |
+| `fn decode_push(list: &mut Vec<Self>, octets: &[u8]) -> bool` and `decode_into` of the protocol's trait `Listed` | `fn decode_push<'i, M: MakeOctets<'i, 'a>>(list: &mut impl Entries<Self>, octets: &'i [u8]) -> bool`, `decode_into` likewise |
+| `tables::decode_scope(octets)`, `decode_scope_into(&mut scope, octets)`, `decode_scope_sized(...)` | `decode_scope::<Borrowing, _>(octets)`, or `Copying` for a scope that borrows nothing; `decode_scope_sized::<M, _>(&mut scope, octets, false)` |
 | `tables::reread(&scope)` | `scope.reread()` |
 | `Octets::copied(slice)` | `Octets::from(slice)`, or `Octets::from(slice.to_vec())` to own |
 | `extra: Octets::default()`, `extra: Octets::from(vec)` of a value | `extra: Extra::default()`, `extra: Extra::from(vec)` |
@@ -89,7 +96,6 @@ All notable changes to `oxirush-utils` are recorded here.
 Every crate of a program that takes oxirush-utils moves to 0.6 at once: with 0.5 and 0.6
 in one build, two `tree::Value` types and two `identity` types do not mix, and the crates
 pass them between them.
-| `fn decode_push(list: &mut Vec<Self>, octets: &'a [u8]) -> bool` of the trait `Listed` | `fn decode_push(list: &mut impl Entries<Self>, octets: &'a [u8]) -> bool` |
 
 ## 0.5.0 - 2026-11-29
 

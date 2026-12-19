@@ -72,8 +72,12 @@ pub trait Protocol: Debug + Sized + 'static {
     /// Whether a scope reads an IE of `key` and `content` as the value of a row: not one
     /// that it keeps as octets whatever its table, as one of a null length.
     fn placeable(key: Self::Key, content: &[u8]) -> bool;
-    /// The IE that a scope keeps as octets, of `key` and `content`, which it borrows.
-    fn raw(key: Self::Key, content: &[u8]) -> Self::Raw<'_>;
+    /// The IE that a scope keeps as octets, of `key` and `content`, whose octets `M`
+    /// makes: borrowed, or copied.
+    fn raw<'i, 'o, M: crate::fields::MakeOctets<'i, 'o>>(
+        key: Self::Key,
+        content: &'i [u8],
+    ) -> Self::Raw<'o>;
 }
 
 /// An IE that a scope keeps as octets.
@@ -470,7 +474,11 @@ pub trait Scope<'a>: Default {
     /// Size the lists for the IEs of `octets`.
     fn presize(&mut self, octets: &[u8]);
     /// Read the content of an IE of `ie_type` into its field.
-    fn place(&mut self, ie_type: <Self::P as Protocol>::Key, body: &'a [u8]) -> Placing;
+    fn place<'i, M: crate::fields::MakeOctets<'i, 'a>>(
+        &mut self,
+        ie_type: <Self::P as Protocol>::Key,
+        body: &'i [u8],
+    ) -> Placing;
     /// Write the `nth` value of the field of `ie_type`: `false` for one that is not there.
     fn emit(
         &self,
@@ -575,39 +583,33 @@ type Fault<'a, S> = <<S as Scope<'a>>::P as Protocol>::Fault;
 
 /// Decode a grouped IE in a box that `slot`, which is empty, takes: `false`, and the slot
 /// left empty, for octets that are not one.
-pub fn decode_boxed<'a, S: Scope<'a>>(
+pub fn decode_boxed<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     slot: &mut Option<alloc::boxed::Box<S>>,
-    octets: &'a [u8],
+    octets: &'i [u8],
 ) -> bool {
     let scope = slot.insert(alloc::boxed::Box::default());
-    if decode_scope_into(&mut **scope, octets).is_err() {
+    if decode_scope_sized::<M, S>(&mut **scope, octets, false).is_err() {
         *slot = None;
         return false;
     }
     true
 }
 
-/// The scope of `octets`.
-pub fn decode_scope<'a, S: Scope<'a>>(octets: &'a [u8]) -> Result<S, Fault<'a, S>> {
+/// The scope of `octets`, whose octets `M` makes: borrowed, or copied.
+pub fn decode_scope<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
+    octets: &'i [u8],
+) -> Result<S, Fault<'a, S>> {
     let mut scope = S::default();
-    decode_scope_into(&mut scope, octets)?;
+    decode_scope_sized::<M, S>(&mut scope, octets, false)?;
     Ok(scope)
-}
-
-/// The scope of `octets`, in `scope`, which is empty.
-pub fn decode_scope_into<'a, S: Scope<'a>>(
-    scope: &mut S,
-    octets: &'a [u8],
-) -> Result<(), Fault<'a, S>> {
-    decode_scope_sized(scope, octets, false)
 }
 
 /// The scope of `octets`, in `scope`, which is empty; its large lists sized first by a
 /// pass over its IEs where `presize` asks for it: a message, whose lists of grouped IEs
 /// are long, and not a grouped IE, whose lists are short or empty.
-pub fn decode_scope_sized<'a, S: Scope<'a>>(
+pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     scope: &mut S,
-    octets: &'a [u8],
+    octets: &'i [u8],
     presize: bool,
 ) -> Result<(), Fault<'a, S>> {
     if presizes::<S>(presize) {
@@ -625,7 +627,7 @@ pub fn decode_scope_sized<'a, S: Scope<'a>>(
         let placing = match !<S::P as Protocol>::placeable(ie_type, body) {
             true => Placing::Unexpected,
             false if kept_first.contains(&ie_type) => Placing::Repeated,
-            false => scope.place(ie_type, body),
+            false => scope.place::<M>(ie_type, body),
         };
         // No row is of a type that a scope never places, which a null length leaves out.
         if unread(placing, body) && once::<S>(ie_type) && !kept_first.contains(&ie_type) {
@@ -634,7 +636,9 @@ pub fn decode_scope_sized<'a, S: Scope<'a>>(
         let placed = match placing {
             Placing::Placed => Placed::Field(ie_type),
             _ => {
-                scope.raw_mut().push(<S::P as Protocol>::raw(ie_type, body));
+                scope
+                    .raw_mut()
+                    .push(<S::P as Protocol>::raw::<M>(ie_type, body));
                 Placed::Raw
             }
         };

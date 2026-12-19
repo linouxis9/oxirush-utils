@@ -146,6 +146,40 @@ impl<'a> Octets<'a> {
 }
 
 /// Owned octets, a copy of `octets`.
+/// How a decode makes the octets of the values that it reads, from the octets `'i` that
+/// it reads, for values of `'o`: [`Borrowing`] borrows them, and [`Copying`] copies each
+/// as it reads it, in place up to 22 octets, for a value that borrows nothing. A decode
+/// is one function, generic over this choice: a value decoded by `Copying` is the value
+/// that `Borrowing` gives, made owned, without the value that borrows.
+pub trait MakeOctets<'i, 'o> {
+    /// The octets of a value, which the decode reads in `octets`.
+    fn octets(octets: &'i [u8]) -> Octets<'o>;
+}
+
+/// A decode that borrows the octets of its values from the octets that it reads.
+#[derive(Debug, Clone, Copy)]
+pub enum Borrowing {}
+
+impl<'a> MakeOctets<'a, 'a> for Borrowing {
+    #[inline]
+    fn octets(octets: &'a [u8]) -> Octets<'a> {
+        Octets::borrowed(octets)
+    }
+}
+
+/// A decode that copies the octets of its values as it reads them: its values borrow
+/// nothing.
+#[derive(Debug, Clone, Copy)]
+pub enum Copying {}
+
+impl<'i> MakeOctets<'i, 'static> for Copying {
+    #[inline]
+    fn octets(octets: &'i [u8]) -> Octets<'static> {
+        copied(octets)
+    }
+}
+
+#[inline]
 fn copied(octets: &[u8]) -> Octets<'static> {
     if octets.len() <= INLINE {
         let mut inline = [0; INLINE];
