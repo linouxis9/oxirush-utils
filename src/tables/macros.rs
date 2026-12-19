@@ -33,10 +33,12 @@
 /// is `M`, `C`, `CO` or `O` (as the protocol's presences name them), followed by
 /// `*` for a list or `*N` for a list of at most N, and `TYPE` the type of its value. `Cb`
 /// and `Ob` are `C` and `O` of a grouped IE that the field boxes, as it is large and most
-/// scopes lack it. A field that several rows share, which the wire does not tell apart,
-/// lists them after `roles`, each with its presence and its interfaces, which are the
-/// row's; its own are those where a constructor takes it: where one of its rows is
-/// mandatory. A row whose condition the scope alone shows ends with
+/// scopes lack it. A list of a type without a lifetime, a value that borrows nothing, is a
+/// [`List`](crate::fields::List), which holds its first value in place; a list of a type
+/// with one, a grouped IE or a value that borrows octets, is a `Vec`. A field that several
+/// rows share, which the wire does not tell apart, lists them after `roles`, each with its
+/// presence and its interfaces, which are the row's; its own are those where a
+/// constructor takes it: where one of its rows is mandatory. A row whose condition the scope alone shows ends with
 /// `absent(|scope| condition)`, where the check reports it there, and `if |scope|
 /// condition`, where it reports it missing. A table whose rows are the scope above rows
 /// with a condition on its IEs begins with `@ function;`, which checks those conditions
@@ -77,7 +79,7 @@ macro_rules! table {
         pub struct $ty<'a> {
             $(
                 #[doc = concat!("The ", $row, " IE.")]
-                pub $field: $crate::table!(@field {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?)),
+                pub $field: $crate::table!(@field {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) [$($vlt)?]),
             )*
             /// The IEs that the scope keeps as octets, in the order of the wire.
             pub raw: $crate::__alloc::vec::Vec<crate::$im::RawIe<'a>>,
@@ -384,10 +386,13 @@ macro_rules! table {
     // The key of the IEs of a row: its IE type, or its IE type and its instance.
     (@key {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $vty:ident) => { <$vty as crate::$im::IeType>::IE_TYPE };
     (@key {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $vty:ident $instance:literal) => { (<$vty as crate::$im::IeType>::IE_TYPE, $instance) };
-    (@field $fam:tt [] Cb ($t:ty)) => { Option<$crate::__alloc::boxed::Box<$t>> };
-    (@field $fam:tt [] Ob ($t:ty)) => { Option<$crate::__alloc::boxed::Box<$t>> };
-    (@field $fam:tt [] $p:ident ($t:ty)) => { Option<$t> };
-    (@field $fam:tt [* $($max:literal)?] $p:ident ($t:ty)) => { $crate::__alloc::vec::Vec<$t> };
+    (@field $fam:tt [] Cb ($t:ty) $lt:tt) => { Option<$crate::__alloc::boxed::Box<$t>> };
+    (@field $fam:tt [] Ob ($t:ty) $lt:tt) => { Option<$crate::__alloc::boxed::Box<$t>> };
+    (@field $fam:tt [] $p:ident ($t:ty) $lt:tt) => { Option<$t> };
+    // A list of values that borrow nothing, which are small, holds the first in place; a
+    // list of grouped IEs, or of values that borrow octets, is a `Vec`.
+    (@field $fam:tt [* $($max:literal)?] $p:ident ($t:ty) []) => { $crate::fields::List<$t> };
+    (@field $fam:tt [* $($max:literal)?] $p:ident ($t:ty) [$lt:lifetime]) => { $crate::__alloc::vec::Vec<$t> };
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} M) => { crate::$tm::Presence::Mandatory };
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} C) => { crate::$tm::Presence::Conditional };
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} O) => { crate::$tm::Presence::Optional };
@@ -502,7 +507,7 @@ macro_rules! table {
                 true
             }
 
-            fn decode_push(list: &mut $crate::__alloc::vec::Vec<Self>, octets: &'a [u8]) -> bool {
+            fn decode_push(list: &mut impl $crate::tables::Entries<Self>, octets: &'a [u8]) -> bool {
                 list.push(Self::default());
                 let last = list.len() - 1;
                 if crate::$tm::decode_scope_into(&mut list[last], octets).is_err() {

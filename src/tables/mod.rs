@@ -363,6 +363,71 @@ impl<T> FieldValues<T> for Vec<T> {
     }
 }
 
+impl<T> FieldValues<T> for crate::fields::List<T> {
+    #[inline(always)]
+    fn values(&self) -> &[T] {
+        self
+    }
+    #[inline]
+    fn add(&mut self, value: T) {
+        self.push(value);
+    }
+}
+
+/// What holds the values of a row that is a list: a [`List`](crate::fields::List), which
+/// holds its first value in place, for values that borrow nothing, which are small, and a
+/// `Vec` for grouped IEs and values that borrow octets.
+pub trait Entries<T>:
+    Default + core::ops::Deref<Target = [T]> + core::ops::DerefMut + FieldValues<T>
+{
+    /// Add a value at the end.
+    fn push(&mut self, value: T);
+    /// Take the last value.
+    fn pop(&mut self) -> Option<T>;
+    /// The values that the heap holds room for.
+    fn capacity(&self) -> usize;
+    /// Make room for `additional` values.
+    fn reserve_exact(&mut self, additional: usize);
+}
+
+impl<T> Entries<T> for Vec<T> {
+    #[inline]
+    fn push(&mut self, value: T) {
+        Vec::push(self, value);
+    }
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        Vec::pop(self)
+    }
+    #[inline]
+    fn capacity(&self) -> usize {
+        Vec::capacity(self)
+    }
+    #[inline]
+    fn reserve_exact(&mut self, additional: usize) {
+        Vec::reserve_exact(self, additional);
+    }
+}
+
+impl<T> Entries<T> for crate::fields::List<T> {
+    #[inline]
+    fn push(&mut self, value: T) {
+        crate::fields::List::push(self, value);
+    }
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        crate::fields::List::pop(self)
+    }
+    #[inline]
+    fn capacity(&self) -> usize {
+        crate::fields::List::capacity(self)
+    }
+    #[inline]
+    fn reserve_exact(&mut self, additional: usize) {
+        crate::fields::List::reserve_exact(self, additional);
+    }
+}
+
 /// An entry of the `order` of a scope, the order of the wire, which a decoded message keeps
 /// when its IEs are not in the order of their tables, so that it encodes back byte for
 /// byte: the next value of a field, or the next IE of the scope's `raw`. A scope without

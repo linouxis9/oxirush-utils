@@ -14,6 +14,9 @@ All notable changes to `oxirush-utils` are recorded here.
   the octets that it was decoded from. `bits!`, `layout!`, `table!` and `messages!` write
   it, an inherent `into_owned()`, and for a type with a lifetime an alias of its owned
   form, `OwnedX` of `X`. `owned_as_itself!` writes it for a type that borrows nothing.
+- `fields::List`: a list that holds its first value in place, and the others on the
+  heap from the second, with the methods of a `Vec` that do not need its values in one
+  allocation, and `tables::Entries`, what a `Vec` and a `List` have in common for a row.
 
 ### Changed
 
@@ -34,6 +37,12 @@ All notable changes to `oxirush-utils` are recorded here.
   of a pointer, and nothing of the heap when there are none, which is almost always: each
   value is 16 octets smaller. A Session Establishment Request of oxirush-pfcp with 16
   PDRs takes 48,336 octets decoded in place of 62,584.
+- Breaking: a row of `table!` that is a list of a type without a lifetime, a value that
+  borrows nothing (`urr_id: "URR ID" C* UrrId [N4]`), is a `List` in place of a `Vec`.
+  Most messages give such a row one value, which the `List` holds in place: a Session
+  Establishment Request of oxirush-pfcp with 16 PDRs decodes with 13 allocations in
+  place of 61. A list of a type with a lifetime stays a `Vec`. The protocol's
+  `Listed::decode_push` takes `&mut impl Entries<Self>`.
 
 ### Migration from 0.5
 
@@ -49,6 +58,8 @@ All notable changes to `oxirush-utils` are recorded here.
 | `tables::reread(&scope)` | `scope.reread()` |
 | `Octets::copied(slice)` | `Octets::from(slice)`, or `Octets::from(slice.to_vec())` to own |
 | `extra: Octets::default()`, `extra: Octets::from(vec)` of a value | `extra: Extra::default()`, `extra: Extra::from(vec)` |
+| `scope.urr_id = vec![id];` of a list of values that borrow nothing | `scope.urr_id = [id].into();`, or `vec![id].into()` |
+| `fn decode_push(list: &mut Vec<Self>, octets: &'a [u8]) -> bool` of the trait `Listed` | `fn decode_push(list: &mut impl Entries<Self>, octets: &'a [u8]) -> bool` |
 
 ## 0.5.0 - 2026-11-29
 

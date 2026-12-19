@@ -34,10 +34,12 @@
 use core::fmt;
 
 mod kinds;
+mod list;
 mod macros;
 mod octets;
 
 pub use kinds::*;
+pub use list::{IntoIter, List};
 pub use octets::{Extra, Octets, together};
 
 /// What the accessor of a row gives of its IE: the value of an IE of one field, as the
