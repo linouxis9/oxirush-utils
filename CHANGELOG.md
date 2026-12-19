@@ -12,8 +12,12 @@ All notable changes to `oxirush-utils` are recorded here.
   `Path`, which it does not read again.
 - `fields::IntoOwned`: a value that borrows nothing, of `'static`, from one that borrows
   the octets that it was decoded from. `bits!`, `layout!`, `table!` and `messages!` write
-  it, an inherent `into_owned()`, and for a type with a lifetime an alias of its owned
-  form, `OwnedX` of `X`. `owned_as_itself!` writes it for a type that borrows nothing.
+  it. For a type with a lifetime they also write an inherent `into_owned()`, which needs
+  no import, and an alias of its owned form, `OwnedX` of `X`; a type without one has the
+  trait's `into_owned()` alone, as `owned_as_itself!` writes it for a type that borrows
+  nothing. To keep a part of a decoded value, `part.clone().into_owned()`: the clone of
+  borrowed octets copies none, and `into_owned()` of a `Vec` or a `List` keeps its
+  allocation.
 - `fields::List`: a list that holds its first value in place, and the others on the
   heap from the second, with the methods of a `Vec` that do not need its values in one
   allocation, and `tables::Entries`, what a `Vec` and a `List` have in common for a row.
@@ -31,8 +35,19 @@ All notable changes to `oxirush-utils` are recorded here.
 - Breaking: a value decodes from `&'a [u8]` and borrows its octets: `Field<'a>`,
   `FieldTree<'a>`, and the octet kinds (`Lv8<'a>`, `Lv16<'a>`, `Rest<'a>`, `Fqdn<'a>`,
   `TextLv8<'a>`, `DigitsLv8<'a>` and the others) have a lifetime. The codec trait that a
-  protocol gives `bits!` and `layout!` is named with it (`crate::ie::Codec<'a>`), and a
-  struct of `layout!` or `table!` that holds octets has one: `pub struct Pdi<'a>`.
+  protocol gives `bits!` and `layout!` is named with it (`crate::ie::Codec<'a>`). Every
+  struct of `table!` has one, as its `raw` keeps the IEs of no row borrowed
+  (`HeartbeatRequest<'a>`, `Pdi<'a>`), and so does a struct of `layout!` that holds
+  octets. Each type that a row of `table!` names, and each field kind of a `layout!` that
+  has a lifetime, implements `IntoOwned`.
+- Breaking: `messages!` writes `Message<'a>` and `Body<'a>` of a protocol, whose
+  `Message` has a lifetime, and the alias `OwnedBody`; the octets of `Body::Other`
+  borrow.
+- Breaking: `FieldTree<'a>` has the lifetime of `Field<'a>`. `TreeScope<'a>` and the
+  functions of `tables` over a scope take `S: Scope<'a>`. The methods of `Checking` and
+  `TreeProtocol` that read an IE of no row take `&Self::Raw<'_>`, and `read_raw` gives a
+  `Self::Raw<'a>`. `reads_itself!` takes the name of a type and its lifetime
+  (`Imsi<'a>`), and no longer a path.
 - Breaking: `tables::Protocol::Raw<'a>` and `Scope<'a>` have the lifetime of the octets
   that a scope is decoded from, and a scope gives `reread()`, which the free function
   `tables::reread` was.
@@ -63,6 +78,17 @@ All notable changes to `oxirush-utils` are recorded here.
 | `Octets::copied(slice)` | `Octets::from(slice)`, or `Octets::from(slice.to_vec())` to own |
 | `extra: Octets::default()`, `extra: Octets::from(vec)` of a value | `extra: Extra::default()`, `extra: Extra::from(vec)` |
 | `scope.urr_id = vec![id];` of a list of values that borrow nothing | `scope.urr_id = [id].into();`, or `vec![id].into()` |
+| a value type of your own in a row of `table!`, or a field kind of your own in a `layout!` | `impl IntoOwned for X<'_>`, or `owned_as_itself!(X)` for one that borrows nothing |
+| `impl FieldTree for X` | `impl<'a> FieldTree<'a> for X` |
+| `fn f<S: Scope>(scope: &S)`, `impl TreeScope for X` | `fn f<'a, S: Scope<'a>>(scope: &S)`, `impl<'a> TreeScope<'a> for X<'a>` |
+| `fn is_null(ie: &Self::Raw)` and the other methods of `Checking` and `TreeProtocol` on an IE of no row; `fn read_raw(...) -> Result<Self::Raw, Refused>` | `fn is_null(ie: &Self::Raw<'_>)`; `fn read_raw<'a>(...) -> Result<Self::Raw<'a>, Refused>` |
+| `reads_itself!(crate::values::Imsi, Apn)` | `reads_itself!(Imsi<'a>, Apn<'a>)`, invoked where the types are in scope |
+| the `Message` of a protocol, which `messages!` writes the items of | `Message<'a>`, beside the `Body<'a>` and `OwnedBody` that `messages!` writes; an alias `OwnedMessage` of the protocol's own |
+| `struct HeartbeatRequest`, a struct of `table!` named in a field or a return | `HeartbeatRequest<'a>`, or its alias `OwnedHeartbeatRequest` |
+
+Every crate of a program that takes oxirush-utils moves to 0.6 at once: with 0.5 and 0.6
+in one build, two `tree::Value` types and two `identity` types do not mix, and the crates
+pass them between them.
 | `fn decode_push(list: &mut Vec<Self>, octets: &'a [u8]) -> bool` of the trait `Listed` | `fn decode_push(list: &mut impl Entries<Self>, octets: &'a [u8]) -> bool` |
 
 ## 0.5.0 - 2026-11-29

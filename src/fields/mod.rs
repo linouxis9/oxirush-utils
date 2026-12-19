@@ -57,7 +57,9 @@ pub trait Read {
 /// A value that borrows from the octets that it was decoded from, made into one that
 /// borrows nothing: [`Octets`], and every value, grouped IE and message of a codec written
 /// with these fields and tables. A type that borrows nothing is its own owned form. Each
-/// such type also has `into_owned()` of its own, which needs no import.
+/// such type also has `into_owned()` of its own, which needs no import. A part of a
+/// decoded value is kept with `part.clone().into_owned()`: the clone of borrowed octets
+/// copies none, and `into_owned()` of a `Vec` or a [`List`] keeps its allocation.
 pub trait IntoOwned {
     /// The same type, which borrows nothing.
     type Owned: 'static;
