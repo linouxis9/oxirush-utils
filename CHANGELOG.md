@@ -29,6 +29,11 @@ All notable changes to `oxirush-utils` are recorded here.
 - Breaking: `tables::Protocol::Raw<'a>` and `Scope<'a>` have the lifetime of the octets
   that a scope is decoded from, and a scope gives `reread()`, which the free function
   `tables::reread` was.
+- Breaking: `extra`, the octets that a later release adds after the fields of a value of
+  `bits!` or `layout!`, is an `Extra` in place of an `Octets<'static>`. It takes the size
+  of a pointer, and nothing of the heap when there are none, which is almost always: each
+  value is 16 octets smaller. A Session Establishment Request of oxirush-pfcp with 16
+  PDRs takes 48,336 octets decoded in place of 62,584.
 
 ### Migration from 0.5
 
@@ -43,6 +48,7 @@ All notable changes to `oxirush-utils` are recorded here.
 | `type Raw = RawIe;` and `fn raw(key, content: &[u8]) -> RawIe` of a `Protocol` | `type Raw<'a> = RawIe<'a>;` and `fn raw(key, content: &[u8]) -> RawIe<'_>` |
 | `tables::reread(&scope)` | `scope.reread()` |
 | `Octets::copied(slice)` | `Octets::from(slice)`, or `Octets::from(slice.to_vec())` to own |
+| `extra: Octets::default()`, `extra: Octets::from(vec)` of a value | `extra: Extra::default()`, `extra: Extra::from(vec)` |
 
 ## 0.5.0 - 2026-11-29
 

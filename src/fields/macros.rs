@@ -165,7 +165,7 @@ macro_rules! bits {
             pub present: u8,
             /// The octets after them, which a later release adds and a receiver ignores,
             /// `"unknown octets"` in a tree.
-            pub extra: $crate::fields::Octets<'static>,
+            pub extra: $crate::fields::Extra,
         }
 
         impl core::default::Default for $ty {
@@ -265,7 +265,7 @@ macro_rules! bits {
                     $( $field: $crate::bits!(@read $width [$($kind)? $(+ $octet2 $low2 $width2)?] at($octet), $low), )*
                     spare,
                     present: present as u8,
-                    extra: $crate::fields::Octets::owned(octets[present..].to_vec()),
+                    extra: $crate::fields::Extra::from(&octets[present..]),
                 })
             }
 
@@ -372,7 +372,7 @@ macro_rules! bits {
                 }
                 bits.extra = reading
                     .optional(&read, $crate::fields::UNKNOWN_OCTETS, |value, reading| reading.octets(value))?
-                    .map($crate::fields::Octets::from)
+                    .map($crate::fields::Extra::from)
                     .unwrap_or_default();
                 if bits.spare.iter().zip(Self::MASKS).any(|(spare, mask)| spare & mask != 0) {
                     return Err(reading.refuse($crate::tree::ErrorKind::Value, "Spare has a bit that a field has"));
@@ -568,7 +568,7 @@ macro_rules! layout {
             )?
             /// The octets after the fields, which a later release adds and a receiver
             /// ignores, `"unknown octets"` in a tree.
-            pub extra: $crate::fields::Octets<'static>,
+            pub extra: $crate::fields::Extra,
         }
 
         $crate::layout!(@read $ty [$($lt)?] [$($read $read_ty)?]);
@@ -704,7 +704,7 @@ macro_rules! layout {
                 Some(Self {
                     $($( $head, )*)?
                     $( $( $flag, )* spare: first & !Self::FLAGS, $( $field, )* )?
-                    extra: $crate::fields::Octets::owned(rest.to_vec()),
+                    extra: $crate::fields::Extra::from(rest),
                 })
             }
 
@@ -848,7 +848,7 @@ macro_rules! layout {
                 let value = Self {
                     $($( $head, )*)?
                     $( $( $flag, )* spare, $( $field, )* )?
-                    extra: extra.map($crate::fields::Octets::from).unwrap_or_default(),
+                    extra: extra.map($crate::fields::Extra::from).unwrap_or_default(),
                 };
                 match value.inconsistent() {
                     None => Ok(value),

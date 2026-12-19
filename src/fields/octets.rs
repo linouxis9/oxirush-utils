@@ -17,6 +17,7 @@
 //! Octets that are borrowed from what was decoded, or owned.
 
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Deref;
@@ -247,6 +248,122 @@ impl super::IntoOwned for Octets<'_> {
 
 /// The octets in hexadecimal, in lower case.
 impl fmt::Debug for Octets<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for octet in self.as_slice() {
+            write!(formatter, "{octet:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The octets after the fields of a value, which a later release adds and a receiver
+/// ignores: none in almost every value, so that they take the size of a pointer in the
+/// value and nothing of the heap until there are some.
+///
+/// ```
+/// use oxirush_utils::fields::Extra;
+///
+/// let none = Extra::default();
+/// assert!(none.is_empty());
+/// assert_eq!(core::mem::size_of::<Extra>(), core::mem::size_of::<usize>());
+///
+/// // It reads as a slice
+/// let some = Extra::from(&[0x01, 0x02][..]);
+/// assert_eq!(some, [0x01, 0x02]);
+/// assert_eq!(format!("{some:?}"), "0102");
+/// ```
+// The box keeps the value one pointer wide, where a `Vec` takes three.
+#[allow(clippy::box_collection)]
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Extra(Option<Box<Vec<u8>>>);
+
+impl Extra {
+    /// No octet.
+    pub const EMPTY: Self = Self(None);
+
+    /// The octets.
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// The octets, to change them.
+    pub fn to_mut(&mut self) -> &mut Vec<u8> {
+        self.0.get_or_insert_with(Default::default)
+    }
+}
+
+impl Deref for Extra {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for Extra {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+/// No octet is held as none: an `Extra` of no octet allocates nothing.
+impl From<Vec<u8>> for Extra {
+    #[inline]
+    fn from(octets: Vec<u8>) -> Self {
+        Self((!octets.is_empty()).then(|| Box::new(octets)))
+    }
+}
+
+impl From<&[u8]> for Extra {
+    #[inline]
+    fn from(octets: &[u8]) -> Self {
+        Self((!octets.is_empty()).then(|| Box::new(octets.to_vec())))
+    }
+}
+
+impl<const N: usize> From<[u8; N]> for Extra {
+    fn from(octets: [u8; N]) -> Self {
+        Self::from(&octets[..])
+    }
+}
+
+impl From<Octets<'_>> for Extra {
+    fn from(octets: Octets<'_>) -> Self {
+        Self::from(Vec::from(octets))
+    }
+}
+
+impl PartialEq<[u8]> for Extra {
+    fn eq(&self, other: &[u8]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+impl PartialEq<&[u8]> for Extra {
+    fn eq(&self, other: &&[u8]) -> bool {
+        self.as_slice() == *other
+    }
+}
+
+impl PartialEq<Vec<u8>> for Extra {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<const N: usize> PartialEq<[u8; N]> for Extra {
+    fn eq(&self, other: &[u8; N]) -> bool {
+        self.as_slice() == other
+    }
+}
+
+crate::owned_as_itself!(Extra);
+
+/// The octets in hexadecimal, in lower case.
+impl fmt::Debug for Extra {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for octet in self.as_slice() {
             write!(formatter, "{octet:02x}")?;
