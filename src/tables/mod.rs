@@ -57,7 +57,7 @@ pub trait Protocol: Debug + Sized + 'static {
     /// What identifies an IE in its scope: its type, or its type and its instance.
     type Key: Copy + Eq + Debug;
     /// An IE that a scope keeps as octets.
-    type Raw: Raw<Key = Self::Key, Error = Self::Error>;
+    type Raw<'a>: Raw<Key = Self::Key, Error = Self::Error>;
     /// Why a message or an IE does not encode.
     type Error;
     /// Why the IEs of a scope do not frame.
@@ -72,8 +72,8 @@ pub trait Protocol: Debug + Sized + 'static {
     /// Whether a scope reads an IE of `key` and `content` as the value of a row: not one
     /// that it keeps as octets whatever its table, as one of a null length.
     fn placeable(key: Self::Key, content: &[u8]) -> bool;
-    /// The IE that a scope keeps as octets, of `key` and `content`.
-    fn raw(key: Self::Key, content: &[u8]) -> Self::Raw;
+    /// The IE that a scope keeps as octets, of `key` and `content`, which it borrows.
+    fn raw(key: Self::Key, content: &[u8]) -> Self::Raw<'_>;
 }
 
 /// An IE that a scope keeps as octets.
@@ -392,7 +392,7 @@ pub enum Placing {
 
 /// What the table macro writes for a message or a grouped IE, which the code of every
 /// scope takes: the fields by key, the raw IEs and the order.
-pub trait Scope: Default {
+pub trait Scope<'a>: Default {
     /// Its protocol.
     type P: Protocol;
     /// The table of the scope.
@@ -405,7 +405,7 @@ pub trait Scope: Default {
     /// Size the lists for the IEs of `octets`.
     fn presize(&mut self, octets: &[u8]);
     /// Read the content of an IE of `ie_type` into its field.
-    fn place(&mut self, ie_type: <Self::P as Protocol>::Key, body: &[u8]) -> Placing;
+    fn place(&mut self, ie_type: <Self::P as Protocol>::Key, body: &'a [u8]) -> Placing;
     /// Write the `nth` value of the field of `ie_type`: `false` for one that is not there.
     fn emit(
         &self,
@@ -436,13 +436,16 @@ pub trait Scope: Default {
     /// Whether it has no IE: its octets are none.
     fn is_empty(&self) -> bool;
     /// The IEs that the scope keeps as octets.
-    fn raw(&self) -> &[<Self::P as Protocol>::Raw];
+    fn raw(&self) -> &[<Self::P as Protocol>::Raw<'a>];
     /// The same, to change.
-    fn raw_mut(&mut self) -> &mut Vec<<Self::P as Protocol>::Raw>;
+    fn raw_mut(&mut self) -> &mut Vec<<Self::P as Protocol>::Raw<'a>>;
     /// The order of the wire, when it is not that of the table.
     fn order(&self) -> &[Placed<<Self::P as Protocol>::Key>];
     /// The same, to change.
     fn order_mut(&mut self) -> &mut Vec<Placed<<Self::P as Protocol>::Key>>;
+    /// The scope decoded from its own encoding, which borrows nothing: `None` for one
+    /// that does not encode or whose encoding does not decode.
+    fn reread(&self) -> Option<Self>;
 }
 
 /// A mandatory row that a scope lacks, as the accessor of the row that `table!` writes
@@ -499,23 +502,18 @@ impl core::fmt::Display for WrongMessage {
 impl core::error::Error for WrongMessage {}
 
 /// The key of an IE of a scope's protocol.
-type Key<S> = <<S as Scope>::P as Protocol>::Key;
+type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 /// Why a scope's protocol does not encode.
-type Error<S> = <<S as Scope>::P as Protocol>::Error;
+type Error<'a, S> = <<S as Scope<'a>>::P as Protocol>::Error;
 /// Why a scope's IEs do not frame.
-type Fault<S> = <<S as Scope>::P as Protocol>::Fault;
-
-/// The scope that its octets read: `None` for one that does not encode, or whose octets
-/// do not decode.
-pub fn reread<S: Scope>(scope: &S) -> Option<S> {
-    let mut octets = Vec::new();
-    encode_scope(scope, &mut octets).ok()?;
-    decode_scope(&octets).ok()
-}
+type Fault<'a, S> = <<S as Scope<'a>>::P as Protocol>::Fault;
 
 /// Decode a grouped IE in a box that `slot`, which is empty, takes: `false`, and the slot
 /// left empty, for octets that are not one.
-pub fn decode_boxed<S: Scope>(slot: &mut Option<alloc::boxed::Box<S>>, octets: &[u8]) -> bool {
+pub fn decode_boxed<'a, S: Scope<'a>>(
+    slot: &mut Option<alloc::boxed::Box<S>>,
+    octets: &'a [u8],
+) -> bool {
     let scope = slot.insert(alloc::boxed::Box::default());
     if decode_scope_into(&mut **scope, octets).is_err() {
         *slot = None;
@@ -525,35 +523,38 @@ pub fn decode_boxed<S: Scope>(slot: &mut Option<alloc::boxed::Box<S>>, octets: &
 }
 
 /// The scope of `octets`.
-pub fn decode_scope<S: Scope>(octets: &[u8]) -> Result<S, Fault<S>> {
+pub fn decode_scope<'a, S: Scope<'a>>(octets: &'a [u8]) -> Result<S, Fault<'a, S>> {
     let mut scope = S::default();
     decode_scope_into(&mut scope, octets)?;
     Ok(scope)
 }
 
 /// The scope of `octets`, in `scope`, which is empty.
-pub fn decode_scope_into<S: Scope>(scope: &mut S, octets: &[u8]) -> Result<(), Fault<S>> {
+pub fn decode_scope_into<'a, S: Scope<'a>>(
+    scope: &mut S,
+    octets: &'a [u8],
+) -> Result<(), Fault<'a, S>> {
     decode_scope_sized(scope, octets, false)
 }
 
 /// The scope of `octets`, in `scope`, which is empty; its large lists sized first by a
 /// pass over its IEs where `presize` asks for it: a message, whose lists of grouped IEs
 /// are long, and not a grouped IE, whose lists are short or empty.
-pub fn decode_scope_sized<S: Scope>(
+pub fn decode_scope_sized<'a, S: Scope<'a>>(
     scope: &mut S,
-    octets: &[u8],
+    octets: &'a [u8],
     presize: bool,
-) -> Result<(), Fault<S>> {
+) -> Result<(), Fault<'a, S>> {
     if presizes::<S>(presize) {
         scope.presize(octets);
     }
     // No order is kept while the IEs come in the order of the table, which encoding the
     // scope without one gives back.
-    let mut order: Option<Vec<Placed<Key<S>>>> = None;
+    let mut order: Option<Vec<Placed<Key<'a, S>>>> = None;
     let mut last = (0, false);
     // The rows there once whose first IE the scope keeps as octets, of a null length or
     // not decoding: the receiver handles that first one, and ignores the others.
-    let mut kept_first: Vec<Key<S>> = Vec::new();
+    let mut kept_first: Vec<Key<'a, S>> = Vec::new();
     for ie in <S::P as Protocol>::ies(octets) {
         let (ie_type, body) = ie?;
         let placing = match !<S::P as Protocol>::placeable(ie_type, body) {
@@ -597,7 +598,7 @@ pub fn decode_scope_sized<S: Scope>(
 }
 
 /// Whether a scope sizes its lists first: a message whose lists are of large values.
-fn presizes<S: Scope>(presize: bool) -> bool {
+fn presizes<'a, S: Scope<'a>>(presize: bool) -> bool {
     presize && S::PRESIZE
 }
 
@@ -608,13 +609,13 @@ fn unread(placing: Placing, body: &[u8]) -> bool {
 }
 
 /// Whether the row of `ie_type` in a scope is there once.
-fn once<S: Scope>(ie_type: Key<S>) -> bool {
+fn once<'a, S: Scope<'a>>(ie_type: Key<'a, S>) -> bool {
     S::table().row_of(ie_type).is_some_and(|row| !row.is_list())
 }
 
 /// Where an IE goes in the order of a table: at the position of its row, an IE that the
 /// scope keeps as octets after the values of its row, and one of no row after every row.
-fn rank<S: Scope>(ie_type: Key<S>, kept: bool) -> (usize, bool) {
+fn rank<'a, S: Scope<'a>>(ie_type: Key<'a, S>, kept: bool) -> (usize, bool) {
     (S::position(ie_type).unwrap_or(usize::MAX), kept)
 }
 
@@ -622,7 +623,7 @@ fn rank<S: Scope>(ie_type: Key<S>, kept: bool) -> (usize, bool) {
 /// of its table: each row, its values then its kept IEs, and the kept IEs of no row last.
 fn in_table_order<P: Protocol>(
     table: &Table<P>,
-    raws: &[P::Raw],
+    raws: &[P::Raw<'_>],
     count: impl Fn(P::Key) -> usize,
 ) -> Vec<Placed<P::Key>> {
     let kept = |ie_type: P::Key| raws.iter().filter(|ie| ie.key() == ie_type).count();
@@ -641,14 +642,15 @@ fn in_table_order<P: Protocol>(
 
 /// Keep `order` in `scope`, unless it is the order of the table, which the scope without
 /// one is encoded in: then nothing is kept, and a scope that is changed stays in that order.
-pub fn keep_order<S: Scope>(scope: &mut S, order: Vec<Placed<Key<S>>>) {
+pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<Key<'a, S>>>) {
     let table = S::table();
     let ordered = in_table_order(table, scope.raw(), |ie_type| scope.count(ie_type));
     // The order of the table puts the kept IEs of each row with it, in the order of the
     // rows, and those of no row last: kept IEs in another order need the order kept too,
     // which says only where each kept IE is and not which.
-    let position =
-        |ie: &<S::P as Protocol>::Raw| table.rows.iter().position(|row| row.ie_type == ie.key());
+    let position = |ie: &<S::P as Protocol>::Raw<'a>| {
+        table.rows.iter().position(|row| row.ie_type == ie.key())
+    };
     let raws = scope.raw();
     let grouped = raws.windows(2).all(|pair| {
         position(&pair[0]).unwrap_or(usize::MAX) <= position(&pair[1]).unwrap_or(usize::MAX)
@@ -672,7 +674,7 @@ pub enum Entry {
 
 /// The entries of the row of `ie_type`, as the tree of the scope lists them: in the order
 /// of the wire as far as the scope keeps one, then the values, then the kept IEs.
-pub fn each_entry<S: Scope>(scope: &S, ie_type: Key<S>, mut each: impl FnMut(Entry)) {
+pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, mut each: impl FnMut(Entry)) {
     let (raws, count) = (scope.raw(), scope.count(ie_type));
     let (mut values, mut kept) = (0, 0);
     for placed in scope.order() {
@@ -700,7 +702,7 @@ pub fn each_entry<S: Scope>(scope: &S, ie_type: Key<S>, mut each: impl FnMut(Ent
 
 /// The position in the tree of `scope` of its value `nth` of `ie_type`: an IE kept as
 /// octets has a position of its own before or between the values.
-pub fn place<S: Scope>(scope: &S, ie_type: Key<S>, nth: usize) -> usize {
+pub fn place<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, nth: usize) -> usize {
     let kept = scope.raw().iter().any(|ie| ie.key() == ie_type);
     match S::table().row_of(ie_type).filter(|_| kept) {
         Some(row) => value_positions(scope, row).get(nth).copied().unwrap_or(nth),
@@ -710,7 +712,7 @@ pub fn place<S: Scope>(scope: &S, ie_type: Key<S>, nth: usize) -> usize {
 
 /// The position of each value of `row` in the list of the row in the tree of the scope,
 /// which keeps IEs of the row as octets: the tree lists the values and those IEs.
-pub fn value_positions<S: Scope>(scope: &S, row: &Row<S::P>) -> Vec<usize> {
+pub fn value_positions<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>) -> Vec<usize> {
     let mut positions = Vec::new();
     positions_of(scope, row, |entry, position| {
         if let Entry::Value(_) = entry {
@@ -722,7 +724,7 @@ pub fn value_positions<S: Scope>(scope: &S, row: &Row<S::P>) -> Vec<usize> {
 
 /// The same of each IE that the scope keeps as octets, by its position in `raw`: `None`
 /// for one of no row too.
-pub fn kept_positions<S: Scope>(scope: &S) -> Vec<Option<usize>> {
+pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     let raws = scope.raw();
     let mut positions = alloc::vec![None; raws.len()];
     let kept = |row: &&Row<S::P>| raws.iter().any(|ie| ie.key() == row.ie_type);
@@ -742,7 +744,11 @@ pub fn kept_positions<S: Scope>(scope: &S) -> Vec<Option<usize>> {
 }
 
 /// Each entry of `row` with its position in the tree, and how many there are.
-fn positions_of<S: Scope>(scope: &S, row: &Row<S::P>, mut each: impl FnMut(Entry, usize)) -> usize {
+fn positions_of<'a, S: Scope<'a>>(
+    scope: &S,
+    row: &Row<S::P>,
+    mut each: impl FnMut(Entry, usize),
+) -> usize {
     let mut entries = 0;
     each_entry(scope, row.ie_type, |entry| {
         each(entry, entries);
@@ -759,12 +765,12 @@ pub const MAX_ROWS: usize = 128;
 /// Write `scope`: in the order that it keeps, with the values that were added since in
 /// the places of their rows, or in the order of its table, where an IE that it keeps as
 /// octets follows the values of its row, and one of no row comes last.
-pub fn encode_scope<S: Scope>(scope: &S, out: &mut Vec<u8>) -> Result<(), Error<S>> {
+pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<(), Error<'a, S>> {
     let order = scope.order();
     let table = S::table();
     if order.is_empty() {
         let raws = scope.raw();
-        let of_row = |ie: &&<S::P as Protocol>::Raw| table.row_of(ie.key()).is_some();
+        let of_row = |ie: &&<S::P as Protocol>::Raw<'a>| table.row_of(ie.key()).is_some();
         match raws.iter().any(|ie| of_row(&ie)) {
             false => scope.encode_fields(out)?,
             true => {
@@ -794,7 +800,7 @@ pub fn encode_scope<S: Scope>(scope: &S, out: &mut Vec<u8>) -> Result<(), Error<
         }
     }
     let mut next_added = 0;
-    let mut emit_added = |before: usize, out: &mut Vec<u8>| -> Result<(), Error<S>> {
+    let mut emit_added = |before: usize, out: &mut Vec<u8>| -> Result<(), Error<'a, S>> {
         while next_added < table.rows.len() && next_added < before {
             let ie_type = table.rows[next_added].ie_type;
             let mut nth = usize::from(ordered[next_added]);

@@ -52,6 +52,79 @@ pub trait Read {
     fn read(&self) -> Self::Value<'_>;
 }
 
+/// A value that borrows from the octets that it was decoded from, made into one that
+/// borrows nothing: [`Octets`], and every value, grouped IE and message of a codec written
+/// with these fields and tables. A type that borrows nothing is its own owned form. Each
+/// such type also has `into_owned()` of its own, which needs no import.
+pub trait IntoOwned {
+    /// The same type, which borrows nothing.
+    type Owned: 'static;
+    /// The same value, which borrows nothing: what it borrowed is copied.
+    fn into_owned(self) -> Self::Owned;
+}
+
+impl<T: IntoOwned> IntoOwned for Option<T> {
+    type Owned = Option<T::Owned>;
+    #[inline]
+    fn into_owned(self) -> Self::Owned {
+        self.map(T::into_owned)
+    }
+}
+
+impl<T: IntoOwned> IntoOwned for alloc::vec::Vec<T> {
+    type Owned = alloc::vec::Vec<T::Owned>;
+    #[inline]
+    fn into_owned(self) -> Self::Owned {
+        self.into_iter().map(T::into_owned).collect()
+    }
+}
+
+impl<T: IntoOwned> IntoOwned for alloc::boxed::Box<T> {
+    type Owned = alloc::boxed::Box<T::Owned>;
+    #[inline]
+    fn into_owned(self) -> Self::Owned {
+        alloc::boxed::Box::new(T::into_owned(*self))
+    }
+}
+
+impl<const N: usize> IntoOwned for [u8; N] {
+    type Owned = [u8; N];
+    #[inline(always)]
+    fn into_owned(self) -> [u8; N] {
+        self
+    }
+}
+
+/// [`IntoOwned`] of types that borrow nothing: each is its own owned form.
+#[macro_export]
+macro_rules! owned_as_itself {
+    ($($ty:ty),* $(,)?) => {$(
+        impl $crate::fields::IntoOwned for $ty {
+            type Owned = $ty;
+            #[inline(always)]
+            fn into_owned(self) -> $ty {
+                self
+            }
+        }
+    )*};
+}
+
+crate::owned_as_itself!(
+    bool,
+    u8,
+    u16,
+    u32,
+    u64,
+    u128,
+    i8,
+    i16,
+    i32,
+    i64,
+    (),
+    core::net::Ipv4Addr,
+    core::net::Ipv6Addr,
+);
+
 /// The octets of a value that [`bits!`](crate::bits) reads and writes its fields in, over
 /// the value itself: an octet, or [`Octets`].
 pub trait Storage {

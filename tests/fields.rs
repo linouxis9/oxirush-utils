@@ -81,7 +81,7 @@ bits! {
 
 /// A value of octets: a number of two parts and a number in a second octet.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-struct Several(Octets);
+struct Several(Octets<'static>);
 
 bits! {
     over [Row, row]
@@ -167,7 +167,7 @@ fn a_layout_is_compared_with_its_figure() {
 #[test]
 fn accessors_over_octets() {
     // An absent octet reads 0, and a setter adds octets of 0 up to its own
-    let mut value = Several(Octets::copied(&[0x0a]));
+    let mut value = Several(Octets::from([0x0a]));
     assert_eq!(value.split(), 0xa0);
     assert_eq!(value.count(), 0);
     value.set_count(5).unwrap();
@@ -201,7 +201,7 @@ fn accessors_over_octets() {
         3,
         "a field of two parts has a cell for each"
     );
-    assert!(!Several(Octets::copied(&[0x10])).spare_bits_are_zero());
+    assert!(!Several(Octets::from([0x10])).spare_bits_are_zero());
 }
 
 #[test]

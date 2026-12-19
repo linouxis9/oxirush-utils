@@ -10,14 +10,14 @@ use super::text_from_tree;
 use super::{Deviate, FieldError, Finding, Octets, Path, together};
 
 /// A field of a layout: its octets, read in network order.
-pub trait Field: Sized {
+pub trait Field<'a>: Sized {
     /// How many octets it has, when they are fixed.
     const OCTETS: Option<usize> = None;
     /// The cells narrower than an octet that it lays out, which the test `spec` compares
     /// with the figure: none for a field of whole octets.
     const CELLS: &'static [NarrowCell] = &[];
     /// Read the field, and step over it.
-    fn read(octets: &mut &[u8]) -> Option<Self>;
+    fn read(octets: &mut &'a [u8]) -> Option<Self>;
     /// Write the field, which fits its bits: [`put`] refuses one that does not.
     fn write(&self, out: &mut Vec<u8>);
     /// Its length.
@@ -39,7 +39,7 @@ pub trait Field: Sized {
 
 /// The tree of a field: what a value writes in its tree for it, and reads from it.
 #[cfg(feature = "tree")]
-pub trait FieldTree: Field {
+pub trait FieldTree<'a>: Field<'a> {
     /// Its tree.
     fn to_tree(&self) -> crate::tree::Value;
     /// Put its tree in the tree of its value, as the member `name`: a spare field only
@@ -100,7 +100,7 @@ pub fn trailing(fields: &[(&'static str, bool)], extra: &[u8]) -> Option<&'stati
 /// number or its type do not fit the bits that say them ([`Field::fits`]). Each value
 /// writes each of its fields so.
 #[inline]
-pub fn put<F: Field>(
+pub fn put<'a, F: Field<'a>>(
     field: &F,
     ie: &'static str,
     name: &'static str,
@@ -278,11 +278,11 @@ fn take<const N: usize>(octets: &mut &[u8]) -> Option<[u8; N]> {
 
 macro_rules! number_field {
     ($($t:ty),*) => {$(
-        impl Field for $t {
+        impl<'a> Field<'a> for $t {
             const OCTETS: Option<usize> = Some(core::mem::size_of::<$t>());
 
             #[inline]
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 take(octets).map(<$t>::from_be_bytes)
             }
             #[inline]
@@ -296,7 +296,7 @@ macro_rules! number_field {
         }
 
         #[cfg(feature = "tree")]
-        impl FieldTree for $t {
+        impl<'a> FieldTree<'a> for $t {
             const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Number(<$t>::MAX as u64);
             #[inline]
             fn to_tree(&self) -> crate::tree::Value {
@@ -317,11 +317,11 @@ number_field!(u8, u16, u32, u64);
 /// The signed numbers of a layout, in two's complement.
 macro_rules! signed_field {
     ($($t:ty),*) => {$(
-        impl Field for $t {
+        impl<'a> Field<'a> for $t {
             const OCTETS: Option<usize> = Some(core::mem::size_of::<$t>());
 
             #[inline]
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 take(octets).map(<$t>::from_be_bytes)
             }
             #[inline]
@@ -335,7 +335,7 @@ macro_rules! signed_field {
         }
 
         #[cfg(feature = "tree")]
-        impl FieldTree for $t {
+        impl<'a> FieldTree<'a> for $t {
             const TAKES: &'static crate::tree::Takes =
                 &crate::tree::Takes::Signed(<$t>::MIN as i64, <$t>::MAX as i64);
             #[inline]
@@ -355,7 +355,7 @@ macro_rules! signed_field {
 signed_field!(i32, i64);
 
 /// An enumeration of the tables of values, as a [`Narrow`] field reads it.
-pub trait Narrowable: Copy + Field {
+pub trait Narrowable: Copy + for<'x> Field<'x> {
     /// The width of its field, in bits.
     const BITS: u32;
     /// The value of a number.
@@ -366,7 +366,7 @@ pub trait Narrowable: Copy + Field {
 
 /// The tree of a value of a few bits in a [`Narrow`] field.
 #[cfg(feature = "tree")]
-pub trait NarrowTree: Narrowable + FieldTree {
+pub trait NarrowTree: Narrowable + for<'x> FieldTree<'x> {
     /// What its tree takes in a [`Narrow`] field: a value of its bits.
     const NARROW: &'static crate::tree::Takes;
 }
@@ -396,7 +396,7 @@ const fn mask<E: Narrowable>() -> u8 {
     ((1u16 << E::BITS) - 1) as u8
 }
 
-impl<E: Narrowable> Field for Narrow<E> {
+impl<'a, E: Narrowable> Field<'a> for Narrow<E> {
     const OCTETS: Option<usize> = Some(1);
 
     const CELLS: &'static [NarrowCell] = &[NarrowCell {
@@ -406,7 +406,7 @@ impl<E: Narrowable> Field for Narrow<E> {
         width: E::BITS as u8,
     }];
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let octet = u8::read(octets)?;
         Some(Self {
             value: E::from_value(octet & mask::<E>()),
@@ -443,7 +443,7 @@ impl<E: Narrowable> Field for Narrow<E> {
 }
 
 #[cfg(feature = "tree")]
-impl<E: NarrowTree> FieldTree for Narrow<E> {
+impl<'a, E: NarrowTree> FieldTree<'a> for Narrow<E> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Members(
         Some("value"),
         &[
@@ -516,11 +516,11 @@ impl<const BITS: u32> Narrowable for Number<BITS> {
 }
 
 /// A whole octet; [`Narrow`] keeps its spare bits apart.
-impl<const BITS: u32> Field for Number<BITS> {
+impl<'a, const BITS: u32> Field<'a> for Number<BITS> {
     const OCTETS: Option<usize> = Some(1);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         u8::read(octets).map(Self)
     }
     #[inline]
@@ -534,7 +534,7 @@ impl<const BITS: u32> Field for Number<BITS> {
 }
 
 #[cfg(feature = "tree")]
-impl<const BITS: u32> FieldTree for Number<BITS> {
+impl<'a, const BITS: u32> FieldTree<'a> for Number<BITS> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Number(u8::MAX as u64);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -553,11 +553,11 @@ impl<const BITS: u32> FieldTree for Number<BITS> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct U40(pub u64);
 
-impl Field for U40 {
+impl<'a> Field<'a> for U40 {
     const OCTETS: Option<usize> = Some(5);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let [a, b, c, d, e] = take::<5>(octets)?;
         Some(Self(u64::from_be_bytes([0, 0, 0, a, b, c, d, e])))
     }
@@ -586,7 +586,7 @@ impl Field for U40 {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for U40 {
+impl<'a> FieldTree<'a> for U40 {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Number((1 << 40) - 1);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -608,11 +608,11 @@ pub type VlanTag = [u8; 3];
 pub type OctetArray16 = [u8; 16];
 
 /// Octets of a fixed number, as they are.
-impl<const N: usize> Field for [u8; N] {
+impl<'a, const N: usize> Field<'a> for [u8; N] {
     const OCTETS: Option<usize> = Some(N);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         take::<N>(octets)
     }
     #[inline]
@@ -626,7 +626,7 @@ impl<const N: usize> Field for [u8; N] {
 }
 
 #[cfg(feature = "tree")]
-impl<const N: usize> FieldTree for [u8; N] {
+impl<'a, const N: usize> FieldTree<'a> for [u8; N] {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(Some(N));
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -646,11 +646,11 @@ pub type Mac = [u8; 6];
 
 /// Octets after a length of one octet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Lv8(pub Octets);
+pub struct Lv8<'a>(pub Octets<'a>);
 
 /// Octets after a length of two octets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Lv16(pub Octets);
+pub struct Lv16<'a>(pub Octets<'a>);
 
 /// The [`Field`] of a type of octets after a length of `$length`: `octets`, whose tree is the
 /// octets in hexadecimal, or `name(FIELDS, TAKES)`, whose tree is the name of its labels
@@ -659,13 +659,13 @@ pub struct Lv16(pub Octets);
 #[macro_export]
 macro_rules! __length_value {
     ($ty:ident $length:ty, $tree:ident $(($fields:expr, $takes:expr))?) => {
-        impl $crate::fields::Field for $ty {
+        impl<'a> $crate::fields::Field<'a> for $ty<'a> {
             #[inline]
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 let length = usize::from(<$length as $crate::fields::Field>::read(octets)?);
                 let (value, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
-                Some(Self($crate::fields::Octets::copied(value)))
+                Some(Self($crate::fields::Octets::borrowed(value)))
             }
             #[inline]
             fn write(&self, out: &mut $crate::__alloc::vec::Vec<u8>) {
@@ -691,7 +691,7 @@ macro_rules! __length_value {
         }
 
         #[cfg(feature = "tree")]
-        impl $crate::fields::FieldTree for $ty {
+        impl<'a> $crate::fields::FieldTree<'a> for $ty<'a> {
             const TAKES: &'static $crate::tree::Takes = $crate::__length_value!(@takes $tree $(($fields, $takes))?);
             #[inline]
             fn to_tree(&self) -> $crate::tree::Value {
@@ -723,15 +723,15 @@ crate::__length_value!(Lv16 u16, octets);
 /// The octets up to the end of the IE: the last field of a layout whose length its clause
 /// does not give.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Rest(pub Octets);
+pub struct Rest<'a>(pub Octets<'a>);
 
-impl Field for Rest {
+impl<'a> Field<'a> for Rest<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let all = core::mem::take(octets);
-        Some(Self(Octets::copied(all)))
+        Some(Self(Octets::borrowed(all)))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -744,7 +744,7 @@ impl Field for Rest {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for Rest {
+impl<'a> FieldTree<'a> for Rest<'a> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -775,11 +775,11 @@ impl Percent {
     }
 }
 
-impl Field for Percent {
+impl<'a> Field<'a> for Percent {
     const OCTETS: Option<usize> = Some(1);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         u8::read(octets).map(Self)
     }
     #[inline]
@@ -806,7 +806,7 @@ impl Field for Percent {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for Percent {
+impl<'a> FieldTree<'a> for Percent {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Number(u8::MAX as u64);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -826,11 +826,11 @@ impl FieldTree for Percent {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Spare(pub u8);
 
-impl Field for Spare {
+impl<'a> Field<'a> for Spare {
     const OCTETS: Option<usize> = Some(1);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         u8::read(octets).map(Self)
     }
     #[inline]
@@ -850,7 +850,7 @@ impl Field for Spare {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for Spare {
+impl<'a> FieldTree<'a> for Spare {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Number(u8::MAX as u64);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -884,9 +884,9 @@ impl FieldTree for Spare {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Counted<T>(pub Vec<T>);
 
-impl<T: Field> Field for Counted<T> {
+impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let count = u8::read(octets)?;
         let mut values = Vec::with_capacity(usize::from(count).min(octets.len()));
         for _ in 0..count {
@@ -927,7 +927,7 @@ impl<T: Field> Field for Counted<T> {
 }
 
 #[cfg(feature = "tree")]
-impl<T: FieldTree> FieldTree for Counted<T> {
+impl<'a, T: FieldTree<'a>> FieldTree<'a> for Counted<T> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -950,12 +950,12 @@ impl<T: FieldTree> FieldTree for Counted<T> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Each<T>(pub Vec<T>);
 
-impl<T: Field> Field for Each<T> {
+impl<'a, T: Field<'a>> Field<'a> for Each<T> {
     const TO_THE_END: bool = true;
     const CELLS: &'static [NarrowCell] = T::CELLS;
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let mut values = Vec::new();
         while !octets.is_empty() {
             values.push(T::read(octets)?);
@@ -985,7 +985,7 @@ impl<T: Field> Field for Each<T> {
 }
 
 #[cfg(feature = "tree")]
-impl<T: FieldTree> FieldTree for Each<T> {
+impl<'a, T: FieldTree<'a>> FieldTree<'a> for Each<T> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1006,9 +1006,9 @@ impl<T: FieldTree> FieldTree for Each<T> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entries16<T>(pub Vec<T>);
 
-impl<T: Field> Field for Entries16<T> {
+impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let length = usize::from(u16::read(octets)?);
         let (mut within, rest) = octets.split_at_checked(length)?;
         *octets = rest;
@@ -1048,7 +1048,7 @@ impl<T: Field> Field for Entries16<T> {
 }
 
 #[cfg(feature = "tree")]
-impl<T: FieldTree> FieldTree for Entries16<T> {
+impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1083,7 +1083,7 @@ impl From<crate::identity::Plmn> for PlmnId {
     }
 }
 
-impl Field for PlmnId {
+impl<'a> Field<'a> for PlmnId {
     const OCTETS: Option<usize> = Some(3);
 
     /// Its digits, by two in an octet (TS 24.008 clause 10.5.1.3).
@@ -1126,7 +1126,7 @@ impl Field for PlmnId {
         },
     ];
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         take(octets).map(Self)
     }
     #[inline]
@@ -1140,7 +1140,7 @@ impl Field for PlmnId {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for PlmnId {
+impl<'a> FieldTree<'a> for PlmnId {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Plmn;
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1170,11 +1170,11 @@ impl FieldTree for PlmnId {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct U24(pub u32);
 
-impl Field for U24 {
+impl<'a> Field<'a> for U24 {
     const OCTETS: Option<usize> = Some(3);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         let [a, b, c] = take::<3>(octets)?;
         Some(Self(u32::from_be_bytes([0, a, b, c])))
     }
@@ -1203,7 +1203,7 @@ impl Field for U24 {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for U24 {
+impl<'a> FieldTree<'a> for U24 {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Number(0xff_ffff);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1220,11 +1220,11 @@ impl FieldTree for U24 {
 
 macro_rules! address_field {
     ($($t:ty, $n:literal, $takes:ident);*) => {$(
-        impl Field for $t {
+        impl<'a> Field<'a> for $t {
             const OCTETS: Option<usize> = Some($n);
 
             #[inline]
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 take::<$n>(octets).map(<$t>::from)
             }
             #[inline]
@@ -1238,7 +1238,7 @@ macro_rules! address_field {
         }
 
         #[cfg(feature = "tree")]
-        impl FieldTree for $t {
+        impl<'a> FieldTree<'a> for $t {
             const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::$takes;
             #[inline]
             fn to_tree(&self) -> crate::tree::Value {
@@ -1277,11 +1277,11 @@ impl From<Ipv4Addr> for Ipv4Address {
     }
 }
 
-impl Field for Ipv4Address {
+impl<'a> Field<'a> for Ipv4Address {
     const OCTETS: Option<usize> = Some(4);
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Ipv4Addr::read(octets).map(Self)
     }
     #[inline]
@@ -1295,7 +1295,7 @@ impl Field for Ipv4Address {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for Ipv4Address {
+impl<'a> FieldTree<'a> for Ipv4Address {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Ipv4;
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1477,9 +1477,9 @@ pub fn fqdn_name(octets: &[u8]) -> Option<String> {
 /// it (TS 29.244 §8.2.131). Its tree is the name, `"smf.example"`, or `{"octets": ...}`
 /// for octets that are no such labels.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Fqdn(pub Octets);
+pub struct Fqdn<'a>(pub Octets<'a>);
 
-impl Fqdn {
+impl<'a> Fqdn<'a> {
     /// The labels of a name, `smf.example`: `None` for a name with an empty label, a
     /// label of more than 63 octets, or of more than 253 octets, whose labels are more
     /// than 255 with the trailing zero byte (RFC 1035 §2.3.4).
@@ -1496,12 +1496,12 @@ impl Fqdn {
     }
 }
 
-impl Field for Fqdn {
+impl<'a> Field<'a> for Fqdn<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
-        Some(Self(Octets::copied(core::mem::take(octets))))
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
+        Some(Self(Octets::borrowed(core::mem::take(octets))))
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
@@ -1520,7 +1520,7 @@ impl Field for Fqdn {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for Fqdn {
+impl<'a> FieldTree<'a> for Fqdn<'a> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::OneOf(&[
         &crate::tree::Takes::Name,
         &crate::tree::Takes::Members(None, &[("octets", &crate::tree::Takes::Octets(None))]),
@@ -1559,18 +1559,18 @@ impl FieldTree for Fqdn {
 /// Octets of a key or a password that are no text, which `Debug` does not print: their
 /// length alone.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct SecretLv8(pub Octets);
+pub struct SecretLv8<'a>(pub Octets<'a>);
 
-impl fmt::Debug for SecretLv8 {
+impl fmt::Debug for SecretLv8<'_> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "SecretLv8({} octets)", self.0.len())
     }
 }
 
-impl Field for SecretLv8 {
+impl<'a> Field<'a> for SecretLv8<'a> {
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Lv8::read(octets).map(|value| Self(value.0))
     }
     #[inline]
@@ -1598,7 +1598,7 @@ impl Field for SecretLv8 {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for SecretLv8 {
+impl<'a> FieldTree<'a> for SecretLv8<'a> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1618,20 +1618,20 @@ impl FieldTree for SecretLv8 {
 /// The octets of a key up to the end of the IE, which `Debug` does not print: their
 /// length alone. The last field of a layout, as [`Rest`] is.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct SecretRest(pub Octets);
+pub struct SecretRest<'a>(pub Octets<'a>);
 
-impl fmt::Debug for SecretRest {
+impl fmt::Debug for SecretRest<'_> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "SecretRest({} octets)", self.0.len())
     }
 }
 
-impl Field for SecretRest {
+impl<'a> Field<'a> for SecretRest<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Rest::read(octets).map(|value| Self(value.0))
     }
     #[inline]
@@ -1645,7 +1645,7 @@ impl Field for SecretRest {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for SecretRest {
+impl<'a> FieldTree<'a> for SecretRest<'a> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1666,18 +1666,18 @@ impl FieldTree for SecretRest {
 /// nor an error of its tree, as the Shared Secret of PFCP (TS 29.244 §8.2.276).
 /// Its tree is the text, or `{"octets": ...}` for octets that are no UTF-8.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct SecretTextLv8(pub Octets);
+pub struct SecretTextLv8<'a>(pub Octets<'a>);
 
-impl fmt::Debug for SecretTextLv8 {
+impl fmt::Debug for SecretTextLv8<'_> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "SecretTextLv8({} octets)", self.0.len())
     }
 }
 
-impl Field for SecretTextLv8 {
+impl<'a> Field<'a> for SecretTextLv8<'a> {
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Lv8::read(octets).map(|value| Self(value.0))
     }
     #[inline]
@@ -1699,7 +1699,7 @@ impl Field for SecretTextLv8 {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for SecretTextLv8 {
+impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
     const TAKES: &'static crate::tree::Takes = TextLv8::TAKES;
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1724,9 +1724,9 @@ impl FieldTree for SecretTextLv8 {
 /// 29.274 §8.3, §8.10 and §8.11 write them. Its tree is the digits, or `{"octets": ...}`
 /// for octets that are no TBCD string.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct DigitsLv8(pub Octets);
+pub struct DigitsLv8<'a>(pub Octets<'a>);
 
-impl DigitsLv8 {
+impl<'a> DigitsLv8<'a> {
     /// The digits, as `tbcd::encode` gives back their octets.
     #[inline]
     pub fn digits(&self) -> Option<alloc::string::String> {
@@ -1755,12 +1755,12 @@ impl DigitsLv8 {
     }
 }
 
-impl fmt::Debug for DigitsLv8 {
+impl fmt::Debug for DigitsLv8<'_> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.digits() {
             Some(digits) => write!(f, "DigitsLv8({digits:?})"),
-            None => write!(f, "DigitsLv8({:?})", Octets::copied(&self.0)),
+            None => write!(f, "DigitsLv8({:?})", self.0),
         }
     }
 }
@@ -1769,9 +1769,9 @@ impl fmt::Debug for DigitsLv8 {
 /// 29.274 §8.3, §8.10, §8.11). Its tree is the digits, or `{"octets": ...}` for octets that
 /// are no TBCD string.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct Digits(pub Octets);
+pub struct Digits<'a>(pub Octets<'a>);
 
-impl Digits {
+impl<'a> Digits<'a> {
     /// The digits, as `tbcd::encode` gives back their octets.
     #[inline]
     pub fn digits(&self) -> Option<alloc::string::String> {
@@ -1789,21 +1789,21 @@ impl Digits {
     }
 }
 
-impl fmt::Debug for Digits {
+impl fmt::Debug for Digits<'_> {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.digits() {
             Some(digits) => write!(f, "Digits({digits:?})"),
-            None => write!(f, "Digits({:?})", Octets::copied(&self.0)),
+            None => write!(f, "Digits({:?})", self.0),
         }
     }
 }
 
-impl Field for Digits {
+impl<'a> Field<'a> for Digits<'a> {
     const TO_THE_END: bool = true;
 
     #[inline]
-    fn read(octets: &mut &[u8]) -> Option<Self> {
+    fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Rest::read(octets).map(|value| Self(value.0))
     }
     #[inline]
@@ -1817,7 +1817,7 @@ impl Field for Digits {
 }
 
 #[cfg(feature = "tree")]
-impl FieldTree for Digits {
+impl<'a> FieldTree<'a> for Digits<'a> {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::OneOf(&[
         &crate::tree::Takes::Digits,
         &crate::tree::Takes::Members(None, &[("octets", &crate::tree::Takes::Octets(None))]),
@@ -1852,9 +1852,9 @@ impl FieldTree for Digits {
 /// the Key ID of a Key ID and Shared Secret of PFCP (TS 29.244 §8.2.276). Its tree is the text, or
 /// `{"octets": ...}` for octets that are no UTF-8.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TextLv8(pub Octets);
+pub struct TextLv8<'a>(pub Octets<'a>);
 
-impl TextLv8 {
+impl<'a> TextLv8<'a> {
     /// The text.
     #[inline]
     pub fn text(&self) -> Option<&str> {
@@ -1862,22 +1862,22 @@ impl TextLv8 {
     }
 }
 
-impl From<&str> for TextLv8 {
+impl<'a> From<&'a str> for TextLv8<'a> {
     #[inline]
-    fn from(text: &str) -> Self {
-        Self(Octets::copied(text.as_bytes()))
+    fn from(text: &'a str) -> Self {
+        Self(Octets::borrowed(text.as_bytes()))
     }
 }
 
 macro_rules! identity_lv8 {
     ($($ty:ident($length:ty) $as_text:ident $takes:ident $from_text:expr),*) => {$(
-        impl Field for $ty {
+        impl<'a> Field<'a> for $ty<'a> {
             #[inline]
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 let length = usize::from(<$length as Field>::read(octets)?);
                 let (value, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
-                Some(Self(Octets::copied(value)))
+                Some(Self(Octets::borrowed(value)))
             }
             #[inline]
             fn write(&self, out: &mut Vec<u8>) {
@@ -1902,7 +1902,7 @@ macro_rules! identity_lv8 {
         }
 
         #[cfg(feature = "tree")]
-        impl FieldTree for $ty {
+        impl<'a> FieldTree<'a> for $ty<'a> {
             const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::OneOf(&[
                 &crate::tree::Takes::$takes,
                 &crate::tree::Takes::Members(None, &[("octets", &crate::tree::Takes::Octets(None))]),
@@ -1943,7 +1943,7 @@ identity_lv8!(
     TextLv16(u16) text_owned Text |text| Some(text.as_bytes().to_vec())
 );
 
-impl TextLv8 {
+impl<'a> TextLv8<'a> {
     #[cfg(feature = "tree")]
     #[inline]
     fn text_owned(&self) -> Option<alloc::string::String> {
@@ -1956,9 +1956,9 @@ impl TextLv8 {
 /// of PFCP (TS 29.244 §8.2.39, §8.2.20). Its tree is the text, or `{"octets": ...}` for octets that are
 /// no UTF-8.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TextLv16(pub Octets);
+pub struct TextLv16<'a>(pub Octets<'a>);
 
-impl TextLv16 {
+impl<'a> TextLv16<'a> {
     /// The text.
     #[inline]
     pub fn text(&self) -> Option<&str> {
@@ -1972,10 +1972,10 @@ impl TextLv16 {
     }
 }
 
-impl From<&str> for TextLv16 {
+impl<'a> From<&'a str> for TextLv16<'a> {
     #[inline]
-    fn from(text: &str) -> Self {
-        Self(Octets::copied(text.as_bytes()))
+    fn from(text: &'a str) -> Self {
+        Self(Octets::borrowed(text.as_bytes()))
     }
 }
 
@@ -2043,7 +2043,7 @@ mod tests {
     /// error of its tree do not print.
     #[test]
     fn a_secret_text_after_its_length() {
-        let secret = SecretTextLv8(Octets::copied(b"abc"));
+        let secret = SecretTextLv8(Octets::from(b"abc"));
         assert_eq!(format!("{secret:?}"), "SecretTextLv8(3 octets)");
         let mut octets: &[u8] = &[3, b'a', b'b', b'c', 0xff];
         assert_eq!(SecretTextLv8::read(&mut octets), Some(secret.clone()));
@@ -2056,9 +2056,9 @@ mod tests {
         let mut found: Vec<Found> = Vec::new();
         secret.check(&Path::Root(""), "8.2.276", &mut found);
         assert_eq!(found, []);
-        let longest = SecretTextLv8(Octets::copied(&[b'x'; 255]));
+        let longest = SecretTextLv8(Octets::from([b'x'; 255]));
         assert!(longest.fits());
-        let longer = SecretTextLv8(Octets::copied(&[b'x'; 256]));
+        let longer = SecretTextLv8(Octets::from([b'x'; 256]));
         assert!(!longer.fits());
         let mut found: Vec<Found> = Vec::new();
         longer.check(&Path::Root(""), "8.2.276", &mut found);
@@ -2072,7 +2072,7 @@ mod tests {
                 crate::tree::read(tree, "SecretTextLv8", SecretTextLv8::from_tree)
             };
             assert_eq!(read(&tree).unwrap(), secret);
-            let octets = SecretTextLv8(Octets::copied(&[0xff, 0xfe]));
+            let octets = SecretTextLv8(Octets::from([0xff, 0xfe]));
             assert_eq!(read(&FieldTree::to_tree(&octets)).unwrap(), octets);
             assert_eq!(read(&FieldTree::to_tree(&longest)).unwrap(), longest);
             let error = read(&FieldTree::to_tree(&longer)).unwrap_err().to_string();
@@ -2082,5 +2082,70 @@ mod tests {
             );
             assert!(!error.contains("xxx"), "{error}");
         }
+    }
+}
+
+// ── Owned forms ────────────────────────────────────────────────────────────
+
+/// The [`IntoOwned`](super::IntoOwned) of the kinds of octets, and the alias of each, which
+/// borrows nothing.
+macro_rules! owned_octets {
+    ($($ty:ident $owned:ident),* $(,)?) => {$(
+        impl super::IntoOwned for $ty<'_> {
+            type Owned = $ty<'static>;
+            #[inline]
+            fn into_owned(self) -> $ty<'static> {
+                $ty(self.0.into_owned())
+            }
+        }
+
+        impl $ty<'_> {
+            #[doc = concat!("The same value, which borrows nothing and is kept as long as it is needed: a `", stringify!($ty), "<'static>`, which is the type to write in a struct. What the value borrowed from the octets that it was decoded from is copied.")]
+            #[doc(alias("to_owned", "owned", "keep"))]
+            #[inline]
+            pub fn into_owned(self) -> $ty<'static> {
+                $ty(self.0.into_owned())
+            }
+        }
+
+        #[doc = concat!("`", stringify!($ty), "` that borrows nothing; see `into_owned`.")]
+        pub type $owned = $ty<'static>;
+    )*};
+}
+owned_octets!(
+    Lv8 OwnedLv8, Lv16 OwnedLv16, Rest OwnedRest, Fqdn OwnedFqdn, SecretLv8 OwnedSecretLv8,
+    SecretRest OwnedSecretRest, SecretTextLv8 OwnedSecretTextLv8, DigitsLv8 OwnedDigitsLv8,
+    Digits OwnedDigits, TextLv8 OwnedTextLv8, TextLv16 OwnedTextLv16,
+);
+
+/// A list of fields owns what its entries own.
+macro_rules! owned_lists {
+    ($($ty:ident),*) => {$(
+        impl<T: super::IntoOwned> super::IntoOwned for $ty<T> {
+            type Owned = $ty<T::Owned>;
+            #[inline]
+            fn into_owned(self) -> Self::Owned {
+                $ty(super::IntoOwned::into_owned(self.0))
+            }
+        }
+    )*};
+}
+owned_lists!(Counted, Each, Entries16);
+
+crate::owned_as_itself!(U40, U24, Percent, Spare, PlmnId, Ipv4Address);
+
+impl<E: 'static> super::IntoOwned for Narrow<E> {
+    type Owned = Self;
+    #[inline(always)]
+    fn into_owned(self) -> Self {
+        self
+    }
+}
+
+impl<const BITS: u32> super::IntoOwned for Number<BITS> {
+    type Owned = Self;
+    #[inline(always)]
+    fn into_owned(self) -> Self {
+        self
     }
 }

@@ -2,7 +2,7 @@
 
 All notable changes to `oxirush-utils` are recorded here.
 
-## Unreleased
+## 0.6.0 - unreleased
 
 ### Added
 
@@ -10,6 +10,39 @@ All notable changes to `oxirush-utils` are recorded here.
   (`select`, `select_in`, `places_in`, `set`, `set_in`, `remove`, `remove_in`, `insert`,
   `insert_in`, `open_in`) takes the text of a path, anything that is `AsRef<str>`, or a
   `Path`, which it does not read again.
+- `fields::IntoOwned`: a value that borrows nothing, of `'static`, from one that borrows
+  the octets that it was decoded from. `bits!`, `layout!`, `table!` and `messages!` write
+  it, an inherent `into_owned()`, and for a type with a lifetime an alias of its owned
+  form, `OwnedX` of `X`. `owned_as_itself!` writes it for a type that borrows nothing.
+
+### Changed
+
+- Breaking: `fields::Octets<'a>` is the octets of oxirush-aper: borrowed from the octets
+  that a value is decoded from, or owned (a `Cow`), with the same methods.
+  `Octets::copied` is gone: `Octets::from(slice)` borrows, and
+  `Octets::from(slice.to_vec())` or `Octets::from([..])` owns.
+- Breaking: a value decodes from `&'a [u8]` and borrows its octets: `Field<'a>`,
+  `FieldTree<'a>`, and the octet kinds (`Lv8<'a>`, `Lv16<'a>`, `Rest<'a>`, `Fqdn<'a>`,
+  `TextLv8<'a>`, `DigitsLv8<'a>` and the others) have a lifetime. The codec trait that a
+  protocol gives `bits!` and `layout!` is named with it (`crate::ie::Codec<'a>`), and a
+  struct of `layout!` or `table!` that holds octets has one: `pub struct Pdi<'a>`.
+- Breaking: `tables::Protocol::Raw<'a>` and `Scope<'a>` have the lifetime of the octets
+  that a scope is decoded from, and a scope gives `reread()`, which the free function
+  `tables::reread` was.
+
+### Migration from 0.5
+
+| 0.5 | 0.6 |
+|-----|-----|
+| `bits! { [crate::ie::Codec, ...] ... }`, `layout!` likewise | `[crate::ie::Codec<'a>, ...]` |
+| `pub struct SdfFilter "8.2.5" { ... flow_description "...": TextLv16 if fd, }` in `layout!` | `pub struct SdfFilter<'a> "8.2.5" { ... flow_description "...": TextLv16<'a> if fd, }` |
+| a row `network_instance: "Network Instance" O NetworkInstance [N4],` in `table!` | `... O NetworkInstance<'a> [N4],` |
+| `1 "Create PDR" grouped "7.5.2.2-1" => CreatePdr;` in `ies!` | `... => CreatePdr<'a>;` |
+| `impl Codec for X { fn decode(octets: &[u8]) ... }` | `impl<'a> Codec<'a> for X<'a> { fn decode(octets: &'a [u8]) ... }` |
+| `impl Field for X { fn read(octets: &mut &[u8]) -> Option<Self> }` | `impl<'a> Field<'a> for X { fn read(octets: &mut &'a [u8]) -> Option<Self> }` |
+| `type Raw = RawIe;` and `fn raw(key, content: &[u8]) -> RawIe` of a `Protocol` | `type Raw<'a> = RawIe<'a>;` and `fn raw(key, content: &[u8]) -> RawIe<'_>` |
+| `tables::reread(&scope)` | `scope.reread()` |
+| `Octets::copied(slice)` | `Octets::from(slice)`, or `Octets::from(slice.to_vec())` to own |
 
 ## 0.5.0 - 2026-11-29
 

@@ -67,20 +67,20 @@ macro_rules! table {
         $(#[$meta:meta])*
         $kind:ident $ty:ident = $code:literal, $name:literal, $id:literal {
             $(@ $across:path ;)?
-            $( $field:ident : $row:literal $p:ident $(* $($max:literal)?)? $vty:ident $($instance:literal)?
+            $( $field:ident : $row:literal $p:ident $(* $($max:literal)?)? $vty:ident $(<$vlt:lifetime>)? $($instance:literal)?
                 [$($interface:ident)*] $(roles [$($role:literal $rp:ident $(* $($rmax:literal)?)? [$($ri:ident)*]),*])?
                 $(absent(|$ascope:ident| $absent:expr))? $(if |$scope:ident| $condition:expr)? , )*
         }
     ) => { $crate::fields::__pastey::paste! {
         $(#[$meta])*
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
-        pub struct $ty {
+        pub struct $ty<'a> {
             $(
                 #[doc = concat!("The ", $row, " IE.")]
-                pub $field: $crate::table!(@field {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty)),
+                pub $field: $crate::table!(@field {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?)),
             )*
             /// The IEs that the scope keeps as octets, in the order of the wire.
-            pub raw: $crate::__alloc::vec::Vec<crate::$im::RawIe>,
+            pub raw: $crate::__alloc::vec::Vec<crate::$im::RawIe<'a>>,
             /// The order of the wire, when it is not that of the table: each row, its values
             /// then the IEs of its type in `raw`, and the IEs of no row last.
             pub order: $crate::__alloc::vec::Vec<crate::$im::Placed>,
@@ -115,15 +115,37 @@ macro_rules! table {
             )*],
         };
 
-        impl $crate::fields::Read for $ty {
-            type Value<'a> = &'a $ty;
+        impl<'a> $crate::fields::Read for $ty<'a> {
+            type Value<'r> = &'r Self where Self: 'r;
             #[inline]
-            fn read(&self) -> &$ty {
+            fn read(&self) -> &Self {
                 self
             }
         }
 
-        impl $ty {
+        impl $crate::fields::IntoOwned for $ty<'_> {
+            type Owned = $ty<'static>;
+            fn into_owned(self) -> $ty<'static> {
+                $ty {
+                    $( $field: $crate::fields::IntoOwned::into_owned(self.$field), )*
+                    raw: $crate::fields::IntoOwned::into_owned(self.raw),
+                    order: self.order,
+                }
+            }
+        }
+
+        impl $ty<'_> {
+            #[doc = concat!("The same value, which borrows nothing and is kept as long as it is needed: a `", stringify!($ty), "<'static>`, which is the type to write in a struct. What the value borrowed from the octets that it was decoded from is copied.")]
+            #[doc(alias("to_owned", "owned", "keep"))]
+            pub fn into_owned(self) -> $ty<'static> {
+                $crate::fields::IntoOwned::into_owned(self)
+            }
+        }
+
+        #[doc = concat!("`", stringify!($ty), "` that borrows nothing; see `into_owned`.")]
+        pub type [<Owned $ty>] = $ty<'static>;
+
+        impl<'a> $ty<'a> {
             /// The table of the scope.
             pub fn table() -> &'static crate::$tm::Table {
                 &[<$ty:snake:upper _TABLE>]
@@ -131,14 +153,14 @@ macro_rules! table {
 
             $(
                 #[doc = concat!("Builder: add the ", $row, " IE.")]
-                pub fn [<with_ $field>](mut self, value: $vty) -> Self {
-                    crate::$tm::FieldValues::<$vty>::add(&mut self.$field, value);
+                pub fn [<with_ $field>](mut self, value: $vty $(<$vlt>)?) -> Self {
+                    crate::$tm::FieldValues::<$vty $(<$vlt>)?>::add(&mut self.$field, value);
                     self
                 }
 
-                $crate::table!(@setter [$(* $($max)?)?] $tm $vty $row [<set_ $field>] [<push_ $field>] $field);
+                $crate::table!(@setter [$(* $($max)?)?] $tm ($vty $(<$vlt>)?) $row [<set_ $field>] [<push_ $field>] $field);
 
-                $crate::table!(@required $p [$(* $($max)?)?] $tm $vty $row $field);
+                $crate::table!(@required $p [$(* $($max)?)?] $tm ($vty $(<$vlt>)?) $row $field);
 
                 #[doc = concat!("Remove the ", $row, " IE, or each of a list.")]
                 pub fn [<clear_ $field>](&mut self) -> &mut Self {
@@ -148,11 +170,11 @@ macro_rules! table {
             )*
         }
 
-        $crate::table!(@ctors {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$($by)*] $ty { $( $field : $row $p $(* $($max)?)? $vty [$($interface)*] , )* });
+        $crate::table!(@ctors {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$($by)*] $ty { $( $field : $row $p $(* $($max)?)? $vty $(<$vlt>)? [$($interface)*] , )* });
 
         // A table without rows leaves its arguments unused.
         #[allow(unused_variables, unused_mut, unused_assignments)]
-        impl $crate::tables::Scope for $ty {
+        impl<'a> $crate::tables::Scope<'a> for $ty<'a> {
             type P = $proto;
             fn table() -> &'static crate::$tm::Table {
                 &[<$ty:snake:upper _TABLE>]
@@ -170,7 +192,7 @@ macro_rules! table {
                 None
             }
 
-            const PRESIZE: bool = false $( || $crate::table!(@large {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty)) )*;
+            const PRESIZE: bool = false $( || $crate::table!(@large {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?)) )*;
 
             // Only the IEs that can be values are counted: not one of a null length, nor
             // one whose IEs run past it, which the scope keeps as octets.
@@ -179,7 +201,7 @@ macro_rules! table {
                 $( let mut [<count_ $field>] = 0usize; )*
                 for (ie_type, content) in <$proto as $crate::tables::Protocol>::ies(octets).flatten() {
                     $(
-                        if $crate::table!(@large {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty))
+                        if $crate::table!(@large {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?))
                             && ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?)
                         {
                             if !content.is_empty() && <$proto as $crate::tables::Protocol>::ies(content).all(|inner| inner.is_ok()) {
@@ -192,10 +214,10 @@ macro_rules! table {
                 $( $crate::table!(@reserve {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] self.$field, [<count_ $field>]); )*
             }
 
-            fn place(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key, body: &[u8]) -> crate::$im::Placing {
+            fn place(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key, body: &'a [u8]) -> crate::$im::Placing {
                 $(
                     if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return $crate::table!(@place {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty) self.$field, body);
+                        return $crate::table!(@place {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field, body);
                     }
                 )*
                 crate::$im::Placing::Unexpected
@@ -204,7 +226,7 @@ macro_rules! table {
             fn emit(&self, ie_type: <$proto as $crate::tables::Protocol>::Key, nth: usize, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<bool, $error> {
                 $(
                     if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return crate::$tm::emit_field::<$vty, _>($crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?), &self.$field, nth, out);
+                        return crate::$tm::emit_field::<$vty $(<$vlt>)?, _>($crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?), &self.$field, nth, out);
                     }
                 )*
                 Ok(false)
@@ -212,7 +234,7 @@ macro_rules! table {
 
             fn encoded_len(&self) -> usize {
                 let mut length = 0;
-                $( $crate::table!(@each {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty) self.$field, |value| {
+                $( $crate::table!(@each {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?) self.$field, |value| {
                     length += 4 + crate::$im::Codec::encoded_len(value);
                 }); )*
                 for ie in &self.raw {
@@ -222,7 +244,7 @@ macro_rules! table {
             }
 
             fn encode_fields(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<(), $error> {
-                $( $crate::table!(@each {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty) self.$field, |value| {
+                $( $crate::table!(@each {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?) self.$field, |value| {
                     crate::$im::encode_value($crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?), value, out)?;
                 }); )*
                 Ok(())
@@ -230,16 +252,16 @@ macro_rules! table {
 
             #[cfg(feature = "endpoint")]
             fn held(&self) -> usize {
-                let mut held = self.raw.capacity() * core::mem::size_of::<crate::$im::RawIe>()
+                let mut held = self.raw.capacity() * core::mem::size_of::<crate::$im::RawIe<'_>>()
                     + self.order.capacity() * core::mem::size_of::<crate::$im::Placed>();
-                $( held += $crate::table!(@held {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty) self.$field); )*
+                $( held += $crate::table!(@held {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field); )*
                 held
             }
 
             fn count(&self, ie_type: <$proto as $crate::tables::Protocol>::Key) -> usize {
                 $(
                     if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return crate::$tm::FieldValues::<$vty>::values(&self.$field).len();
+                        return crate::$tm::FieldValues::<$vty $(<$vlt>)?>::values(&self.$field).len();
                     }
                 )*
                 0
@@ -264,22 +286,27 @@ macro_rules! table {
             }
 
             fn plain(&self) -> bool {
-                self.raw.is_empty() $( && $crate::table!(@plain {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty) self.$field) )*
+                self.raw.is_empty() $( && $crate::table!(@plain {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?) self.$field) )*
             }
 
             fn is_empty(&self) -> bool {
-                self.raw.is_empty() $( && crate::$tm::FieldValues::<$vty>::values(&self.$field).is_empty() )*
+                self.raw.is_empty() $( && crate::$tm::FieldValues::<$vty $(<$vlt>)?>::values(&self.$field).is_empty() )*
             }
 
-            fn raw(&self) -> &[crate::$im::RawIe] { &self.raw }
-            fn raw_mut(&mut self) -> &mut $crate::__alloc::vec::Vec<crate::$im::RawIe> { &mut self.raw }
+            fn raw(&self) -> &[crate::$im::RawIe<'a>] { &self.raw }
+            fn raw_mut(&mut self) -> &mut $crate::__alloc::vec::Vec<crate::$im::RawIe<'a>> { &mut self.raw }
             fn order(&self) -> &[crate::$im::Placed] { &self.order }
             fn order_mut(&mut self) -> &mut $crate::__alloc::vec::Vec<crate::$im::Placed> { &mut self.order }
+            fn reread(&self) -> Option<Self> {
+                let mut octets = $crate::__alloc::vec::Vec::new();
+                crate::$tm::encode_scope(self, &mut octets).ok()?;
+                crate::$tm::decode_scope::<$ty<'_>>(&octets).ok().map($crate::fields::IntoOwned::into_owned)
+            }
         }
 
         // A table without rows leaves its arguments unused.
         #[allow(unused_variables, unused_mut, unused_assignments)]
-        impl crate::$cm::Checked for $ty {
+        impl<'a> crate::$cm::Checked for $ty<'a> {
             fn check_values(&self, path: &crate::$cm::Path, context: crate::$cm::Context, found: &mut $crate::__alloc::vec::Vec<crate::$cm::Deviation>) {
                 // The conditions read the scope as its receiver on the interface takes it:
                 // without the values of the rows that the interface does not have.
@@ -288,7 +315,7 @@ macro_rules! table {
                 if CONDITIONS {
                     let (rows, mut row) = (<Self as $crate::tables::Scope>::table().rows, 0);
                     $(
-                        if !crate::$tm::FieldValues::<$vty>::values(&self.$field).is_empty() && !rows[row].roles.iter().any(|role| $crate::tables::Interfaces::has(role.interfaces, <$proto as $crate::tables::Checking>::interfaces(context))) {
+                        if !crate::$tm::FieldValues::<$vty $(<$vlt>)?>::values(&self.$field).is_empty() && !rows[row].roles.iter().any(|role| $crate::tables::Interfaces::has(role.interfaces, <$proto as $crate::tables::Checking>::interfaces(context))) {
                             off |= 1 << row;
                         }
                         row += 1;
@@ -298,7 +325,7 @@ macro_rules! table {
                 let view: &Self = taken.as_ref().unwrap_or(self);
                 let mut row = 0;
                 $(
-                    crate::$cm::check_field_values::<$vty, _, _>(
+                    crate::$cm::check_field_values::<$vty $(<$vlt>)?, _, _>(
                         self, row, &self.$field, path, context, found,
                     );
                     $({
@@ -324,11 +351,11 @@ macro_rules! table {
         #[cfg(feature = "tree")]
         // A table without rows leaves its arguments unused.
         #[allow(unused_variables, unused_mut, unused_assignments)]
-        impl crate::$pm::TreeScope for $ty {
+        impl<'a> crate::$pm::TreeScope<'a> for $ty<'a> {
             fn field_tree(&self, ie_type: <$proto as $crate::tables::Protocol>::Key, nth: usize) -> Option<$crate::tree::Value> {
                 $(
                     if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return crate::$pm::field_tree::<$vty, _>(&self.$field, nth);
+                        return crate::$pm::field_tree::<$vty $(<$vlt>)?, _>(&self.$field, nth);
                     }
                 )*
                 None
@@ -342,7 +369,7 @@ macro_rules! table {
             ) -> Result<(), $crate::tree::Refused> {
                 $(
                     if ie_type == $crate::table!(@key {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $vty $($instance)?) {
-                        return crate::$pm::read_field::<$vty, _>(&mut self.$field, value, reading);
+                        return crate::$pm::read_field::<$vty $(<$vlt>)?, _>(&mut self.$field, value, reading);
                     }
                 )*
                 Ok(())
@@ -450,8 +477,8 @@ macro_rules! table {
     // ── A message, or the content of a grouped IE ───────────────────────────
 
     (@kind {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} group $ty:ident) => {
-        impl crate::$im::Codec for $ty {
-            fn decode(octets: &[u8]) -> Option<Self> {
+        impl<'a> crate::$im::Codec<'a> for $ty<'a> {
+            fn decode(octets: &'a [u8]) -> Option<Self> {
                 crate::$tm::decode_scope(octets).ok()
             }
 
@@ -464,9 +491,9 @@ macro_rules! table {
             }
         }
 
-        impl crate::$im::Listed for $ty {
+        impl<'a> crate::$im::Listed<'a> for $ty<'a> {
             // A grouped IE is large: it is decoded in its place, and not moved there.
-            fn decode_into(slot: &mut Option<Self>, octets: &[u8]) -> bool {
+            fn decode_into(slot: &mut Option<Self>, octets: &'a [u8]) -> bool {
                 let scope = slot.insert(Self::default());
                 if crate::$tm::decode_scope_into(scope, octets).is_err() {
                     *slot = None;
@@ -475,7 +502,7 @@ macro_rules! table {
                 true
             }
 
-            fn decode_push(list: &mut $crate::__alloc::vec::Vec<Self>, octets: &[u8]) -> bool {
+            fn decode_push(list: &mut $crate::__alloc::vec::Vec<Self>, octets: &'a [u8]) -> bool {
                 list.push(Self::default());
                 let last = list.len() - 1;
                 if crate::$tm::decode_scope_into(&mut list[last], octets).is_err() {
@@ -500,7 +527,7 @@ macro_rules! table {
             }
         }
 
-        impl crate::$cm::Rules for $ty {
+        impl crate::$cm::Rules for $ty<'_> {
             /// Its table on the interfaces that it has, as the receiver of a response: the
             /// IEs of any, and those that all need; as its receiver reads it
             /// ([`crate::$cm::as_read`]).
@@ -513,8 +540,8 @@ macro_rules! table {
         }
 
         #[cfg(feature = "tree")]
-        impl $crate::tree::Tree for $ty {
-            const NAME: &'static str = <$ty as crate::$im::IeType>::TYPE_NAME;
+        impl $crate::tree::Tree for $ty<'_> {
+            const NAME: &'static str = <$ty<'_> as crate::$im::IeType>::TYPE_NAME;
 
             fn to_tree(&self) -> $crate::tree::Value {
                 crate::$pm::scope_to_tree(self)
@@ -541,7 +568,7 @@ macro_rules! table {
     // A constructor, with the fields of the mandatory rows of `$on` (`*` for any interface),
     // which a muncher collects.
     (@new {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$( ($f:ident [$($m:tt)*] ($ft:ty)) )*]) => {
-        impl $ty {
+        impl<'a> $ty<'a> {
             #[doc = $doc]
             #[allow(clippy::too_many_arguments)]
             pub fn $name($( $f: $crate::table!(@argument [$($m)*] $ft) ),*) -> Self {
@@ -554,7 +581,7 @@ macro_rules! table {
     };
     // The accessor of a row, which a received scope may lack: the value of its IE (that of
     // its one field, or the IE), or the IEs of a list, or `Missing` of the row.
-    (@required $p:ident [] $tm:ident $vty:ident $row:literal $field:ident) => {
+    (@required $p:ident [] $tm:ident ($vty:ty) $row:literal $field:ident) => {
         #[doc = concat!("The ", $row, " IE, or its value where it has one field: `Missing` where the scope lacks it. The field `", stringify!($field), "` is the IE where it may be absent.")]
         #[inline]
         pub fn $field(&self) -> Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
@@ -564,7 +591,7 @@ macro_rules! table {
             }
         }
     };
-    (@required $p:ident [* $($max:literal)?] $tm:ident $vty:ident $row:literal $field:ident) => {
+    (@required $p:ident [* $($max:literal)?] $tm:ident ($vty:ty) $row:literal $field:ident) => {
         #[doc = concat!("The ", $row, " IEs, one at least: `Missing` where the scope has none. The field `", stringify!($field), "` is the list, which may be empty.")]
         #[inline]
         pub fn $field(&self) -> Result<&[$vty], $crate::tables::Missing> {
@@ -590,14 +617,14 @@ macro_rules! table {
     };
     // The setter of a row in place: of a row there once, `set_`, which gives it its value;
     // of a list, `push_`, which adds one at its end.
-    (@setter [] $tm:ident $vty:ident $row:literal $set:ident $push:ident $field:ident) => {
+    (@setter [] $tm:ident ($vty:ty) $row:literal $set:ident $push:ident $field:ident) => {
         #[doc = concat!("Set the ", $row, " IE in place.")]
         pub fn $set(&mut self, value: $vty) -> &mut Self {
             crate::$tm::FieldValues::<$vty>::add(&mut self.$field, value);
             self
         }
     };
-    (@setter [* $($max:literal)?] $tm:ident $vty:ident $row:literal $set:ident $push:ident $field:ident) => {
+    (@setter [* $($max:literal)?] $tm:ident ($vty:ty) $row:literal $set:ident $push:ident $field:ident) => {
         #[doc = concat!("Add an IE at the end of the ", $row, " list, in place.")]
         pub fn $push(&mut self, value: $vty) -> &mut Self {
             crate::$tm::FieldValues::<$vty>::add(&mut self.$field, value);
@@ -616,10 +643,10 @@ macro_rules! table {
             crate::$tm::FieldValues::<$t>::add(&mut $field, value);
         }
     };
-    (@new $fam:tt $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$($set:tt)*] $field:ident : $row:literal M $(* $($max:literal)?)? $vty:ident [$($i:ident)*] , $($rest:tt)*) => {
-        $crate::table!(@in $fam $on [$($i)*] $name $ty $doc [$($arg)*] [$($set)*] ($field [$(* $($max)?)?] ($vty)) $($rest)*);
+    (@new $fam:tt $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$($set:tt)*] $field:ident : $row:literal M $(* $($max:literal)?)? $vty:ident $(<$vlt:lifetime>)? [$($i:ident)*] , $($rest:tt)*) => {
+        $crate::table!(@in $fam $on [$($i)*] $name $ty $doc [$($arg)*] [$($set)*] ($field [$(* $($max)?)?] ($vty $(<$vlt>)?)) $($rest)*);
     };
-    (@new $fam:tt $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$($set:tt)*] $field:ident : $row:literal $p:ident $(* $($max:literal)?)? $vty:ident [$($i:ident)*] , $($rest:tt)*) => {
+    (@new $fam:tt $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$($set:tt)*] $field:ident : $row:literal $p:ident $(* $($max:literal)?)? $vty:ident $(<$vlt:lifetime>)? [$($i:ident)*] , $($rest:tt)*) => {
         $crate::table!(@new $fam $name $on $ty $doc [$($arg)*] [$($set)*] $($rest)*);
     };
     // A mandatory row is an argument where its interfaces have `$on`.
@@ -644,7 +671,7 @@ macro_rules! table {
 #[allow(clippy::crate_in_macro_def)]
 #[macro_export]
 macro_rules! ies {
-    ({proto: $proto:ty, table: $tm:ident, ie: $im:ident} $( $num:literal $name:literal $form:ident $(($fixed:literal))? $clause:literal $(=> $($ty:ident),+)? ; )*) => {
+    ({proto: $proto:ty, table: $tm:ident, ie: $im:ident} $( $num:literal $name:literal $form:ident $(($fixed:literal))? $clause:literal $(=> $($ty:ident $(<$tlt:lifetime>)?),+)? ; )*) => {
         /// Every IE type of the table of IE types, in the order of their numbers.
         pub static IE_TYPES: &[$crate::tables::IeTypeInfo<$proto>] = &[
             $( $crate::tables::IeTypeInfo::<$proto> {
@@ -670,7 +697,7 @@ macro_rules! ies {
                 _ => (&[], None),
             }
         }
-        $( $crate::ies!(@impls {proto: $proto, table: $tm, ie: $im} $form $num $name [$crate::ies!(@length $form $(($fixed))?)] $($($ty),+)?); )*
+        $( $crate::ies!(@impls {proto: $proto, table: $tm, ie: $im} $form $num $name [$crate::ies!(@length $form $(($fixed))?)] $($($ty $(<$tlt>)?),+)?); )*
 
         #[cfg(feature = "tree")]
         impl $crate::tables::RegistryTree for $proto {
@@ -710,15 +737,15 @@ macro_rules! ies {
             }
         }
     };
-    (@impls {proto: $proto:ty, table: $tm:ident, ie: $im:ident} $form:ident $num:literal $name:literal [$fixed:expr] $($ty:ident),*) => {
+    (@impls {proto: $proto:ty, table: $tm:ident, ie: $im:ident} $form:ident $num:literal $name:literal [$fixed:expr] $($ty:ident $(<$tlt:lifetime>)?),*) => {
         $(
-            impl crate::$im::IeType for $ty {
+            impl $(<$tlt>)? crate::$im::IeType for $ty $(<$tlt>)? {
                 const IE_TYPE: u16 = $num;
                 const TYPE_NAME: &'static str = $name;
                 const FIXED: Option<u16> = $fixed;
             }
 
-            impl crate::$tm::Content for $ty {
+            impl $(<$tlt>)? crate::$tm::Content for $ty $(<$tlt>)? {
                 const TABLE: Option<&'static $crate::tables::Table<$proto>> = $crate::ies!(@content {proto: $proto, table: $tm, ie: $im} $form $ty);
             }
         )*
@@ -781,10 +808,10 @@ macro_rules! messages {
         /// The body of a message: one type of the table of message types each.
         #[derive(Debug, Clone, PartialEq, Eq)]
         #[non_exhaustive]
-        pub enum Body {
+        pub enum Body<'a> {
             $(
                 #[doc = concat!("Message type ", stringify!($code), ".")]
-                $ty($crate::__alloc::boxed::Box<crate::$rm::$ty>),
+                $ty($crate::__alloc::boxed::Box<crate::$rm::$ty<'a>>),
             )*
             /// A message type that the table of message types does not have, with the
             /// octets after its header.
@@ -792,46 +819,65 @@ macro_rules! messages {
                 /// The message type.
                 message_type: u8,
                 /// The octets of its IEs.
-                octets: $crate::fields::Octets,
+                octets: $crate::fields::Octets<'a>,
             },
         }
 
         $(
-            impl From<crate::$rm::$ty> for Body {
-                fn from(body: crate::$rm::$ty) -> Self {
+            impl<'a> From<crate::$rm::$ty<'a>> for Body<'a> {
+                fn from(body: crate::$rm::$ty<'a>) -> Self {
                     Self::$ty($crate::__alloc::boxed::Box::new(body))
                 }
             }
         )*
 
-        impl crate::$mm::Message {
+        impl $crate::fields::IntoOwned for Body<'_> {
+            type Owned = Body<'static>;
+            fn into_owned(self) -> Body<'static> {
+                match self {
+                    $( Self::$ty(body) => Body::$ty($crate::fields::IntoOwned::into_owned(body)), )*
+                    Self::Other { message_type, octets } => Body::Other { message_type, octets: octets.into_owned() },
+                }
+            }
+        }
+
+        /// `Body` that borrows nothing; see `into_owned`.
+        pub type OwnedBody = Body<'static>;
+
+        impl<'a> crate::$mm::Message<'a> {
             $(
                 #[doc = concat!("The ", stringify!($ty), " that the message is, or `WrongMessage`, which names both: `match` on its `body` dispatches on the type.")]
                 #[inline]
-                pub fn [<as_ $ty:snake>](&self) -> Result<&crate::$rm::$ty, $crate::tables::WrongMessage> {
+                pub fn [<as_ $ty:snake>](&self) -> Result<&crate::$rm::$ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
                     self.body.[<as_ $ty:snake>]().ok_or($crate::tables::WrongMessage {
-                        expected: <crate::$rm::$ty as $crate::tables::Scope>::table().name,
+                        expected: <crate::$rm::$ty<'_> as $crate::tables::Scope<'_>>::table().name,
                         found,
                     })
                 }
 
                 #[doc = concat!("The ", stringify!($ty), " that the message is, to change in place, or `WrongMessage`.")]
                 #[inline]
-                pub fn [<as_ $ty:snake _mut>](&mut self) -> Result<&mut crate::$rm::$ty, $crate::tables::WrongMessage> {
+                pub fn [<as_ $ty:snake _mut>](&mut self) -> Result<&mut crate::$rm::$ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
                     self.body.[<as_ $ty:snake _mut>]().ok_or($crate::tables::WrongMessage {
-                        expected: <crate::$rm::$ty as $crate::tables::Scope>::table().name,
+                        expected: <crate::$rm::$ty<'_> as $crate::tables::Scope<'_>>::table().name,
                         found,
                     })
                 }
             )*
         }
 
-        impl Body {
+        impl<'a> Body<'a> {
+            /// The same body, which borrows nothing and is kept as long as it is needed: a `Body<'static>`, which is the type to write in a struct. What the body borrowed from the octets that it was decoded from is copied.
+            #[doc(alias("to_owned", "owned", "keep"))]
+            pub fn into_owned(self) -> Body<'static> {
+                $crate::fields::IntoOwned::into_owned(self)
+            }
+
             $(
                 #[doc = concat!("The ", stringify!($ty), " that the body is: `None` for another message.")]
-                pub fn [<as_ $ty:snake>](&self) -> Option<&crate::$rm::$ty> {
+                pub fn [<as_ $ty:snake>](&self) -> Option<&crate::$rm::$ty<'a>> {
                     match self {
                         Self::$ty(body) => Some(body),
                         _ => None,
@@ -839,7 +885,7 @@ macro_rules! messages {
                 }
 
                 #[doc = concat!("The ", stringify!($ty), " that the body is, to change in place: `None` for another message.")]
-                pub fn [<as_ $ty:snake _mut>](&mut self) -> Option<&mut crate::$rm::$ty> {
+                pub fn [<as_ $ty:snake _mut>](&mut self) -> Option<&mut crate::$rm::$ty<'a>> {
                     match self {
                         Self::$ty(body) => Some(body),
                         _ => None,
@@ -874,15 +920,15 @@ macro_rules! messages {
                 [$( crate::$rm::$ty::table().name ),*]
             }
 
-            pub(crate) fn decode(message_type: u8, octets: &[u8]) -> Result<Self, crate::$im::IeFault> {
+            pub(crate) fn decode(message_type: u8, octets: &'a [u8]) -> Result<Self, crate::$im::IeFault> {
                 Ok(match message_type {
                     $( $code => {
                         // The message is decoded in its box, and not moved there.
-                        let mut body = $crate::__alloc::boxed::Box::<crate::$rm::$ty>::default();
+                        let mut body = $crate::__alloc::boxed::Box::<crate::$rm::$ty<'a>>::default();
                         crate::$tm::decode_scope_sized(&mut *body, octets, true)?;
                         Self::$ty(body)
                     } )*
-                    other => Self::Other { message_type: other, octets: $crate::fields::Octets::copied(octets) },
+                    other => Self::Other { message_type: other, octets: $crate::fields::Octets::borrowed(octets) },
                 })
             }
 
@@ -908,7 +954,7 @@ macro_rules! messages {
             #[cfg(feature = "endpoint")]
             pub(crate) fn held(&self) -> usize {
                 match self {
-                    $( Self::$ty(body) => core::mem::size_of::<crate::$rm::$ty>() + $crate::tables::Scope::held(&**body), )*
+                    $( Self::$ty(body) => core::mem::size_of::<crate::$rm::$ty<'_>>() + $crate::tables::Scope::held(&**body), )*
                     Self::Other { .. } => 0,
                 }
             }

@@ -165,7 +165,7 @@ macro_rules! bits {
             pub present: u8,
             /// The octets after them, which a later release adds and a receiver ignores,
             /// `"unknown octets"` in a tree.
-            pub extra: $crate::fields::Octets,
+            pub extra: $crate::fields::Octets<'static>,
         }
 
         impl core::default::Default for $ty {
@@ -203,7 +203,12 @@ macro_rules! bits {
                     $( $crate::fields::Bits { name: $name, ident: stringify!($field), octet: $octet2, bit: $low2, width: $width2 }, )?
                 )*],
                 fields: &[],
-                read: |octets| <Self as $codec>::decode(octets).map(|_| $crate::__alloc::vec::Vec::new()),
+                read: {
+                    fn read<'a>(octets: &'a [u8]) -> Option<$crate::__alloc::vec::Vec<&'static str>> {
+                        <$ty as $codec>::decode(octets).map(|_| $crate::__alloc::vec::Vec::new())
+                    }
+                    read
+                },
             });
             /// Whether the tree is the value of the field alone: one field, not a flag.
             #[cfg(feature = "tree")]
@@ -245,8 +250,8 @@ macro_rules! bits {
             }
         }
 
-        impl $codec for $ty {
-            fn decode(octets: &[u8]) -> Option<Self> {
+        impl<'a> $codec for $ty {
+            fn decode(octets: &'a [u8]) -> Option<Self> {
                 if octets.len() < $min {
                     return None;
                 }
@@ -260,7 +265,7 @@ macro_rules! bits {
                     $( $field: $crate::bits!(@read $width [$($kind)? $(+ $octet2 $low2 $width2)?] at($octet), $low), )*
                     spare,
                     present: present as u8,
-                    extra: $crate::fields::Octets::copied(&octets[present..]),
+                    extra: $crate::fields::Octets::owned(octets[present..].to_vec()),
                 })
             }
 
@@ -284,6 +289,7 @@ macro_rules! bits {
         }
 
         $crate::bits!(@read $ty $( [$field { $crate::bits!(@type $width [$($kind)? $(+ $octet2 $low2 $width2)?]) }] )*);
+        $crate::owned_as_itself!($ty);
 
         impl $ty {
             /// The first field whose value is wider than its bits: encode() refuses it.
@@ -387,7 +393,7 @@ macro_rules! bits {
     // A value of one field reads as that field; one of several, as itself.
     (@read $ty:ident [$field:ident { $($t:tt)* }]) => {
         impl $crate::fields::Read for $ty {
-            type Value<'a> = $($t)*;
+            type Value<'r> = $($t)*;
             #[inline]
             fn read(&self) -> Self::Value<'_> {
                 self.$field
@@ -396,7 +402,7 @@ macro_rules! bits {
     };
     (@read $ty:ident $($fields:tt)*) => {
         impl $crate::fields::Read for $ty {
-            type Value<'a> = &'a $ty;
+            type Value<'r> = &'r $ty;
             #[inline]
             fn read(&self) -> &$ty {
                 self
@@ -494,11 +500,11 @@ macro_rules! bits {
 /// the accessor of their row gives the value.
 #[macro_export]
 macro_rules! reads_itself {
-    ($($ty:ty),* $(,)?) => {$(
-        impl $crate::fields::Read for $ty {
-            type Value<'a> = &'a $ty;
+    ($($ty:ident $(<$lt:lifetime>)?),* $(,)?) => {$(
+        impl $(<$lt>)? $crate::fields::Read for $ty $(<$lt>)? {
+            type Value<'r> = &'r Self where Self: 'r;
             #[inline]
-            fn read(&self) -> &$ty {
+            fn read(&self) -> &Self {
                 self
             }
         }
@@ -531,11 +537,11 @@ macro_rules! reads_itself {
 macro_rules! layout {
     ([$codec:path, $rules_trait:path, $ie_type:path, $deviation:ty, $error:ty, $error_of:path] $(
         $(#[$meta:meta])*
-        pub struct $ty:ident $clause:literal $(part $part:literal)? $(read $read:ident : $read_ty:ty)? {
+        pub struct $ty:ident $(<$lt:lifetime>)? $clause:literal $(part $part:literal)? $(read $read:ident : $read_ty:ty)? {
             $( fields { $( $head:ident $head_name:literal : $hkind:ty ),* $(,)? } )?
             $(
                 flags($fk:ty) { $( $flag:ident $flag_name:literal : $bit:literal $(/ $width:literal $(as $fkind:ident)?)? ),* $(,)? }
-                $( $field:ident $field_name:literal : $kind:ident $(<$param:ident>)? $([$length:expr])? $(if $cond:expr)? ),* $(,)?
+                $( $field:ident $field_name:literal : $kind:ident $(<$klt:lifetime>)? $(<$param:ident $(<$plt:lifetime>>)? $(>)?)? $([$length:expr])? $(if $cond:expr)? ),* $(,)?
             )?
         }
         $( check($this:ident, $path:ident, $found:ident) $rules:block )?
@@ -543,7 +549,7 @@ macro_rules! layout {
     )*) => {$(
         $(#[$meta])*
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
-        pub struct $ty {
+        pub struct $ty $(<$lt>)? {
             $($(
                 #[doc = concat!("The ", $head_name, " field.")]
                 pub $head: $hkind,
@@ -557,17 +563,19 @@ macro_rules! layout {
                 pub spare: $fk,
                 $(
                     #[doc = concat!("The ", $field_name, " field.")]
-                    pub $field: $crate::layout!(@type [$($cond)?] $kind $(<$param>)?),
+                    pub $field: $crate::layout!(@type [$($cond)?] $kind $(<$klt>)? $(<$param $(<$plt>)?>)?),
                 )*
             )?
             /// The octets after the fields, which a later release adds and a receiver
             /// ignores, `"unknown octets"` in a tree.
-            pub extra: $crate::fields::Octets,
+            pub extra: $crate::fields::Octets<'static>,
         }
 
-        $crate::layout!(@read $ty [$($read $read_ty)?]);
+        $crate::layout!(@read $ty [$($lt)?] [$($read $read_ty)?]);
 
-        impl $ty {
+        $crate::layout!(@owned $ty [$($lt)?] [$($($head)*)? $($($field)*)?] [$($($flag)* spare)?]);
+
+        impl $(<$lt>)? $ty $(<$lt>)? {
             /// Its name in an error and in a refusal of its tree: that of its IE type, or
             /// of the part of a value that it is.
             const NAMED: &'static str = $crate::layout!(@named $ie_type, [$($part)?] $ty);
@@ -578,7 +586,7 @@ macro_rules! layout {
                 $(
                     $( ($flag_name, $crate::layout!(@bits takes [$($width $(as $fkind)?)?])), )*
                     ($crate::layout!(@spare $fk), &$crate::tree::Takes::Number(<$fk>::MAX as u64)),
-                    $( ($field_name, <$kind $(<$param>)? as $crate::fields::FieldTree>::TAKES), )*
+                    $( ($field_name, <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::FieldTree>::TAKES), )*
                 )?
                 ($crate::fields::UNKNOWN_OCTETS, &$crate::tree::Takes::Octets(None)),
             ];
@@ -614,9 +622,10 @@ macro_rules! layout {
                     bit: ($bit - 1) % 8 + 1,
                     width: $crate::layout!(@bits width [$($width $(as $fkind)?)?]),
                 }),*)?],
-                fields: &[$($($crate::fields::Member { name: $field_name, octets: <$kind $(<$param>)? as $crate::fields::Field>::OCTETS, cells: <$kind $(<$param>)? as $crate::fields::Field>::CELLS, condition: $crate::layout!(@condition [$($cond)?]) }),*)?],
-                read: |octets| {
-                    let read = <Self as $codec>::decode(octets)?;
+                fields: &[$($($crate::fields::Member { name: $field_name, octets: <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::Field>::OCTETS, cells: <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::Field>::CELLS, condition: $crate::layout!(@condition [$($cond)?]) }),*)?],
+                read: {
+                    fn read<'a>(octets: &'a [u8]) -> Option<$crate::__alloc::vec::Vec<&'static str>> {
+                    let read = <$ty $(<$lt>)? as $codec>::decode(octets)?;
                     #[allow(unused_mut)]
                     let mut names = $crate::__alloc::vec![$($($head_name),*)?];
                     $($(
@@ -626,6 +635,8 @@ macro_rules! layout {
                     )*)?
                     let _ = read;
                     Some(names)
+                    }
+                    read
                 },
             });
 
@@ -668,7 +679,7 @@ macro_rules! layout {
                             }
                             short = short.or((field.is_some() && size < $length).then_some($field_name));
                         )?
-                        ends = field.is_some() && $crate::layout!(@ends [$($length)?] $kind $(<$param>)?);
+                        ends = field.is_some() && $crate::layout!(@ends [$($length)?] $kind $(<$klt>)? $(<$param $(<$plt>)?>)?);
                     )*
                 )?
                 if short.is_some() && !self.extra.is_empty() {
@@ -678,22 +689,22 @@ macro_rules! layout {
             }
         }
 
-        impl $codec for $ty {
+        impl<'a> $codec for $ty $(<$lt>)? {
             #[allow(unused_variables)]
-            fn decode(octets: &[u8]) -> Option<Self> {
+            fn decode(octets: &'a [u8]) -> Option<Self> {
                 let mut rest = octets;
                 $($( let $head = <$hkind as $crate::fields::Field>::read(&mut rest)?; )*)?
                 $(
                     let first = <$fk as $crate::fields::Field>::read(&mut rest)?;
                     $( let $flag = $crate::layout!(@bits read [$($width $(as $fkind)?)?] first, $bit); )*
                     $(
-                        let $field = $crate::layout!(@decode [$($cond)?] $crate::layout!(@read rest, [$kind $(<$param>)?] $(, $length)?));
+                        let $field = $crate::layout!(@decode [$($cond)?] $crate::layout!(@read rest, [$kind $(<$klt>)? $(<$param $(<$plt>)?>)?] $(, $length)?));
                     )*
                 )?
                 Some(Self {
                     $($( $head, )*)?
                     $( $( $flag, )* spare: first & !Self::FLAGS, $( $field, )* )?
-                    extra: $crate::fields::Octets::copied(rest),
+                    extra: $crate::fields::Octets::owned(rest.to_vec()),
                 })
             }
 
@@ -730,7 +741,7 @@ macro_rules! layout {
             }
         }
 
-        impl $rules_trait for $ty {
+        impl $(<$lt>)? $rules_trait for $ty $(<$lt>)? {
             #[allow(unused_variables)]
             fn check(&self, path: &$crate::fields::Path<'_>, found: &mut $crate::__alloc::vec::Vec<$deviation>) {
                 if let Some(field) = self.inconsistent() {
@@ -767,10 +778,10 @@ macro_rules! layout {
             )?
         }
 
-        $( $crate::layout!(@part $codec, $ty $part); )?
+        $crate::layout!(@parts $codec, $ty [$($lt)?] [$($part)?]);
 
         #[cfg(feature = "tree")]
-        impl $crate::tree::Tree for $ty {
+        impl $(<$lt>)? $crate::tree::Tree for $ty $(<$lt>)? {
             const NAME: &'static str = Self::NAMED;
 
             fn to_tree(&self) -> $crate::tree::Value {
@@ -830,7 +841,7 @@ macro_rules! layout {
                         ));
                     }
                     $(
-                        let $field = $crate::layout!(@from_tree [$($cond)?] reading, &read, $field_name, $kind $(<$param>)?)?;
+                        let $field = $crate::layout!(@from_tree [$($cond)?] reading, &read, $field_name, $kind $(<$klt>)? $(<$param $(<$plt>)?>)?)?;
                     )*
                 )?
                 let extra = reading.optional(&read, $crate::fields::UNKNOWN_OCTETS, |value, reading| reading.octets(value))?;
@@ -855,31 +866,65 @@ macro_rules! layout {
     (@spare $fk:ty) => { "Spare" };
     // A value that names one of its fields reads as it, of a type that is Copy; another,
     // as itself.
-    (@read $ty:ident []) => {
-        impl $crate::fields::Read for $ty {
-            type Value<'a> = &'a $ty;
+    (@read $ty:ident [$($lt:lifetime)?] []) => {
+        impl $(<$lt>)? $crate::fields::Read for $ty $(<$lt>)? {
+            type Value<'r> = &'r Self where Self: 'r;
             #[inline]
-            fn read(&self) -> &$ty {
+            fn read(&self) -> &Self {
                 self
             }
         }
     };
-    (@read $ty:ident [$field:ident $t:ty]) => {
-        impl $crate::fields::Read for $ty {
-            type Value<'a> = $t;
+    (@read $ty:ident [$($lt:lifetime)?] [$field:ident $t:ty]) => {
+        impl $(<$lt>)? $crate::fields::Read for $ty $(<$lt>)? {
+            type Value<'r> = $t where Self: 'r;
             #[inline]
             fn read(&self) -> $t {
                 self.$field
             }
         }
     };
+    // A value that borrows nothing is its own owned form; one that borrows has its
+    // `into_owned` and its alias that borrows nothing.
+    (@owned $ty:ident [] [$($own:ident)*] [$($moved:ident)*]) => {
+        $crate::owned_as_itself!($ty);
+    };
+    (@owned $ty:ident [$lt:lifetime] [$($own:ident)*] [$($moved:ident)*]) => { $crate::fields::__pastey::paste! {
+        impl $crate::fields::IntoOwned for $ty<'_> {
+            type Owned = $ty<'static>;
+            #[inline]
+            fn into_owned(self) -> $ty<'static> {
+                $ty {
+                    $( $own: $crate::fields::IntoOwned::into_owned(self.$own), )*
+                    $( $moved: self.$moved, )*
+                    extra: self.extra,
+                }
+            }
+        }
+
+        impl $ty<'_> {
+            #[doc = concat!("The same value, which borrows nothing and is kept as long as it is needed: a `", stringify!($ty), "<'static>`, which is the type to write in a struct. What the value borrowed from the octets that it was decoded from is copied.")]
+            #[doc(alias("to_owned", "owned", "keep"))]
+            #[inline]
+            pub fn into_owned(self) -> $ty<'static> {
+                $crate::fields::IntoOwned::into_owned(self)
+            }
+        }
+
+        #[doc = concat!("`", stringify!($ty), "` that borrows nothing; see `into_owned`.")]
+        pub type [<Owned $ty>] = $ty<'static>;
+    }};
     (@named $ie_type:path, [] $ty:ident) => { <$ty as $ie_type>::TYPE_NAME };
     (@named $ie_type:path, [$part:literal] $ty:ident) => { $part };
     // A part of a value, which no IE is: a field of that value after its length of two
     // octets, an entry of a list of them. Its value checks each at its place in the list.
-    (@part $codec:path, $ty:ident $part:literal) => {
-        impl $crate::fields::Field for $ty {
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+    (@parts $codec:path, $ty:ident [$($lt:lifetime)?] []) => {};
+    (@parts $codec:path, $ty:ident [$($lt:lifetime)?] [$part:literal]) => {
+        $crate::layout!(@part $codec, $ty [$($lt)?] $part);
+    };
+    (@part $codec:path, $ty:ident [$($lt:lifetime)?] $part:literal) => {
+        impl<'a> $crate::fields::Field<'a> for $ty $(<$lt>)? {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 let length = usize::from(<u16 as $crate::fields::Field>::read(octets)?);
                 let (within, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
@@ -904,7 +949,7 @@ macro_rules! layout {
         }
 
         #[cfg(feature = "tree")]
-        impl $crate::fields::FieldTree for $ty {
+        impl<'a> $crate::fields::FieldTree<'a> for $ty $(<$lt>)? {
             const TAKES: &'static $crate::tree::Takes = &$crate::tree::Takes::Members(None, Self::MEMBERS_TAKE);
             fn to_tree(&self) -> $crate::tree::Value {
                 $crate::tree::Tree::to_tree(self)
@@ -1149,9 +1194,9 @@ macro_rules! named_values {
 
         /// A whole octet; a value of fewer bits, whose octet has spare bits, is a
         /// `Narrow` field.
-        impl $crate::fields::Field for $ty {
+        impl<'a> $crate::fields::Field<'a> for $ty {
             const OCTETS: Option<usize> = Some(1);
-            fn read(octets: &mut &[u8]) -> Option<Self> {
+            fn read(octets: &mut &'a [u8]) -> Option<Self> {
                 let (&first, rest) = octets.split_first()?;
                 *octets = rest;
                 Some(Self::from_value(first))
@@ -1175,8 +1220,10 @@ macro_rules! named_values {
             }
         }
 
+        $crate::owned_as_itself!($ty);
+
         #[cfg(feature = "tree")]
-        impl $crate::fields::FieldTree for $ty {
+        impl<'a> $crate::fields::FieldTree<'a> for $ty {
             const TAKES: &'static $crate::tree::Takes = &$crate::tree::Takes::OneOf(&[
                 &$crate::tree::Takes::Named(Self::NAMED),
                 &$crate::tree::Takes::Number(u8::MAX as u64),

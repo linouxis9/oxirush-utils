@@ -43,7 +43,7 @@ use super::{
 };
 
 /// The key of an IE of a scope's protocol.
-type Key<S> = <<S as Scope>::P as Protocol>::Key;
+type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 
 /// What a protocol gives the trees and the paths of its messages.
 pub trait TreeProtocol: RegistryTree {
@@ -81,9 +81,13 @@ pub trait TreeProtocol: RegistryTree {
     /// type, or its number.
     fn tree_name(key: Self::Key, table: Option<&Table<Self>>) -> String;
     /// The tree of an IE that a scope keeps as octets.
-    fn raw_tree(ie: &Self::Raw) -> Value;
+    fn raw_tree(ie: &Self::Raw<'_>) -> Value;
     /// The IE of `ie_type` that a scope keeps as octets, from its tree.
-    fn read_raw(ie_type: u16, value: &Value, reading: &mut Reading) -> Result<Self::Raw, Refused>;
+    fn read_raw<'a>(
+        ie_type: u16,
+        value: &Value,
+        reading: &mut Reading,
+    ) -> Result<Self::Raw<'a>, Refused>;
 }
 
 /// The row of a table at a path and the IE type of its IEs, as [`row_at`] gives them.
@@ -112,13 +116,13 @@ fn is_header_field<P: TreeProtocol>(name: &str) -> bool {
 }
 
 /// The tree hook of a scope, which the table macro writes.
-pub trait TreeScope: Scope {
+pub trait TreeScope<'a>: Scope<'a> {
     /// The tree of the `nth` value of the field of `ie_type`.
-    fn field_tree(&self, ie_type: Key<Self>, nth: usize) -> Option<Value>;
+    fn field_tree(&self, ie_type: Key<'a, Self>, nth: usize) -> Option<Value>;
     /// Read a value of the field of `ie_type` from its tree, and add it to the field.
     fn read_field(
         &mut self,
-        ie_type: Key<Self>,
+        ie_type: Key<'a, Self>,
         value: &Value,
         reading: &mut Reading,
     ) -> Result<(), Refused>;
@@ -162,7 +166,7 @@ fn put(members: &mut Map, name: Cow<'static, str>, list: bool, value: Value) {
 /// The tree of a scope, in the order of its table. The values of a row, and the IEs of
 /// its type that the scope keeps as octets, keep the order of the wire among themselves
 /// among themselves; the IEs of no row come last, in the order of the wire.
-pub fn scope_to_tree<P: TreeProtocol, S: TreeScope + Scope<P = P>>(scope: &S) -> Value {
+pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(scope: &S) -> Value {
     let table = S::table();
     let raws = scope.raw();
     let mut members = Map::new();
@@ -195,7 +199,7 @@ pub fn scope_to_tree<P: TreeProtocol, S: TreeScope + Scope<P = P>>(scope: &S) ->
 /// The members of the tree of a scope in the order of the wire: each where its first IE
 /// is.
 #[cold]
-fn in_wire_order<P: TreeProtocol, S: Scope<P = P>>(scope: &S, members: Map) -> Map {
+fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: Map) -> Map {
     let table = S::table();
     let raws = scope.raw();
     let mut names: Vec<Cow<'static, str>> = Vec::new();
@@ -322,7 +326,7 @@ fn type_of_name<P: TreeProtocol>(name: &str) -> Option<u16> {
 /// A scope from its tree, which encodes in the order of its table whatever the order in
 /// which the tree writes its rows: the values of a row, and the IEs of its type written
 /// as octets, in the order written; the IEs of no row last.
-pub fn scope_from_tree<P: TreeProtocol, S: TreeScope + Scope<P = P>>(
+pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
     value: &Value,
     reading: &mut Reading,
 ) -> Result<S, Refused> {
@@ -334,7 +338,7 @@ pub fn scope_from_tree<P: TreeProtocol, S: TreeScope + Scope<P = P>>(
     let mut scope = S::default();
     // Each IE where its row puts it: the position of the row, or after them all.
     let mut placed: Vec<(usize, Placed<P::Key>)> = Vec::new();
-    let mut kept: Vec<(usize, P::Raw)> = Vec::new();
+    let mut kept: Vec<(usize, P::Raw<'a>)> = Vec::new();
     let mut rows_written: Vec<(usize, &str)> = Vec::new();
     for (index, (written, held)) in members.iter().enumerate() {
         let (at, ie_type) = written_ie::<P>(table, &names, written, &mut rows_written, reading)?;
@@ -433,13 +437,13 @@ fn written_ie<'w, P: TreeProtocol>(
 
 /// The IEs that a tree writes under the name of `row`, or of an IE type of no row, in the
 /// order written: `None` for a value, which the scope takes, and the IEs written as octets.
-fn read_ies<P: TreeProtocol, S: TreeScope + Scope<P = P>>(
+fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
     scope: &mut S,
     row: Option<&Row<P>>,
     ie_type: u16,
     held: &Value,
     reading: &mut Reading,
-) -> Result<Vec<Option<P::Raw>>, Refused> {
+) -> Result<Vec<Option<P::Raw<'a>>>, Refused> {
     let list = row.is_some_and(Row::is_list);
     let mut read = Vec::new();
     let mut entry = |value: &Value, reading: &mut Reading| -> Result<(), Refused> {

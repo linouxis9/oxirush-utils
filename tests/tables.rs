@@ -106,7 +106,7 @@ impl tables::Interfaces for ToyInterfaces {
 
 impl Protocol for Toy {
     type Key = u8;
-    type Raw = ToyRaw;
+    type Raw<'a> = ToyRaw;
     type Error = ();
     type Fault = ();
     type Presence = ToyPresence;
@@ -209,7 +209,7 @@ struct Bare {
     order: Vec<Placed<u8>>,
 }
 
-impl Scope for Bare {
+impl<'a> Scope<'a> for Bare {
     type P = Toy;
     const PRESIZE: bool = false;
 
@@ -271,6 +271,12 @@ impl Scope for Bare {
 
     fn order_mut(&mut self) -> &mut Vec<Placed<u8>> {
         &mut self.order
+    }
+
+    fn reread(&self) -> Option<Self> {
+        let mut octets = Vec::new();
+        tables::encode_scope(self, &mut octets).ok()?;
+        tables::decode_scope(&octets).ok()
     }
 }
 
