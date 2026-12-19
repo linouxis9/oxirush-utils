@@ -1507,8 +1507,8 @@ fn a_name_written_twice_in_an_object_is_refused() {
 
 // ── Size, depth and time ────────────────────────────────────────────────────
 
-/// The second review's finding on `paths()`: 65,535 IEs of one identifier took minutes,
-/// as each was counted for each. Here a family names the entries of a list once, and
+/// `paths()` of 65,535 IEs of one identifier took minutes, as each was counted for each.
+/// Here a family names the entries of a list once, and
 /// each operation takes a time that grows with the tree and no faster.
 #[test]
 fn the_operations_are_linear_in_the_size_of_the_tree() {

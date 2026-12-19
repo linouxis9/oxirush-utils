@@ -37,7 +37,8 @@ All notable changes to `oxirush-utils` are recorded here.
   exact length. `into_owned()` copies borrowed octets in place up to 22, so keeping a
   decoded value allocates only for its longer octet strings. `Octets::copied` is gone:
   `Octets::from(slice)` borrows, and `Octets::from(slice.to_vec())` or
-  `Octets::from([..])` owns. `OwnedOctets` names `Octets<'static>`. In oxirush-pfcp, a
+  `Octets::from([..])` owns. `OwnedOctets` names `Octets<'static>`. `Octets::EMPTY` and
+  the default are owned, and `is_borrowed()` is false for them. In oxirush-pfcp, a
   Session Establishment Request with 16 PDRs, decoded then made owned, takes 23
   allocations, against 57 with the octets on the heap and 70 in its 0.1.
 - Breaking: a value decodes from `&'a [u8]` and borrows its octets: `Field<'a>`,
@@ -62,7 +63,7 @@ All notable changes to `oxirush-utils` are recorded here.
 - Breaking: `extra`, the octets that a later release adds after the fields of a value of
   `bits!` or `layout!`, is an `Extra` in place of an `Octets<'static>`. It takes the size
   of a pointer, and nothing of the heap when there are none, which is almost always: each
-  value is 16 octets smaller. A Session Establishment Request of oxirush-pfcp with 16
+  value is 16 octets smaller. Two `Extra` compare and hash by their octets. A Session Establishment Request of oxirush-pfcp with 16
   PDRs takes 48,336 octets decoded in place of 62,584.
 - Breaking: a row of `table!` that is a list of a type without a lifetime, a value that
   borrows nothing (`urr_id: "URR ID" C* UrrId [N4]`), is a `List` in place of a `Vec`.
@@ -86,6 +87,8 @@ All notable changes to `oxirush-utils` are recorded here.
 | `tables::decode_scope(octets)`, `decode_scope_into(&mut scope, octets)`, `decode_scope_sized(...)` | `decode_scope::<Borrowing, _>(octets)`, or `Copying` for a scope that borrows nothing; `decode_scope_sized::<M, _>(&mut scope, octets, false)` |
 | `tables::reread(&scope)` | `scope.reread()` |
 | `Octets::copied(slice)` | `Octets::from(slice)`, or `Octets::from(slice.to_vec())` to own |
+| `Octets::from(&slice)`, which copied | the same, which borrows `slice`: `Octets::from(slice.to_vec())`, or `.into_owned()`, to keep the octets after `slice` |
+| a field or a return of type `Octets`, `Lv8`, `Rest` or another octet kind in a type of your own | `OwnedOctets`, `OwnedLv8`, `OwnedRest` to keep it, or `Octets<'a>`, `Lv8<'a>`, `Rest<'a>` with the lifetime of the type |
 | `extra: Octets::default()`, `extra: Octets::from(vec)` of a value | `extra: Extra::default()`, `extra: Extra::from(vec)` |
 | `scope.urr_id = vec![id];` of a list of values that borrow nothing | `scope.urr_id = [id].into();`, or `vec![id].into()` |
 | a value type of your own in a row of `table!`, or a field kind of your own in a `layout!` | `impl IntoOwned for X<'_>`, or `owned_as_itself!(X)` for one that borrows nothing |

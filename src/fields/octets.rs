@@ -71,8 +71,11 @@ impl Default for Octets<'_> {
 }
 
 impl<'a> Octets<'a> {
-    /// No octet.
-    pub const EMPTY: Self = Self(Repr::Borrowed(&[]));
+    /// No octet, owned: it borrows nothing, and is the default.
+    pub const EMPTY: Self = Self(Repr::Inline {
+        length: 0,
+        octets: [0; INLINE],
+    });
 
     /// Octets that are borrowed.
     pub const fn borrowed(octets: &'a [u8]) -> Self {
@@ -97,7 +100,8 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// Whether the octets are borrowed.
+    /// Whether the octets are borrowed: false for owned octets, the empty default
+    /// included.
     pub fn is_borrowed(&self) -> bool {
         matches!(self.0, Repr::Borrowed(_))
     }
@@ -145,7 +149,6 @@ impl<'a> Octets<'a> {
     }
 }
 
-/// Owned octets, a copy of `octets`.
 /// How a decode makes the octets of the values that it reads, from the octets `'i` that
 /// it reads, for values of `'o`: [`Borrowing`] borrows them, and [`Copying`] copies each
 /// as it reads it, in place up to 22 octets, for a value that borrows nothing. A decode
@@ -371,8 +374,37 @@ impl fmt::Debug for Octets<'_> {
 /// ```
 // The box keeps the value one pointer wide, where a `Vec` takes three.
 #[allow(clippy::box_collection)]
-#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// Two `Extra` compare and hash by their octets: one that holds an empty vector, after
+/// [`to_mut`](Self::to_mut), equals the default.
+#[derive(Clone, Default)]
 pub struct Extra(Option<Box<Vec<u8>>>);
+
+impl PartialEq for Extra {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for Extra {}
+
+impl PartialOrd for Extra {
+    fn partial_cmp(&self, other: &Self) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Extra {
+    fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        self.as_slice().cmp(other.as_slice())
+    }
+}
+
+impl core::hash::Hash for Extra {
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
 
 impl Extra {
     /// No octet.
@@ -498,6 +530,8 @@ mod tests {
         assert!(less < more);
         assert_eq!(Octets::EMPTY.len(), 0);
         assert_eq!(Octets::default(), Octets::EMPTY);
+        assert!(!Octets::default().is_borrowed());
+        assert!(Octets::from(&[][..]).is_borrowed());
 
         let kept: Octets<'static> = borrowed.clone().into_owned();
         assert!(!kept.is_borrowed());
@@ -520,6 +554,23 @@ mod tests {
         assert_eq!(octets, [9, 2, 0, 4]);
         assert_eq!(received, [1, 2]);
         assert_eq!(octets.octet(7), 0);
+    }
+
+    #[test]
+    fn an_extra_compares_and_hashes_by_its_octets() {
+        extern crate std;
+        use core::hash::BuildHasher;
+        let mut touched = Extra::default();
+        touched.to_mut();
+        assert_eq!(touched, Extra::default());
+        assert_eq!(touched.cmp(&Extra::EMPTY), core::cmp::Ordering::Equal);
+        let state = std::hash::RandomState::new();
+        let hash = |extra: &Extra| state.hash_one(extra);
+        assert_eq!(hash(&touched), hash(&Extra::default()));
+        assert_eq!(
+            Extra::from(vec![1]).cmp(&Extra::from(vec![2])),
+            core::cmp::Ordering::Less
+        );
     }
 
     #[test]
