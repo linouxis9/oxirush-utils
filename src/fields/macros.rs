@@ -7,7 +7,8 @@
 ///
 /// `over [Row, row]`, then `impl Type (field)`, writes no value: the accessors of the fields
 /// over the octets of a value that holds them, `field` an octet or an
-/// [`Octets`](crate::fields::Octets) ([`Storage`](crate::fields::Storage)): for each
+/// [`Octets`](crate::fields::Octets) ([`Storage`](crate::fields::Storage)), and
+/// `impl Type<'_> (field)` for a type that borrows its octets: for each
 /// field its getter and its setter, which returns the value, and for a field of more
 /// than one bit its getter and setter of bits (`_raw`). The setter of a field of more
 /// than one bit refuses a value that its bits do not hold
@@ -39,12 +40,12 @@ macro_rules! bits {
     (
         over [$row:ty, $row_macro:ident]
         $(#[$meta:meta])*
-        impl $ty:ident ($storage:tt) $clause:literal octets $n:literal {
+        impl $ty:ident $(<$life:lifetime>)? ($storage:tt) $clause:literal octets $n:literal {
             $( $field:ident $name:literal : $octet:literal $low:literal $width:tt $(+ $octet2:literal $low2:literal $width2:tt)? $(as $kind:ident)? ),* $(,)?
         }
     ) => {
         $(#[$meta])*
-        impl $ty {
+        impl $ty$(<$life>)? {
             /// The bits of each octet that a field has: the others are spare.
             pub const MASKS: [u8; $n] = {
                 let mut masks = [0u8; $n];

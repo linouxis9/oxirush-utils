@@ -30,6 +30,8 @@ All notable changes to `oxirush-utils` are recorded here.
   `truncate`, `clear`, `DerefMut`, and `FromIterator<u8>`, with `Borrow<[u8]>` and
   `From<Box<[u8]>>`. A method that writes copies borrowed octets first, in place up to
   22 octets; `truncate` of borrowed octets borrows fewer.
+- `bits!` with `over` writes the accessors of a type that borrows its octets, as
+  `impl Type<'_> (field)`.
 - `fields::List`: a list that holds its first value in place, and the others on the
   heap from the second, with the methods of a `Vec` that do not need its values in one
   allocation, and `tables::Entries`, what a `Vec` and a `List` have in common for a row.

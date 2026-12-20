@@ -79,13 +79,14 @@ bits! {
     }
 }
 
-/// A value of octets: a number of two parts and a number in a second octet.
+/// A value of octets that it may borrow: a number of two parts and a number in a
+/// second octet.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-struct Several(Octets<'static>);
+struct Several<'a>(Octets<'a>);
 
 bits! {
     over [Row, row]
-    impl Several (0) "1.2" octets 3 {
+    impl Several<'_> (0) "1.2" octets 3 {
         split "Split": 0 1 4 + 1 5 4,
         count "Count": 2 1 3,
     }
@@ -202,6 +203,10 @@ fn accessors_over_octets() {
         "a field of two parts has a cell for each"
     );
     assert!(!Several(Octets::from([0x10])).spare_bits_are_zero());
+    // The getters read octets that the value borrows
+    let received = [0x03, 0xc0, 0x05];
+    let borrowed = Several(Octets::from(&received[..]));
+    assert_eq!((borrowed.split(), borrowed.count()), (0x3c, 5));
 }
 
 #[test]
