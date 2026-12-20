@@ -63,8 +63,9 @@ All notable changes to `oxirush-utils` are recorded here.
 - Breaking: `extra`, the octets that a later release adds after the fields of a value of
   `bits!` or `layout!`, is an `Extra` in place of an `Octets<'static>`. It takes the size
   of a pointer, and nothing of the heap when there are none, which is almost always: each
-  value is 16 octets smaller. Two `Extra` compare and hash by their octets. A Session Establishment Request of oxirush-pfcp with 16
-  PDRs takes 48,336 octets decoded in place of 62,584.
+  value is 16 octets smaller. Two `Extra` compare and hash by their octets. A Session
+  Establishment Request of oxirush-pfcp with 16 PDRs takes 48,336 octets decoded in place
+  of 62,584.
 - Breaking: a row of `table!` that is a list of a type without a lifetime, a value that
   borrows nothing (`urr_id: "URR ID" C* UrrId [N4]`), is a `List` in place of a `Vec`.
   Most messages give such a row one value, which the `List` holds in place: a Session

@@ -186,9 +186,9 @@ impl Tree for Indication {
 
 oxirush_utils::impl_serde!(Indication);
 
-/// The review of the release candidate found that a YAML author writes the name `true` of
-/// an ENUMERATED unquoted, which YAML reads as a boolean, and that it was refused: a
-/// boolean is the name `true` or `false` of a type that has the name, and nothing else.
+/// A YAML author writes the name `true` of an ENUMERATED unquoted, which YAML reads as a
+/// boolean, and it was refused: a boolean is the name `true` or `false` of a type that has
+/// the name, and nothing else.
 #[test]
 fn a_boolean_is_the_name_true_or_false_where_the_type_has_it() {
     assert_eq!(
@@ -222,8 +222,8 @@ fn a_boolean_is_the_name_true_or_false_where_the_type_has_it() {
     );
 }
 
-/// A key, which a refusal shows nothing of: the review of the release candidate found 16
-/// octets of a K_gNB in the error of a tree that wrote it in a wrong form.
+/// A key, which a refusal shows nothing of: the error of a tree that wrote a K_gNB in a
+/// wrong form showed 16 of its octets.
 struct Key([u8; 32]);
 
 impl Tree for Key {

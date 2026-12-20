@@ -156,8 +156,8 @@ fn a_plmn_is_refused_with_its_member_and_the_reason() {
         error(Plmn::new("208", "9-3")),
         "`mnc` has the character `-`, and must have decimal digits"
     );
-    // The digits alone are no PLMN: the review of the release candidate found the trees of
-    // the protocol crates reading "310410" as octets, where the text of a PLMN has a hyphen.
+    // The digits alone are no PLMN: the trees of the protocol crates read "310410" as
+    // octets, where the text of a PLMN has a hyphen.
     for digits in ["20893", "310410", "001001"] {
         assert_eq!(
             error(digits.parse()),

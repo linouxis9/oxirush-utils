@@ -479,9 +479,8 @@ fn a_refusal_says_the_member_and_why() {
     );
 }
 
-/// The review of the release candidate found a refusal of a misspelled name of an
-/// ENUMERATED that listed every name of its 68: a type of more than 12 names says the
-/// nearest of them, or its first, and the count.
+/// A refusal of a misspelled name of an ENUMERATED listed every name of its 68: a type of
+/// more than 12 names says the nearest of them, or its first, and the count.
 #[test]
 fn a_name_that_a_type_has_not_is_refused_with_the_nearest_of_many() {
     use oxirush_utils::tree::{Reading, Refused, Tree, Value, nearest};

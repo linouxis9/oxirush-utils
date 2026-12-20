@@ -1253,9 +1253,9 @@ fn a_family_opens_the_values_on_the_way_of_a_path() {
     assert_eq!(tree, before);
 }
 
-/// The fourth finding of the review of the move of the paths to oxirush-utils: `open_in`
-/// opened one value a turn and took the path again from the tree for the next, a time that
-/// grew as the square of the values (10 s for the 4,096 containers of a HANDOVER REQUIRED).
+/// `open_in` opened one value a turn and took the path again from the tree for the next,
+/// a time that grew as the square of the values (10 s for the 4,096 containers of a
+/// HANDOVER REQUIRED).
 /// A turn opens every place of a segment now: the family is asked of each place once a
 /// turn, and a path has a turn for each segment that opens, and one more.
 #[test]
@@ -1320,10 +1320,9 @@ impl Family for Typed {
     }
 }
 
-/// The first finding of the review of the move of the paths to oxirush-utils: an
-/// alternative of the type NULL (`{"pLMNWide": null}`) was read as absent, so that no path
-/// listed or selected it. It is a value where the family says that the type of the place is
-/// NULL, and `null` is still read as absent elsewhere.
+/// An alternative of the type NULL (`{"pLMNWide": null}`) was read as absent, so that no
+/// path listed or selected it. It is a value where the family says that the type of the
+/// place is NULL, and `null` is still read as absent elsewhere.
 #[test]
 fn null_is_a_value_where_the_type_of_the_place_is_null() {
     let mut tree = tree!({
@@ -1437,12 +1436,11 @@ fn the_members_keep_the_order_in_which_they_are_written() {
     assert_eq!(tree::paths(&read)[1].0, "/y/b");
 }
 
-/// The third finding of the review of the move of the paths to oxirush-utils: the feature
-/// `tree` turned on `serde_json/preserve_order`, which changed every `serde_json::Map` of
-/// the program that used the crate. It turns on no feature of `serde_json` that orders a
-/// map now: in this
-/// build, which has every feature of the crate, a `serde_json::Map` is still in the order
-/// of its names, and a tree keeps its own order when it goes through one.
+/// The feature `tree` turned on `serde_json/preserve_order`, which changed every
+/// `serde_json::Map` of the program that used the crate. It turns on no feature of
+/// `serde_json` that orders a map now: in this build, which has every feature of the
+/// crate, a `serde_json::Map` is still in the order of its names, and a tree keeps its own
+/// order when it goes through one.
 #[test]
 fn the_crate_leaves_the_order_of_the_json_of_the_program_alone() {
     let mut map = serde_json::Map::new();
@@ -1458,10 +1456,9 @@ fn the_crate_leaves_the_order_of_the_json_of_the_program_alone() {
     assert_eq!(serde_json::to_string(&tree).unwrap(), r#"{"z":1,"a":2}"#);
 }
 
-/// The seventh finding of the review of the move of the paths to oxirush-utils: a name
-/// written twice in an object of JSON was read as its last value. A tree that is read
-/// refuses it, and an object that is collected gives the name its last value at the place
-/// of the first.
+/// A name written twice in an object of JSON was read as its last value. A tree that is
+/// read refuses it, and an object that is collected gives the name its last value at the
+/// place of the first.
 #[test]
 fn a_name_written_twice_in_an_object_is_refused() {
     let error =
