@@ -26,6 +26,10 @@ All notable changes to `oxirush-utils` are recorded here.
   `Scope::place`, `Protocol::raw` and `tables::decode_scope` take it, so that one decode
   either borrows the octets or copies each as it reads it, into a value of `'static`
   without a value that borrows. `Scope::reread` decodes so.
+- `fields::Octets` is written as a `Vec<u8>` is: `push`, `extend_from_slice`, `resize`,
+  `truncate`, `clear`, `DerefMut`, and `FromIterator<u8>`, with `Borrow<[u8]>` and
+  `From<Box<[u8]>>`. A method that writes copies borrowed octets first, in place up to
+  22 octets; `truncate` of borrowed octets borrows fewer.
 - `fields::List`: a list that holds its first value in place, and the others on the
   heap from the second, with the methods of a `Vec` that do not need its values in one
   allocation, and `tables::Entries`, what a `Vec` and a `List` have in common for a row.
