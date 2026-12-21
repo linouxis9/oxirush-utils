@@ -162,6 +162,7 @@ fn each_kind_of_field_hides_a_secret() {
     kind::<fields::Spare>("Spare");
     kind::<fields::PlmnId>("PlmnId");
     kind::<fields::Ipv4Address>("Ipv4Address");
+    kind::<fields::Ipv6Address>("Ipv6Address");
     kind::<core::net::Ipv4Addr>("Ipv4Addr");
     kind::<core::net::Ipv6Addr>("Ipv6Addr");
     kind::<[u8; 16]>("[u8; 16]");
@@ -171,6 +172,7 @@ fn each_kind_of_field_hides_a_secret() {
     kind::<fields::Fqdn>("Fqdn");
     kind::<fields::Digits>("Digits");
     kind::<fields::DigitsLv8>("DigitsLv8");
+    kind::<fields::Text>("Text");
     kind::<fields::TextLv8>("TextLv8");
     kind::<fields::TextLv16>("TextLv16");
     kind::<fields::Counted<fields::Lv8>>("Counted");
@@ -236,6 +238,7 @@ fn a_number_in_place_of_a_text_is_shown() {
         error.err().unwrap().reason().into()
     }
     for reason in [
+        kind::<fields::Text>(),
         kind::<fields::TextLv8>(),
         kind::<fields::TextLv16>(),
         kind::<fields::Fqdn>(),

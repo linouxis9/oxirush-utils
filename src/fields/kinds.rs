@@ -1274,55 +1274,67 @@ macro_rules! address_field {
 }
 address_field!(Ipv4Addr, 4, Ipv4, "an IPv4 address"; Ipv6Addr, 16, Ipv6, "an IPv6 address");
 
-/// An IPv4 address, `0.0.0.0` by default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ipv4Address(pub Ipv4Addr);
+macro_rules! address_with_default {
+    ($($(#[$meta:meta])* $ty:ident $address:ident $n:literal;)*) => {$(
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub struct $ty(pub $address);
 
-impl Default for Ipv4Address {
-    #[inline]
-    fn default() -> Self {
-        Self(Ipv4Addr::UNSPECIFIED)
-    }
+        impl Default for $ty {
+            #[inline]
+            fn default() -> Self {
+                Self($address::UNSPECIFIED)
+            }
+        }
+
+        impl From<$address> for $ty {
+            #[inline]
+            fn from(address: $address) -> Self {
+                Self(address)
+            }
+        }
+
+        impl<'a> Field<'a> for $ty {
+            const OCTETS: Option<usize> = Some($n);
+
+            #[inline]
+            fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+                $address::read_with::<M>(octets).map(Self)
+            }
+            #[inline]
+            fn write(&self, out: &mut Vec<u8>) {
+                self.0.write(out);
+            }
+            #[inline]
+            fn size(&self) -> usize {
+                $n
+            }
+        }
+
+        #[cfg(feature = "tree")]
+        impl<'a> FieldTree<'a> for $ty {
+            const TAKES: &'static crate::tree::Takes = <$address as FieldTree>::TAKES;
+            #[inline]
+            fn to_tree(&self) -> crate::tree::Value {
+                self.0.to_tree()
+            }
+            #[inline]
+            fn from_tree(
+                value: &crate::tree::Value,
+                reading: &mut crate::tree::Reading,
+            ) -> Result<Self, crate::tree::Refused> {
+                $address::from_tree(value, reading).map(Self)
+            }
+        }
+    )*};
 }
-
-impl From<Ipv4Addr> for Ipv4Address {
-    #[inline]
-    fn from(address: Ipv4Addr) -> Self {
-        Self(address)
-    }
-}
-
-impl<'a> Field<'a> for Ipv4Address {
-    const OCTETS: Option<usize> = Some(4);
-
-    #[inline]
-    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
-        Ipv4Addr::read_with::<M>(octets).map(Self)
-    }
-    #[inline]
-    fn write(&self, out: &mut Vec<u8>) {
-        self.0.write(out);
-    }
-    #[inline]
-    fn size(&self) -> usize {
-        4
-    }
-}
-
-#[cfg(feature = "tree")]
-impl<'a> FieldTree<'a> for Ipv4Address {
-    const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Ipv4;
-    #[inline]
-    fn to_tree(&self) -> crate::tree::Value {
-        self.0.to_tree()
-    }
-    #[inline]
-    fn from_tree(
-        value: &crate::tree::Value,
-        reading: &mut crate::tree::Reading,
-    ) -> Result<Self, crate::tree::Refused> {
-        Ipv4Addr::from_tree(value, reading).map(Self)
-    }
+address_with_default! {
+    /// An IPv4 address for a field that is always present, because [`Ipv4Addr`]
+    /// has no default. The default is `0.0.0.0`.
+    Ipv4Address Ipv4Addr 4;
+    /// An IPv6 address for a field that is always present, because [`Ipv6Addr`]
+    /// has no default. The default is `::`.
+    Ipv6Address Ipv6Addr 16;
 }
 
 /// Returns why the labels are not a valid FQDN, or `None` if they are valid.
@@ -1847,6 +1859,64 @@ impl<'a> FieldTree<'a> for Digits<'a> {
     }
 }
 
+/// UTF-8 text up to the end of the IE.
+///
+/// The tree is the text, or `{"octets": ...}` if it is not UTF-8.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Text<'a>(pub Octets<'a>);
+
+impl<'a> Text<'a> {
+    /// Returns the text, or `None` if it is not UTF-8.
+    #[inline]
+    pub fn text(&self) -> Option<&str> {
+        core::str::from_utf8(&self.0).ok()
+    }
+}
+
+impl<'a> From<&'a str> for Text<'a> {
+    #[inline]
+    fn from(text: &'a str) -> Self {
+        Self(Octets::borrowed(text.as_bytes()))
+    }
+}
+
+impl<'a> Field<'a> for Text<'a> {
+    const TO_THE_END: bool = true;
+
+    #[inline]
+    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+        Rest::read_with::<M>(octets).map(|value| Self(value.0))
+    }
+    #[inline]
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.0);
+    }
+    #[inline]
+    fn size(&self) -> usize {
+        self.0.len()
+    }
+}
+
+#[cfg(feature = "tree")]
+impl<'a> FieldTree<'a> for Text<'a> {
+    const TAKES: &'static crate::tree::Takes = TextLv8::TAKES;
+    #[inline]
+    fn to_tree(&self) -> crate::tree::Value {
+        TextLv8(Octets::borrowed(&self.0)).to_tree()
+    }
+    #[inline]
+    fn from_tree(
+        value: &crate::tree::Value,
+        reading: &mut crate::tree::Reading,
+    ) -> Result<Self, crate::tree::Refused> {
+        let octets = match value.as_str() {
+            Some(text) => text.as_bytes().to_vec(),
+            None => octets_from_tree(value, reading, "octets")?,
+        };
+        Ok(Self(octets.into()))
+    }
+}
+
 /// UTF-8 text after a one-octet length, such as a SUPI or a URL.
 ///
 /// The tree is the text, or `{"octets": ...}` if it is not UTF-8.
@@ -2032,6 +2102,48 @@ mod tests {
     }
 
     #[test]
+    fn an_ipv6_address_is_sixteen_octets() {
+        let address = Ipv6Address::from(Ipv6Addr::LOCALHOST);
+        let mut out = Vec::new();
+        address.write(&mut out);
+        assert_eq!(out, Ipv6Addr::LOCALHOST.octets());
+        assert_eq!(address.size(), 16);
+        out.push(0xff);
+        let mut octets = &out[..];
+        assert_eq!(Ipv6Address::read(&mut octets), Some(address));
+        assert_eq!(octets, [0xff]);
+        assert_eq!(Ipv6Address::default().0, Ipv6Addr::UNSPECIFIED);
+        #[cfg(feature = "tree")]
+        {
+            let tree = FieldTree::to_tree(&address);
+            assert_eq!(tree.to_string(), r#""::1""#);
+            let read = crate::tree::read(&tree, "Ipv6Address", Ipv6Address::from_tree);
+            assert_eq!(read.unwrap(), address);
+        }
+    }
+
+    #[test]
+    fn a_text_up_to_the_end() {
+        let mut octets: &[u8] = "h\u{e9}".as_bytes();
+        let text = Text::read(&mut octets).unwrap();
+        assert!(octets.is_empty());
+        assert_eq!(text, Text::from("h\u{e9}"));
+        assert_eq!(text.text(), Some("h\u{e9}"));
+        assert_eq!(text.size(), 3);
+        let mut out = Vec::new();
+        text.write(&mut out);
+        assert_eq!(out, "h\u{e9}".as_bytes());
+        let octets = Text(Octets::from([0xff, 0xfe]));
+        assert_eq!(octets.text(), None);
+        #[cfg(feature = "tree")]
+        for (value, json) in [(text, "\"h\u{e9}\""), (octets, r#"{"octets":"fffe"}"#)] {
+            let tree = FieldTree::to_tree(&value);
+            assert_eq!(tree.to_string(), json);
+            assert_eq!(crate::tree::read(&tree, "Text", Text::from_tree), Ok(value));
+        }
+    }
+
+    #[test]
     fn a_secret_text_after_its_length() {
         let secret = SecretTextLv8(Octets::from(b"abc"));
         assert_eq!(format!("{secret:?}"), "SecretTextLv8(3 octets)");
@@ -2098,7 +2210,7 @@ macro_rules! owned_octets {
 owned_octets!(
     Lv8 OwnedLv8, Lv16 OwnedLv16, Rest OwnedRest, Fqdn OwnedFqdn, SecretLv8 OwnedSecretLv8,
     SecretRest OwnedSecretRest, SecretTextLv8 OwnedSecretTextLv8, DigitsLv8 OwnedDigitsLv8,
-    Digits OwnedDigits, TextLv8 OwnedTextLv8, TextLv16 OwnedTextLv16,
+    Digits OwnedDigits, Text OwnedText, TextLv8 OwnedTextLv8, TextLv16 OwnedTextLv16,
 );
 
 macro_rules! owned_lists {
@@ -2114,7 +2226,7 @@ macro_rules! owned_lists {
 }
 owned_lists!(Counted, Each, Entries16);
 
-crate::owned_as_itself!(U40, U24, Percent, Spare, PlmnId, Ipv4Address);
+crate::owned_as_itself!(U40, U24, Percent, Spare, PlmnId, Ipv4Address, Ipv6Address);
 
 impl<E: 'static> super::IntoOwned for Narrow<E> {
     type Owned = Self;

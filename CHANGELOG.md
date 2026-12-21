@@ -21,6 +21,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `Tai5gs`, `TaiEps`, `STmsi5g` and `STmsiEps` can be parsed from their text.
 - `FieldError`, `Finding`, `TableFinding`, `Problem` and `tables::Deviation` can be
   printed: `missing mandatory IE type 1 at /demo/Name`.
+- `fields::Text`, a text up to the end of the IE, and `fields::Ipv6Address`, an IPv6
+  address with a default.
 - `tables::holds_secret` and `IeTypeInfo::secret` say which IEs may contain a secret.
 - `fields::MakeOctets`: lets one decoder either borrow or copy its octets.
 - `bits!` accepts a type that borrows its octets: `impl Type<'_> (field)`.
