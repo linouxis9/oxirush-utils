@@ -17,19 +17,22 @@
 
 //! The identities of the security algorithms of 5GS and EPS.
 
+use super::{Error, Fault};
+
 /// A security algorithm.
 ///
 /// 5GS and EPS, ciphering and integrity all use the same numbers. For example,
 /// `Aes` is 128-NEA2, 128-NIA2, 128-EEA2 and 128-EIA2.
 ///
-/// `try_from` returns the number back as the error if it is above 3.
-///
 /// ```
 /// use oxirush_utils::identity::Algorithm;
 ///
-/// assert_eq!(Algorithm::try_from(2), Ok(Algorithm::Aes));
+/// assert_eq!(Algorithm::try_from(2)?, Algorithm::Aes);
 /// assert_eq!(u8::from(Algorithm::Zuc), 3);
-/// assert_eq!(Algorithm::try_from(4), Err(4));
+///
+/// let error = Algorithm::try_from(4).unwrap_err();
+/// assert_eq!(error.to_string(), "invalid algorithm: expected at most 3, found 4");
+/// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Algorithm {
@@ -46,16 +49,18 @@ pub enum Algorithm {
 }
 
 impl TryFrom<u8> for Algorithm {
-    /// The number that names no algorithm.
-    type Error = u8;
+    type Error = Error;
 
-    fn try_from(identity: u8) -> Result<Self, u8> {
+    fn try_from(identity: u8) -> Result<Self, Error> {
         match identity {
             0 => Ok(Self::Null),
             1 => Ok(Self::Snow3g),
             2 => Ok(Self::Aes),
             3 => Ok(Self::Zuc),
-            other => Err(other),
+            other => {
+                let (given, max) = (other.into(), 3);
+                Err(Error::new("algorithm", Fault::Range { given, max }))
+            }
         }
     }
 }

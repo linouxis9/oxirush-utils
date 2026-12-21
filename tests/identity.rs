@@ -2627,7 +2627,14 @@ fn an_algorithm_is_its_identity() {
         assert_eq!(u8::from(algorithm), identity as u8);
     }
     for reserved in 4..=255 {
-        assert_eq!(Algorithm::try_from(reserved), Err(reserved));
+        let error = Algorithm::try_from(reserved).unwrap_err();
+        let given = reserved.into();
+        assert_eq!(error.member, "algorithm");
+        assert_eq!(error.fault, Fault::Range { given, max: 3 });
+        assert_eq!(
+            error.to_string(),
+            format!("invalid algorithm: expected at most 3, found {reserved}")
+        );
     }
 }
 

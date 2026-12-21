@@ -62,6 +62,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   the one in `ies!` or `messages!`.
 - **Breaking:** `Imei::from_nas_octets_tolerant` is gone. It accepted the same octets
   as `from_nas_octets`.
+- **Breaking:** `Algorithm::try_from` returns an `identity::Error`, not the number.
+  Write `Algorithm::try_from(n)?` instead of `Algorithm::try_from(n).map_err(...)?`.
+  The number is in `error.fault`.
 - `over [...]` is optional in `bits!`. Without it, there is no `FIELDS`.
 - **Breaking:** `at()` of an error of `tree::from_value` is a path: `/slices/0/sst`,
   not `slices/0/sst`. Do not add a `/` before you pass it to `tree::select`.
