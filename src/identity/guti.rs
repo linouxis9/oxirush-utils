@@ -351,8 +351,8 @@ impl fmt::Debug for Guti5g {
 
 fn written(member: &'static str, prefix: &str, text: &str) -> Result<(Plmn, u64), Error> {
     let expected = match prefix {
-        "5g-guti-" => "5g-guti-, the digits of the PLMN and 14 hexadecimal digits",
-        _ => "4g-guti-, the digits of the PLMN and 14 hexadecimal digits",
+        "5g-guti-" => "the form of 5g-guti-20893caff81deadbeef",
+        _ => "the form of 4g-guti-20893000201deadbeef",
     };
     let form = Error::new(member, Fault::Form { expected });
     let rest = text.strip_prefix(prefix).ok_or(form)?;

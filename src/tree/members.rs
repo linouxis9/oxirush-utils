@@ -15,9 +15,9 @@
    limitations under the License.
 */
 
-use super::forms::{hex, key, named, nearest, unhex};
+use super::forms::{key, named, nearest, unhex};
 use super::value::{Map, Value};
-use super::{Error, ErrorKind};
+use super::{Error, ErrorKind, escape};
 use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -64,7 +64,7 @@ use alloc::vec::Vec;
 /// let error = tree::from_value::<Slice>(&tree!({"sst": 256})).unwrap_err();
 /// assert_eq!(
 ///     error.to_string(),
-///     "this is not a value of S-NSSAI: a number from 0 to 255 is expected, and 256 is written, at sst"
+///     "invalid S-NSSAI: expected a number from 0 to 255, found 256 at /sst"
 /// );
 /// # Ok::<(), oxirush_utils::tree::Error>(())
 /// ```
@@ -151,31 +151,33 @@ fn written(value: &Value) -> String {
     }
 }
 
-// Suggests the closest names if there are too many to list.
-fn some_of(names: &[&str], name: &str, each: &str) -> String {
-    // The most names that an error lists.
-    const ALL: usize = 12;
-    if names.len() <= ALL {
-        return format!("{each}{}", names.join(", "));
-    }
-    let count = names.len();
-    match nearest(names, name, 3)[..] {
-        [] => format!("{each}{}, and {} more", names[..8].join(", "), count - 8),
-        [one] => format!("the nearest of its {count} is {one}"),
-        [ref near @ .., last] => format!(
-            "the nearest of its {count} are {} and {last}",
-            near.join(", ")
-        ),
+fn counted(octets: usize) -> String {
+    match octets {
+        1 => "1 octet".to_string(),
+        _ => format!("{octets} octets"),
     }
 }
 
-pub(crate) fn not_a_member(name: &str, of: &str, names: &[&str]) -> String {
+// Suggests the closest names if there are too many to list.
+fn some_of(names: &[&str], name: &str) -> String {
+    // The most names that an error lists.
+    const ALL: usize = 12;
+    let count = names.len();
     match names {
-        [] => format!("{name:?} is not a member {of}: it has none"),
-        _ => format!(
-            "{name:?} is not a member {of}: {}",
-            some_of(names, name, "it has ")
-        ),
+        [one] => return one.to_string(),
+        _ if count <= ALL => return format!("one of {}", names.join(", ")),
+        _ => {}
+    }
+    match nearest(names, name, 3)[..] {
+        [] => format!("one of {} and {} more", names[..8].join(", "), count - 8),
+        ref near => format!("one of {count}, such as {}", near.join(", ")),
+    }
+}
+
+pub(crate) fn not_a_member(name: &str, names: &[&str]) -> String {
+    match names {
+        [] => format!("unknown member {name:?}, expected none"),
+        _ => format!("unknown member {name:?}, expected {}", some_of(names, name)),
     }
 }
 
@@ -264,31 +266,28 @@ impl Reading {
 
     fn refused(self, name: &str) -> Error {
         let (kind, at, why) = self.refusal.unwrap_or_else(|| {
-            let why = "it is refused without a reason".to_string();
+            let why = "no reason given".to_string();
             (ErrorKind::Value, String::new(), why)
         });
-        Error::new(kind, at, format!("this is not a value of {name}: {why}"))
+        Error::new(kind, at, format!("invalid {name}: {why}"))
     }
 
     /// Records an error. Only the first one is kept.
     pub fn refuse(&mut self, kind: ErrorKind, why: impl Into<String>) -> Refused {
         if self.refusal.is_none() {
             let segment = |name: &Name| match name {
-                Name::Member(name) => name.to_string(),
-                Name::Entry(position) => position.to_string(),
+                Name::Member(name) => format!("/{}", escape(name)),
+                Name::Entry(position) => format!("/{position}"),
             };
-            let at: Vec<String> = self.at.iter().map(segment).collect();
-            self.refusal = Some((kind, at.join("/"), why.into()));
+            let at = self.at.iter().map(segment).collect();
+            self.refusal = Some((kind, at, why.into()));
         }
         Refused
     }
 
     /// Records that `expected` was expected instead of `found`.
     pub fn mismatch(&mut self, expected: &str, found: &Value) -> Refused {
-        let why = format!(
-            "{expected} is expected, and {} is written",
-            self.shown(found)
-        );
+        let why = format!("expected {expected}, found {}", self.shown(found));
         self.refuse(ErrorKind::Value, why)
     }
 
@@ -331,11 +330,11 @@ impl Reading {
             // Fast path: an exact match.
             let exact = names.iter().position(|name| *name == written);
             let Some(position) = exact.or_else(|| named(names, written)) else {
-                let why = not_a_member(written, "that its type has", names);
+                let why = not_a_member(written, names);
                 return Err(self.refuse(ErrorKind::NoSuchMember, why));
             };
             if found[position] {
-                let why = format!("the member {:?} is written twice", names[position]);
+                let why = format!("duplicate member {:?}", names[position]);
                 return Err(self.refuse(ErrorKind::Value, why));
             }
             found[position] = true;
@@ -357,7 +356,7 @@ impl Reading {
     ) -> Result<T, Refused> {
         self.at.push(Name::Member(name));
         let Some(value) = of.value(name) else {
-            return Err(self.refuse(ErrorKind::Value, "the member is missing"));
+            return Err(self.refuse(ErrorKind::Value, "missing member"));
         };
         let value = read(value, self)?;
         self.at.pop();
@@ -411,15 +410,14 @@ impl Reading {
         value: &'v Value,
         names: &'static [&'static str],
     ) -> Result<(usize, &'v Value), Refused> {
-        const ONE: &str = "an object with one member, the name of an alternative with its value,";
         let mut members = value.as_object().into_iter().flatten();
         let (Some((written, held)), None) = (members.next(), members.next()) else {
-            return Err(self.mismatch(ONE, value));
+            return Err(self.mismatch("an object with one member", value));
         };
         let Some(position) = named(names, written) else {
             let why = format!(
-                "{written:?} is not an alternative that its type has: it has {}",
-                names.join(", ")
+                "unknown alternative {written:?}, expected {}",
+                some_of(names, written)
             );
             return Err(self.refuse(ErrorKind::NoSuchMember, why));
         };
@@ -477,10 +475,7 @@ impl Reading {
             },
         };
         named(names, text).ok_or_else(|| {
-            let why = format!(
-                "{text:?} is none of its names: {}",
-                some_of(names, text, "")
-            );
+            let why = format!("unknown name {text:?}, expected {}", some_of(names, text));
             self.refuse(ErrorKind::Value, why)
         })
     }
@@ -519,13 +514,7 @@ impl Reading {
     pub fn octets(&mut self, value: &Value) -> Result<Vec<u8>, Refused> {
         match value.as_str().and_then(unhex) {
             Some(octets) => Ok(octets),
-            None => {
-                let why = format!(
-                    "octets in hexadecimal, two digits for each, are expected, and {} is written",
-                    self.shown(value)
-                );
-                Err(self.refuse(ErrorKind::Value, why))
-            }
+            None => Err(self.mismatch("octets of two hexadecimal digits each", value)),
         }
     }
 
@@ -541,14 +530,7 @@ impl Reading {
         if octets.len() == size {
             return Ok(octets);
         }
-        let written = match self.secret {
-            true => "what is written".to_string(),
-            false => hex(&octets),
-        };
-        let why = format!(
-            "{size} octets are expected, and {written} has {}",
-            octets.len()
-        );
+        let why = format!("expected {}, found {}", counted(size), octets.len());
         Err(self.refuse(ErrorKind::Value, why))
     }
 
@@ -568,7 +550,11 @@ impl Reading {
             reading.unsigned(value, 0, usize::MAX as u64)
         })? as usize;
         if length.div_ceil(8) != octets.len() {
-            let why = format!("{length} bits are not {} octets", octets.len());
+            let why = format!(
+                "expected {} for {length} bits, found {}",
+                counted(length.div_ceil(8)),
+                octets.len()
+            );
             return Err(self.refuse(ErrorKind::Value, why));
         }
         let unused = octets.len() * 8 - length;
@@ -576,7 +562,7 @@ impl Reading {
             .last()
             .is_some_and(|last| last & ((1_u16 << unused) - 1) as u8 != 0)
         {
-            let why = format!("the bits after the {length} of the string are not zero");
+            let why = format!("expected zeros after the first {length} bits");
             return Err(self.refuse(ErrorKind::Value, why));
         }
         Ok((octets, length))

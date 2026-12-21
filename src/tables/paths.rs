@@ -236,52 +236,28 @@ fn label_of<P: TreeProtocol>(ie_type: u16) -> &'static str {
 ///
 /// You can pass that path to [`select`].
 pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error {
+    let Ok(labels) = tree::segments(error.at()) else {
+        return error;
+    };
     let mut path = String::new();
-    let (mut place, mut rest) = (Some(tree), error.at());
-    while !rest.is_empty() {
-        // Names may contain a `/`, so take the longest one that matches.
-        let ends = rest
-            .match_indices('/')
-            .map(|(end, _)| end)
-            .chain([rest.len()]);
-        let named = |end: usize| -> Option<(String, &Value)> {
-            let label = &rest[..end];
-            match place? {
-                Value::Object(members) => members
-                    .iter()
-                    .find(|(name, _)| names::<P>(name, label))
-                    .map(|(name, held)| (String::from(name), held)),
-                Value::Array(entries) => {
-                    Some((label.into(), entries.get(label.parse::<usize>().ok()?)?))
-                }
-                _ => None,
+    let mut place = Some(tree);
+    for label in labels {
+        let found = place.and_then(|place| match place {
+            Value::Object(members) => members.iter().find(|(name, _)| names::<P>(name, &label)),
+            Value::Array(entries) => {
+                let entry = entries.get(label.parse::<usize>().ok()?)?;
+                Some((label.as_str(), entry))
             }
-        };
-        let found = ends
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .find_map(|end| Some((end, named(end)?)));
-        let Some((end, (name, held))) = found else {
-            // The rest is not in the tree, such as a missing member.
-            for name in rest.split('/') {
-                path.push('/');
-                path.push_str(&tree::escape(name));
-            }
-            break;
-        };
-        match path.is_empty() && tree::same_name(&name, "ies") {
-            true => {
-                path.push('/');
-                path.push_str(P::ROOT);
-            }
-            false => {
-                path.push('/');
-                path.push_str(&tree::escape(&name));
-            }
+            _ => None,
+        });
+        // The rest is not in the tree, such as a missing member.
+        let name = found.map_or(label.as_str(), |(name, _)| name);
+        path.push('/');
+        match path.len() == 1 && found.is_some() && tree::same_name(name, "ies") {
+            true => path.push_str(P::ROOT),
+            false => path.push_str(&tree::escape(name)),
         }
-        place = Some(held);
-        rest = rest[end..].strip_prefix('/').unwrap_or_default();
+        place = found.map(|(_, held)| held);
     }
     tree::Error::new(error.kind(), path, error.reason())
 }
@@ -329,7 +305,7 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
         let read = reading.within(label, held, |held, reading| {
             if row.is_none() && !octets {
                 let why = alloc::format!(
-                    "{written:?} is an IE of no row of {}, which is written by its octets: {{\"octets\": ...}}",
+                    "expected {{\"octets\": ...}} for an IE that is not in {}",
                     table.name
                 );
                 return Err(reading.refuse(ErrorKind::Value, why));
@@ -390,7 +366,8 @@ fn written_ie<'w, P: TreeProtocol>(
         Some(at) => {
             if let Some((_, before)) = rows_written.iter().find(|(row, _)| *row == at) {
                 let row = table.rows[at].name;
-                let why = alloc::format!("{written:?} and {before:?} are both the row {row}");
+                let why =
+                    alloc::format!("duplicate IE {row}, written as {before:?} and {written:?}");
                 return Err(reading.refuse(ErrorKind::Value, why));
             }
             rows_written.push((at, written));
@@ -398,7 +375,7 @@ fn written_ie<'w, P: TreeProtocol>(
         None if P::BY_TYPE => {
             if let Some(row) = row_of_type::<P>(table, ie_type) {
                 let why = alloc::format!(
-                    "{written:?} is the IE type of the row {}, which goes by its name",
+                    "expected the name {}, found the IE type {written:?}",
                     row.name
                 );
                 return Err(reading.refuse(ErrorKind::NoSuchMember, why));
@@ -425,10 +402,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
             if row.is_none()
                 && let Some(row) = S::table().rows.iter().find(|row| row.ie_type == raw.key())
             {
-                let why = alloc::format!(
-                    "its key is that of the row {}, which goes by its name",
-                    row.name
-                );
+                let why = alloc::format!("expected the name {} for an IE of this type", row.name);
                 return Err(reading.refuse(ErrorKind::Value, why));
             }
             read.push(Some(raw));
@@ -439,7 +413,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
         if !list && read.iter().any(Option::is_none) {
             return Err(reading.refuse(
                 ErrorKind::Value,
-                "its table has it once: a repetition is written by its octets",
+                "expected one value, and {\"octets\": ...} for each repetition",
             ));
         }
         if let Some(row) = row {
@@ -464,20 +438,16 @@ fn no_such_ie<P: TreeProtocol>(table: &Table<P>, names: &[&str], written: &str) 
             .iter()
             .any(|role| tree::same_name(role.name, written))
     }) {
-        return alloc::format!(
-            "{written:?} is a row that the wire does not tell apart from the others of {}: they are written as {}",
-            row.name,
-            row.name
-        );
+        return alloc::format!("expected the name {}, found its role {written:?}", row.name);
     }
     let near = tree::nearest(names, written, 3);
     alloc::format!(
-        "{written:?} is no IE of {}{}",
+        "unknown IE {written:?} in {}{}",
         table.name,
         if near.is_empty() {
             String::new()
         } else {
-            alloc::format!(": the nearest are {}", near.join(", "))
+            alloc::format!(", expected a name such as {}", near.join(", "))
         }
     )
 }
@@ -665,8 +635,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
             if next.edit() != Some(Edit::Set) {
                 return Ok(Step::Taken);
             }
-            let reason = "the path goes on below what the tree does not have: a value that a \
-                          message lacks is written whole";
+            let reason = "the value is absent: set it whole, not one of its members";
             return Err(tree::Error::new(ErrorKind::NothingSelected, "", reason));
         };
         match shape {
@@ -771,13 +740,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
 
 // Uses the same words as reading a message from its tree.
 fn no_such_member<P: TreeProtocol>(of: Of<P>, name: &str) -> Option<String> {
-    let members = |members: &[&str]| match members {
-        [] => alloc::format!("{name:?} is not a member that its type has: it has none"),
-        _ => alloc::format!(
-            "{name:?} is not a member that its type has: it has {}",
-            members.join(", ")
-        ),
-    };
+    let members = |members: &[&str]| tree::not_a_member(name, members);
     Some(match of {
         Of::Ies(table) => {
             if let Some(row) = type_of_name::<P>(name)
@@ -785,7 +748,7 @@ fn no_such_member<P: TreeProtocol>(of: Of<P>, name: &str) -> Option<String> {
                 .filter(|_| P::BY_TYPE)
             {
                 return Some(alloc::format!(
-                    "{name:?} is the IE type of the row {}, which goes by its name",
+                    "expected the name {}, found the IE type {name:?}",
                     row.name
                 ));
             }

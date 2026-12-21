@@ -71,7 +71,7 @@ impl ProtectionScheme {
         match identifier {
             0..=2 | 12..=15 => Ok(Self(identifier)),
             3..=11 => {
-                let expected = "0, 1, 2 or 12 to 15: 3 to 11 are reserved";
+                let expected = "0 to 2 or 12 to 15";
                 let given = identifier.into();
                 Err(Error::new(member, Fault::Value { given, expected }))
             }
@@ -320,7 +320,7 @@ impl ImsiSuci {
         output: Vec<u8>,
     ) -> Result<Self, Error> {
         if scheme.is_null() {
-            let expected = "a scheme that conceals: 1, 2 or 12 to 15";
+            let expected = "1, 2 or 12 to 15 for a scheme that conceals";
             return Err(Error::new(
                 "protection-scheme",
                 Fault::Value { given: 0, expected },
@@ -522,7 +522,7 @@ impl<'a> Read<'a> {
             return Err(Error::new(member, fault));
         }
         if format != 0 {
-            let expected = "0, the SUPI format of an IMSI";
+            let expected = "0 for an IMSI";
             let given = format.into();
             faults.push(Error::new("supi-format", Fault::Value { given, expected }));
         }
@@ -624,9 +624,7 @@ impl FromStr for ImsiSuci {
     ///
     /// Hexadecimal digits may be in either case.
     fn from_str(text: &str) -> Result<Self, Error> {
-        let expected = "suci-0-, the MCC, the MNC, the routing indicator, the scheme as one \
-                        hexadecimal digit, the key identifier in decimal and the scheme output, \
-                        as suci-0-208-93-0-0-0-0000000001";
+        let expected = "the form of suci-0-208-93-0-0-0-0000000001";
         let form = Error::new("suci", Fault::Form { expected });
         let rest = text.strip_prefix("suci-0-").ok_or(form)?;
         let mut parts = rest.splitn(6, '-');

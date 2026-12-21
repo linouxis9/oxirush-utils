@@ -327,7 +327,7 @@ fn a_missing_row_is_named_with_its_table() {
     };
     assert_eq!(
         missing.to_string(),
-        "the mandatory RAT Type of the Create Session Request (Table 7.2.1-1) is missing"
+        "missing mandatory RAT Type in Create Session Request (Table 7.2.1-1)"
     );
     let missing = Missing {
         scope: "PFCP Version Not Supported Response",
@@ -337,7 +337,7 @@ fn a_missing_row_is_named_with_its_table() {
     };
     assert_eq!(
         missing.to_string(),
-        "the mandatory Cause of the PFCP Version Not Supported Response (§7.4.4.7) is missing"
+        "missing mandatory Cause in PFCP Version Not Supported Response (§7.4.4.7)"
     );
     // A row of another presence, which a reader requires
     let missing = Missing {
@@ -348,7 +348,7 @@ fn a_missing_row_is_named_with_its_table() {
     };
     assert_eq!(
         missing.to_string(),
-        "the PAA of the Create Session Response (Table 7.2.2-1) is missing"
+        "missing PAA in Create Session Response (Table 7.2.2-1)"
     );
 }
 
@@ -361,7 +361,7 @@ fn a_wrong_message_names_both() {
     };
     assert_eq!(
         wrong.to_string(),
-        "the message is the Echo Request, not the Create Session Response"
+        "expected Create Session Response, found Echo Request"
     );
     let wrong = WrongMessage {
         expected: "Create Session Response",
@@ -369,6 +369,6 @@ fn a_wrong_message_names_both() {
     };
     assert_eq!(
         wrong.to_string(),
-        "the message is of no table, not the Create Session Response"
+        "expected Create Session Response, found an unknown message type"
     );
 }

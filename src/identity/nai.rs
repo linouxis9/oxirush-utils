@@ -55,12 +55,13 @@ pub(super) const PROFILE_B_KEY: usize = 33;
 pub(super) const MAC_TAG: usize = 8;
 
 #[cfg(feature = "alloc")]
-const A_NAI: &str = "a username, @ and a realm, as type1.rid678.schid0.useriduser17@example.com";
+const A_NAI: &str = "the form of type1.rid678.schid0.useriduser17@example.com";
 
 /// Checks the realm of an NAI.
 ///
 /// A realm is a domain name of at least two labels, such as `example.com`.
-/// Characters above ASCII are allowed.
+/// Characters above ASCII are allowed. A label has at most 63 octets, and no hyphen
+/// at either end.
 ///
 /// With the `idna` feature, the realm must also be a valid internationalized
 /// domain name in Unicode normalization form C.
@@ -92,23 +93,23 @@ pub fn check_realm(realm: &str) -> Result<(), Error> {
         ));
     }
     let rtext = |character: char| character.is_ascii_alphanumeric() || !character.is_ascii();
-    let expected = "a domain name of two labels at least, of letters, digits and hyphens, \
-                    with no hyphen at either end and 63 octets at most each, as example.com";
-    let form = Error::new(member, Fault::Form { expected });
+    let form = |expected| Err(Error::new(member, Fault::Form { expected }));
     let mut labels = 0;
     for label in realm.split('.') {
         labels += 1;
         if let Some(given) = label.chars().find(|&c| !rtext(c) && c != '-') {
-            let expected = "letters, digits, characters above ASCII and hyphens";
+            let expected = "letters, digits, hyphens or non-ASCII characters";
             return Err(Error::new(member, Fault::Character { given, expected }));
         }
-        let ends = label.starts_with(rtext) && label.ends_with(rtext);
-        if label.len() > LONGEST_LABEL || !ends {
-            return Err(form);
+        if label.len() > LONGEST_LABEL {
+            return form("labels of at most 63 octets");
+        }
+        if !label.starts_with(rtext) || !label.ends_with(rtext) {
+            return form("a letter or a digit at both ends of each label");
         }
     }
     if labels < 2 {
-        return Err(form);
+        return form("at least two labels, such as example.com");
     }
     internationalized(realm)
 }
@@ -117,7 +118,7 @@ pub fn check_realm(realm: &str) -> Result<(), Error> {
 #[cfg(feature = "idna")]
 fn internationalized(realm: &str) -> Result<(), Error> {
     normalized("realm", realm)?;
-    let expected = "a domain name that IDNA takes as it is written (RFC 5891)";
+    let expected = "a valid internationalized domain name (RFC 5891)";
     let refused = Error::new("realm", Fault::Form { expected });
     let ascii = idna::domain_to_ascii_strict(realm).map_err(|_| refused)?;
     if realm.is_ascii() {
@@ -141,7 +142,7 @@ fn normalized(member: &'static str, text: &str) -> Result<(), Error> {
     match text.nfc().eq(text.chars()) {
         true => Ok(()),
         false => {
-            let expected = "a text in Unicode normalization form C (RFC 7542 clause 2.4)";
+            let expected = "text in Unicode normalization form C";
             Err(Error::new(member, Fault::Form { expected }))
         }
     }
@@ -183,12 +184,12 @@ pub fn check_username(username: &str) -> Result<(), Error> {
     }
     for atom in username.split('.') {
         if atom.is_empty() {
-            let expected = "atoms with a dot between two of them, none of them empty";
+            let expected = "no empty part before, between or after the dots";
             return Err(Error::new(member, Fault::Form { expected }));
         }
         if let Some(given) = atom.chars().find(|&c| !username_character(c)) {
-            let expected = "letters, digits, characters above ASCII that are no control \
-                            character, and !#$%&'*+-/=?^_`{|}~";
+            let expected = "letters, digits, !#$%&'*+-/=?^_`{|}~ or printable non-ASCII \
+                            characters";
             return Err(Error::new(member, Fault::Character { given, expected }));
         }
     }
@@ -296,8 +297,7 @@ fn check_clear(kind: SupiType, clear: &str) -> Result<(), Error> {
         SupiType::Gli => match is_gli(clear) {
             true => Ok(()),
             false => {
-                let expected = "the GLI in base64 of TS 23.003 clause 28.16.4: 1 to 200 \
-                                characters, with their padding, for 150 octets at most";
+                let expected = "a GLI of at most 150 octets, in base64";
                 Err(Error::new("username", Fault::Form { expected }))
             }
         },
@@ -356,7 +356,11 @@ impl NaiSuci {
     /// Creates a SUCI with the null scheme, which leaves the identity in clear.
     ///
     /// `clear` is the username of the NAI, or the MSIN of an IMSI. An empty
-    /// username makes an anonymous SUCI.
+    /// username makes an anonymous SUCI. The username of a GLI is base64 text of at
+    /// most 150 octets.
+    ///
+    /// The realm of an IMSI is a home network domain, such as
+    /// `5gc.mnc093.mcc208.3gppnetwork.org`.
     ///
     /// # Errors
     ///
@@ -397,7 +401,7 @@ impl NaiSuci {
         realm: &str,
     ) -> Result<Self, Error> {
         if scheme.is_null() {
-            let expected = "a scheme that conceals: 1, 2 or 12 to 15";
+            let expected = "1, 2 or 12 to 15 for a scheme that conceals";
             let fault = Fault::Value { given: 0, expected };
             return Err(Error::new("protection-scheme", fault));
         }
@@ -440,7 +444,7 @@ impl NaiSuci {
         // TS 23.003 clauses 28.15.5 and 28.16.5
         if matches!(supi_type, SupiType::Gci | SupiType::Gli) {
             if !scheme.is_null() {
-                let expected = "0: a GCI and a GLI have the null scheme alone";
+                let expected = "0 for a GCI or a GLI";
                 let given = scheme.identifier().into();
                 return Err(Error::new(
                     "protection-scheme",
@@ -448,21 +452,20 @@ impl NaiSuci {
                 ));
             }
             if routing_indicator.as_str() != "0" {
-                let expected = "0, which a GCI and a GLI have";
+                let expected = "0 for a GCI or a GLI";
                 return Err(Error::new("routing-indicator", Fault::Form { expected }));
             }
         }
         check_realm(realm)?;
         if supi_type == SupiType::Imsi && !is_home_network_domain(realm) {
-            let expected = "the home network domain of an IMSI, \
-                            5gc.mnc<MNC>.mcc<MCC>.3gppnetwork.org, with the NID of an SNPN \
-                            after 5gc or without it";
+            let expected = "a home network domain such as \
+                            5gc.mnc093.mcc208.3gppnetwork.org";
             return Err(Error::new("realm", Fault::Form { expected }));
         }
         let member = "scheme-output";
         match ephemeral_key_octets(scheme) {
             _ if scheme.is_null() => {
-                let expected = "a text in UTF-8";
+                let expected = "UTF-8 text";
                 let clear = core::str::from_utf8(&output)
                     .map_err(|_| Error::new(member, Fault::Form { expected }))?;
                 check_clear(supi_type, clear)?;
@@ -588,7 +591,7 @@ impl NaiSuci {
                 output.extend(octets("cip", parts.next(), 1, LONGEST_USERNAME)?);
                 output.extend(octets("mac", parts.next(), MAC_TAG, MAC_TAG)?);
                 if parts.next().is_some() {
-                    let expected = "the last field of a profile: mac and its 8 octets";
+                    let expected = "no field after mac";
                     return Err(Error::new("mac", Fault::Form { expected }));
                 }
                 (key_id, output)
@@ -614,8 +617,7 @@ impl NaiSuci {
     /// [`ImsiSuci`]: super::ImsiSuci
     pub fn to_nas_octets(&self) -> Result<Vec<u8>, Error> {
         if self.supi_type == SupiType::Imsi {
-            let expected = "a network specific identifier, a GCI or a GLI: the mobile \
-                            identity of an IMSI has its PLMN, which its realm does not say";
+            let expected = "1, 2 or 3 (an IMSI needs ImsiSuci)";
             return Err(Error::new("supi-type", Fault::Value { given: 0, expected }));
         }
         let text = self.to_string();
@@ -663,7 +665,7 @@ impl NaiSuci {
             return Err(Error::new(member, fault));
         }
         if !matches!(format, 1..=3) {
-            let expected = "1, 2 or 3: the SUPI format of a NAI";
+            let expected = "1, 2 or 3 for a SUCI in NAI format";
             let fault = Fault::Value {
                 given: format.into(),
                 expected,
@@ -677,12 +679,12 @@ impl NaiSuci {
         if text.len() > LONGEST_NAI {
             return Err(Error::length("nai", "octets", text.len(), 1, LONGEST_NAI));
         }
-        let expected = "a text in UTF-8";
+        let expected = "UTF-8 text";
         let text =
             core::str::from_utf8(text).map_err(|_| Error::new("nai", Fault::Form { expected }))?;
         let suci = Self::parse(text)?;
         if suci.supi_type.nas_format() != format {
-            let expected = "the SUPI type that the SUPI format of the mobile identity says";
+            let expected = "the SUPI type of the first octet";
             let given = suci.supi_type.type_number().into();
             return Err(Error::new("supi-type", Fault::Value { given, expected }));
         }
@@ -693,15 +695,15 @@ impl NaiSuci {
 #[cfg(feature = "alloc")]
 fn missing(field: &'static str) -> Error {
     let expected = match field {
-        "type" => "type and the SUPI type in decimal, as type1",
-        "rid" => "rid and the routing indicator, as rid678",
-        "schid" => "schid and the protection scheme in decimal, as schid0",
-        "userid" => "userid and the identity in clear, as useriduser17",
-        "hnkey" => "hnkey and the key identifier in decimal, as hnkey27",
-        "ecckey" => "ecckey and the ephemeral public key in hexadecimal digits",
-        "cip" => "cip and the ciphertext in hexadecimal digits",
-        "mac" => "mac and the 8 octets of the MAC tag in hexadecimal digits",
-        _ => "out and the scheme output in hexadecimal digits",
+        "type" => "a field such as type1",
+        "rid" => "a field such as rid678",
+        "schid" => "a field such as schid0",
+        "userid" => "a field such as useriduser17",
+        "hnkey" => "a field such as hnkey27",
+        "ecckey" => "ecckey and the ephemeral public key in hexadecimal",
+        "cip" => "cip and the ciphertext in hexadecimal",
+        "mac" => "mac and the MAC tag in hexadecimal",
+        _ => "out and the scheme output in hexadecimal",
     };
     Error::new(field, Fault::Form { expected })
 }
@@ -735,7 +737,7 @@ fn octets(
     }
     if !digits.len().is_multiple_of(2) || !(fewest..=most).contains(&(digits.len() / 2)) {
         let expected = match field {
-            "ecckey" => "the octets of the ephemeral public key of its profile",
+            "ecckey" => "32 octets for profile A or 33 for profile B",
             "cip" => "1 to 253 octets",
             "mac" => "8 octets",
             _ => "1 to 3253 octets",

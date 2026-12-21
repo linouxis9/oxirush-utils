@@ -104,7 +104,7 @@ fn accessors_over_one_octet() {
     let refused = value.set_kind(Kind::Other(8)).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "Registration type: 8 is more than 7, the most that its bits hold"
+        "invalid Registration type: expected at most 7, found 8"
     );
     assert_eq!(value.0, 0b0001);
     value.set_kind(Kind::Other(7)).unwrap();

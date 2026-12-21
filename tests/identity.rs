@@ -138,36 +138,35 @@ fn a_plmn_is_refused_with_its_member_and_the_reason() {
     let error = |result: Result<Plmn, Error>| result.unwrap_err().to_string();
     assert_eq!(
         error(Plmn::new("20", "93")),
-        "`mcc` has 2 digits, and must have 3"
+        "invalid mcc: expected 3 digits, found 2"
     );
     assert_eq!(
         error(Plmn::new("208", "9")),
-        "`mnc` has 1 digit, and must have 2 or 3"
+        "invalid mnc: expected 2 or 3 digits, found 1"
     );
     assert_eq!(
         error(Plmn::new("208", "9345")),
-        "`mnc` has 4 digits, and must have 2 or 3"
+        "invalid mnc: expected 2 or 3 digits, found 4"
     );
     assert_eq!(
         error(Plmn::new("2o8", "93")),
-        "`mcc` has the character `o`, and must have decimal digits"
+        "invalid mcc: expected decimal digits, found 'o'"
     );
     assert_eq!(
         error(Plmn::new("208", "9-3")),
-        "`mnc` has the character `-`, and must have decimal digits"
+        "invalid mnc: expected decimal digits, found '-'"
     );
     // The digits alone are no PLMN: the trees of the protocol crates read "310410" as
     // octets, where the text of a PLMN has a hyphen.
     for digits in ["20893", "310410", "001001"] {
         assert_eq!(
             error(digits.parse()),
-            "`plmn` is written as an MCC of three digits, a hyphen and an MNC of two or three, \
-             as 208-93"
+            "invalid plmn: expected an MCC and an MNC, such as 208-93"
         );
     }
     assert_eq!(
         error(Plmn::from_digits([2, 0, 8], &[9, 10])),
-        "`mnc` has the half octet 0xa where a digit is, and a digit is 0 to 9"
+        "invalid mnc: expected a digit from 0 to 9, found 0xa"
     );
     // A digit above 9, and a filler where the clause has none.
     for octets in [
@@ -224,7 +223,7 @@ fn a_tbcd_string_has_two_characters_in_an_octet_and_a_filler_at_its_end_alone() 
     let error = tbcd::encode("12d").unwrap_err().to_string();
     assert_eq!(
         error,
-        "`tbcd` has the character `d`, and must have digits, *, #, a, b and c"
+        "invalid tbcd: expected digits, *, #, a, b or c, found 'd'"
     );
 }
 
@@ -257,14 +256,14 @@ fn identity_digits_are_coded_as_the_mobile_identity_of_ts_24_008_has_them() {
     let error = |octets: &[u8]| digits::decode(octets).unwrap_err().to_string();
     assert_eq!(
         error(&[]),
-        "`identity-digits` has 0 octets, and must have 1 at least"
+        "invalid identity-digits: expected at least 1 octet, found 0"
     );
-    assert!(error(&[0xa9]).contains("half octet 0xa where a digit is"));
+    assert!(error(&[0xa9]).contains("a digit from 0 to 9, found 0xa"));
     // An even number of digits has its end mark, and an odd number has a digit there.
-    assert!(error(&[0x12, 0x32]).contains("the half octet 0x3 where its end mark is"));
-    assert!(error(&[0x1a, 0xf2]).contains("the half octet 0xf where a digit is"));
+    assert!(error(&[0x12, 0x32]).contains("the end mark 0xf, found 0x3"));
+    assert!(error(&[0x1a, 0xf2]).contains("a digit from 0 to 9, found 0xf"));
     // One octet has one digit, which is no even number.
-    assert!(error(&[0x11]).contains("has 1 octet"));
+    assert!(error(&[0x11]).contains("octets, found 1"));
     assert!(digits::encode(8, "12").is_err());
     assert!(digits::encode(1, "").is_err());
     assert!(digits::encode(1, "12a").is_err());
@@ -320,13 +319,16 @@ fn an_imsi_has_its_plmn_and_its_msin_by_the_length_of_the_mnc() {
     // TS 23.003 clause 2.3: 15 digits at most, and an MCC, an MNC and one digit at least.
     assert_eq!(Imsi::new("208931").unwrap().msin(2).unwrap(), "1");
     let error = |digits: &str| Imsi::new(digits).unwrap_err().to_string();
-    assert_eq!(error("20893"), "`imsi` has 5 digits, and must have 6 to 15");
+    assert_eq!(
+        error("20893"),
+        "invalid imsi: expected 6 to 15 digits, found 5"
+    );
     assert_eq!(
         error("2089300000000012"),
-        "`imsi` has 16 digits, and must have 6 to 15"
+        "invalid imsi: expected 6 to 15 digits, found 16"
     );
-    assert!(error("20893000000000x").contains("the character `x`"));
-    assert!(error("208-93-0000000001").contains("the character `-`"));
+    assert!(error("20893000000000x").contains("found 'x'"));
+    assert!(error("208-93-0000000001").contains("found '-'"));
     // The type of identity of an IMSI is 1 in TS 24.008 and in TS 24.301.
     let octets = imsi.to_nas_octets(MobileIdentityTypeEps::Imsi.into());
     assert_eq!(octets, [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10]);
@@ -335,7 +337,7 @@ fn an_imsi_has_its_plmn_and_its_msin_by_the_length_of_the_mnc() {
     let other = Imsi::from_nas_octets(3, &octets).unwrap_err();
     assert_eq!(
         other.to_string(),
-        "`imsi` has the octet 0x29, and must have 0x2b there"
+        "invalid imsi: expected the octet 0x2b, found 0x29"
     );
 }
 
@@ -375,11 +377,11 @@ fn an_imei_has_a_spare_digit_or_its_check_digit() {
     // A character that is no digit is refused as such, and not counted as a digit.
     assert_eq!(
         "90420156-025763-0".parse::<Imei>().unwrap_err().to_string(),
-        "`imei` has the character `-`, and must have decimal digits"
+        "invalid imei: expected decimal digits, found '-'"
     );
     assert_eq!(
         Imeisv::new("4901542032375101x").unwrap_err().to_string(),
-        "`imeisv` has the character `x`, and must have decimal digits"
+        "invalid imeisv: expected decimal digits, found 'x'"
     );
 }
 
@@ -400,7 +402,7 @@ fn an_imeisv_with_another_end_mark_is_read_with_its_fault_and_is_not_canonical()
     assert_eq!(faults, [fault]);
     assert_eq!(
         fault.to_string(),
-        "`imeisv` has the half octet 0x0 where its end mark is, and the end mark is 0xf"
+        "invalid imeisv: expected the end mark 0xf, found 0x0"
     );
     // What the value writes is the canonical form, which has no fault.
     let canonical = imeisv.to_nas_octets(kind);
@@ -532,15 +534,15 @@ fn a_guti_and_an_s_tmsi_have_the_octets_and_the_text_of_their_parts() {
     let new = |set, pointer| Guti5g::new(plmn("208-93"), 0, set, pointer, 0);
     assert_eq!(
         error(new(1024, 0)),
-        "`amf-set-id` is 1024, and must be 1023 at most"
+        "invalid amf-set-id: expected at most 1023, found 1024"
     );
     assert_eq!(
         error(new(0, 64)),
-        "`amf-pointer` is 64, and must be 63 at most"
+        "invalid amf-pointer: expected at most 63, found 64"
     );
     assert_eq!(
         error(Guti5g::from_nas_octets(&octets[..10])),
-        "`5g-guti` has 10 octets, and must have 11"
+        "invalid 5g-guti: expected 11 octets, found 10"
     );
     assert!(STmsi5g::from_u64(1 << 48).is_err());
     for text in [
@@ -553,7 +555,7 @@ fn a_guti_and_an_s_tmsi_have_the_octets_and_the_text_of_their_parts() {
     }
     assert_eq!(
         error("5g-guti-20893".parse()),
-        "`5g-guti` is written as 5g-guti-, the digits of the PLMN and 14 hexadecimal digits"
+        "invalid 5g-guti: expected the form of 5g-guti-20893caff81deadbeef"
     );
     let eps = GutiEps::new(plmn("310-410"), 0x8001, 0x02, 7);
     assert_eq!(
@@ -629,7 +631,7 @@ fn a_spare_bit_is_read_with_its_fault_and_is_not_canonical() {
     assert_eq!(guti.to_nas_octets()[1..], spare[1..]);
     assert_eq!(
         faults[0].to_string(),
-        "`5g-guti` has a spare bit set in the octet 0xfa, and a spare bit is 0"
+        "invalid 5g-guti: spare bit set in the octet 0xfa"
     );
     let (s_tmsi, faults) = STmsi5g::from_nas_octets_tolerant(&[0xfc, 0, 0x40, 0, 0, 0, 1]).unwrap();
     assert_eq!(
@@ -660,7 +662,7 @@ fn a_spare_bit_is_read_with_its_fault_and_is_not_canonical() {
     let error = GutiEps::from_nas_octets(&eps).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "`guti` has the octet 0xfe, and must have 0xf6 there"
+        "invalid guti: expected the octet 0xf6, found 0xfe"
     );
 }
 
@@ -704,7 +706,10 @@ fn a_tracking_area_identity_is_a_plmn_and_a_code() {
     let error = Tai5gs::new(plmn("208-93"), 1 << 24)
         .unwrap_err()
         .to_string();
-    assert_eq!(error, "`tac` is 16777216, and must be 16777215 at most");
+    assert_eq!(
+        error,
+        "invalid tac: expected at most 16777215, found 16777216"
+    );
     // TS 24.501 clause 9.11.3.8: an MCC or an MNC that is no digits is a deleted
     // identity, which is no value here.
     assert!(Tai5gs::from_nas_octets([0xff, 0xff, 0xff, 0, 0, 1]).is_err());
@@ -766,7 +771,7 @@ fn a_type_of_identity_has_the_number_of_its_clause() {
     let error = Eps::try_from(2).unwrap_err().to_string();
     assert_eq!(
         error,
-        "`type-of-identity` is 2, and must be a type of identity of the EPS mobile identity"
+        "invalid type-of-identity: expected a type of the EPS mobile identity, found 2"
     );
     assert!(IdentityType::try_from(6).is_err() && Fgs::try_from(8).is_err());
     // The IMEI is 3 in a mobile identity of 5GS and of EPS, and 2 in TS 24.008.
@@ -837,7 +842,7 @@ fn a_supi_is_written_with_its_type() {
     let error = |result: Result<Supi, Error>| result.unwrap_err().to_string();
     assert_eq!(
         error(Supi::network_specific("user@")),
-        "`nai` is written as a username, @ and a realm, as user@example.com"
+        "invalid nai: expected a username and a realm, such as user@example.com"
     );
     assert_eq!(
         error(Supi::gci("no-realm")),
@@ -852,16 +857,15 @@ fn a_supi_is_written_with_its_type() {
     let long = format!("{}@example.com", "u".repeat(500));
     assert_eq!(
         error(Supi::network_specific(&long)),
-        "`nai` has 512 octets, and must have 3 to 507"
+        "invalid nai: expected 3 to 507 octets, found 512"
     );
     assert_eq!(
         error(Supi::imsi("20893")),
-        "`imsi` has 5 digits, and must have 6 to 15"
+        "invalid imsi: expected 6 to 15 digits, found 5"
     );
     assert_eq!(
         error(Supi::parse("208930000000001")),
-        "`supi` is written as imsi-, nai-, gli- or gci-, then the identity, as \
-         imsi-208930000000001"
+        "invalid supi: expected imsi-, nai-, gci- or gli- and the identity, such as imsi-208930000000001"
     );
     assert!(Supi::parse("imsi-user@example.com").is_err());
 }
@@ -915,14 +919,14 @@ fn a_routing_indicator_is_one_to_four_digits_which_all_count() {
     let error = |result: Result<RoutingIndicator, Error>| result.unwrap_err().to_string();
     assert_eq!(
         error(RoutingIndicator::new("")),
-        "`routing-indicator` has 0 digits, and must have 1 to 4"
+        "invalid routing-indicator: expected 1 to 4 digits, found 0"
     );
     assert_eq!(
         error(RoutingIndicator::new("12345")),
-        "`routing-indicator` has 5 digits, and must have 1 to 4"
+        "invalid routing-indicator: expected 1 to 4 digits, found 5"
     );
-    assert!(error(RoutingIndicator::new("1a")).contains("the character `a`"));
-    assert!(error(RoutingIndicator::new("1-2-3")).contains("the character `-`"));
+    assert!(error(RoutingIndicator::new("1a")).contains("found 'a'"));
+    assert!(error(RoutingIndicator::new("1-2-3")).contains("found '-'"));
     // No digit at all, a digit after a filler, and a half octet that is neither.
     for octets in [[0xff, 0xff], [0xf6, 0xf8], [0x76, 0x8f], [0xa6, 0xff]] {
         assert!(
@@ -960,11 +964,11 @@ fn a_protection_scheme_is_its_identifier_and_no_reserved_one() {
     let error = |identifier| ProtectionScheme::new(identifier).unwrap_err().to_string();
     assert_eq!(
         error(16),
-        "`protection-scheme` is 16, and must be 15 at most"
+        "invalid protection-scheme: expected at most 15, found 16"
     );
     assert_eq!(
         error(3),
-        "`protection-scheme` is 3, and must be 0, 1, 2 or 12 to 15: 3 to 11 are reserved"
+        "invalid protection-scheme: expected 0 to 2 or 12 to 15, found 3"
     );
 }
 
@@ -1064,27 +1068,24 @@ fn a_suci_is_refused_with_its_member_and_the_reason() {
     // The MSIN: digits, one at least, and no more than an IMSI of 15 digits has.
     assert_eq!(
         error(ImsiSuci::null(plmn("208-93"), routing, "00000000012")),
-        "`msin` has 11 digits, and must have 1 to 10"
+        "invalid msin: expected 1 to 10 digits, found 11"
     );
     assert_eq!(
         error(ImsiSuci::null(plmn("208-093"), routing, "")),
-        "`msin` has 0 digits, and must have 1 to 9"
+        "invalid msin: expected 1 to 9 digits, found 0"
     );
-    assert!(error(ImsiSuci::null(plmn("208-93"), routing, "12a")).contains("the character `a`"));
-    assert!(
-        error(ImsiSuci::null(plmn("208-93"), routing, "000-000-00012"))
-            .contains("the character `-`")
-    );
+    assert!(error(ImsiSuci::null(plmn("208-93"), routing, "12a")).contains("found 'a'"));
+    assert!(error(ImsiSuci::null(plmn("208-93"), routing, "000-000-00012")).contains("found '-'"));
     // TS 23.003 clause 2.2B: the key identifier is 0 if and only if the scheme is the
     // null one. TS 24.501 table 9.11.3.4.1: 255 is reserved.
     let concealed =
         |scheme, key_id| ImsiSuci::concealed(plmn("208-93"), routing, scheme, key_id, vec![1]);
     assert_eq!(
         error(concealed(ProtectionScheme::PROFILE_A, 0)),
-        "`home-network-public-key-identifier` is 0, and must be 1 to 254 for a scheme that conceals"
+        "invalid home-network-public-key-identifier: expected 1 to 254 for a scheme that conceals, found 0"
     );
-    assert!(error(concealed(ProtectionScheme::PROFILE_B, 255)).contains("is 255"));
-    assert!(error(concealed(ProtectionScheme::NULL, 1)).contains("`protection-scheme` is 0"));
+    assert!(error(concealed(ProtectionScheme::PROFILE_B, 255)).contains("found 255"));
+    assert!(error(concealed(ProtectionScheme::NULL, 1)).contains("scheme that conceals, found 0"));
     assert!(concealed(ProtectionScheme::new(12).unwrap(), 254).is_ok());
     let empty = ImsiSuci::concealed(
         plmn("208-93"),
@@ -1095,48 +1096,54 @@ fn a_suci_is_refused_with_its_member_and_the_reason() {
     );
     assert_eq!(
         error(empty),
-        "`scheme-output` has 0 octets, and must have 41 to 45"
+        "invalid scheme-output: expected 41 to 45 octets, found 0"
     );
     for (octets, reason) in [
         (
             "0102f839f0ff0000",
-            "`suci` has 8 octets, and must have 9 at least",
+            "invalid suci: expected at least 9 octets, found 8",
         ),
         (
             "0102f839f0ff000110",
-            "`home-network-public-key-identifier` is 1, and must be 0 for the null scheme",
+            "invalid home-network-public-key-identifier: expected 0 for the null scheme, found 1",
         ),
         (
             "0102f839f0ff01001a",
-            "`home-network-public-key-identifier` is 0, and must be 1 to 254",
+            "invalid home-network-public-key-identifier: expected 1 to 254 for a scheme that conceals, found 0",
         ),
         // A reserved scheme, and one with its spare bits set too.
         (
             "0102f839f0ff0301aa",
-            "`protection-scheme` is 3, and must be 0, 1, 2 or 12 to 15",
+            "invalid protection-scheme: expected 0 to 2 or 12 to 15, found 3",
         ),
         (
             "0102f839f0fffb01aa",
-            "`protection-scheme` is 11, and must be 0, 1, 2 or 12 to 15",
+            "invalid protection-scheme: expected 0 to 2 or 12 to 15, found 11",
         ),
-        ("010af839f0ff000010", "`mcc` has the half octet 0xa"),
+        (
+            "010af839f0ff000010",
+            "invalid mcc: expected a digit from 0 to 9, found 0xa",
+        ),
         (
             "0102f839ffff000010",
-            "`routing-indicator` has the half octet 0xf where a digit is",
+            "invalid routing-indicator: expected a digit from 0 to 9, found 0xf",
         ),
-        ("0102f839f0ff00001a", "`msin` has the character `*`"),
+        (
+            "0102f839f0ff00001a",
+            "invalid msin: expected decimal digits, found '*\'",
+        ),
         (
             "0102f839f0ff00001f",
-            "`msin` has the half octet 0xf where a digit is",
+            "invalid msin: expected a digit from 0 to 9, found 0xf",
         ),
         (
             "0202f839f0ff000010",
-            "`suci` has the octet 0x02, and must have 0x01 there",
+            "invalid suci: expected the octet 0x01, found 0x02",
         ),
         // The SUPI format of a NAI: no SUCI of an IMSI.
         (
             "1102f839f0ff000010",
-            "`suci` has the octet 0x11, and must have 0x01 there",
+            "invalid suci: expected the octet 0x01, found 0x11",
         ),
     ] {
         let refused = error(ImsiSuci::from_nas_octets(&hex::decode(octets).unwrap()));
@@ -1331,7 +1338,7 @@ fn the_spare_bits_and_a_spare_format_of_a_suci_are_read_with_their_faults() {
                 "supi-format",
                 Fault::Value {
                     given: 4,
-                    expected: "0, the SUPI format of an IMSI",
+                    expected: "0 for an IMSI",
                 },
             )],
         ),
@@ -1343,7 +1350,7 @@ fn the_spare_bits_and_a_spare_format_of_a_suci_are_read_with_their_faults() {
                     "supi-format",
                     Fault::Value {
                         given: 7,
-                        expected: "0, the SUPI format of an IMSI",
+                        expected: "0 for an IMSI",
                     },
                 ),
                 ("suci", Fault::Spare { given: 0xf9 }),
@@ -1717,7 +1724,7 @@ fn a_text_that_is_no_suci_in_the_form_of_a_nai_is_refused_with_its_member() {
     let error = "type1.rid678.schid1.hnkey27@example.com".parse::<NaiSuci>();
     assert_eq!(
         error.unwrap_err().to_string(),
-        "`ecckey` is written as ecckey and the ephemeral public key in hexadecimal digits"
+        "invalid ecckey: expected ecckey and the ephemeral public key in hexadecimal"
     );
 }
 
@@ -1898,7 +1905,7 @@ fn an_imsi_in_the_form_of_a_nai_has_the_home_network_domain() {
     }
     let hyphens = "type0.rid678.schid0.userid0123-4567-89@5gc.mnc015.mcc234.3gppnetwork.org";
     let error = hyphens.parse::<NaiSuci>().unwrap_err().to_string();
-    assert!(error.contains("the character `-`"), "{error}");
+    assert!(error.contains("found '-'"), "{error}");
     assert_eq!(
         nai::home_network_domain(plmn("234-15")),
         "5gc.mnc015.mcc234.3gppnetwork.org"
@@ -2056,7 +2063,7 @@ fn the_output_of_a_profile_of_ecies_has_the_lengths_of_its_parts() {
     // Profile A: 32 + 1..=5 + 8 octets.
     assert_eq!(
         concealed(1, 1).unwrap_err().to_string(),
-        "`scheme-output` has 1 octet, and must have 41 to 45"
+        "invalid scheme-output: expected 41 to 45 octets, found 1"
     );
     assert!(concealed(1, 41).is_ok() && concealed(1, 45).is_ok());
     assert!(concealed(1, 40).is_err() && concealed(1, 46).is_err());
@@ -2067,7 +2074,7 @@ fn the_output_of_a_profile_of_ecies_has_the_lengths_of_its_parts() {
     assert!(concealed(12, 1).is_ok() && concealed(12, 3005).is_ok());
     assert_eq!(
         concealed(15, 3006).unwrap_err().to_string(),
-        "`scheme-output` has 3006 octets, and must have 1 to 3005"
+        "invalid scheme-output: expected 1 to 3005 octets, found 3006"
     );
     // The octets of a NAS message and the text are read with the same lengths.
     let suci = concealed(1, 41).unwrap();
@@ -2084,11 +2091,11 @@ fn the_output_of_a_profile_of_ecies_has_the_lengths_of_its_parts() {
     for (octets, said) in [
         (
             &octets,
-            "`scheme-output` has 40 octets, and must have 41 to 45",
+            "invalid scheme-output: expected 41 to 45 octets, found 40",
         ),
         (
             &uncompressed,
-            "`scheme-output` has 78 octets, and must have 42 to 46",
+            "invalid scheme-output: expected 42 to 46 octets, found 78",
         ),
     ] {
         let (read, faults) = ImsiSuci::from_nas_octets_tolerant(octets).unwrap();
@@ -2206,12 +2213,17 @@ fn a_realm_says_whether_its_length_or_a_label_is_at_fault() {
         };
         assert_eq!(error.fault, fault, "{realm:?}");
     }
-    for realm in [format!("{}.com", "a".repeat(64)), "-bad.example".into()] {
-        let error = nai::check_realm(&realm).unwrap_err();
-        assert!(
-            matches!(error.fault, Fault::Form { expected } if expected.starts_with("a domain name of two")),
-            "{realm}: {error:?}"
-        );
+    let long = format!("{}.com", "a".repeat(64));
+    for (realm, expected) in [
+        (long.as_str(), "labels of at most 63 octets"),
+        (
+            "-bad.example",
+            "a letter or a digit at both ends of each label",
+        ),
+        ("example", "at least two labels, such as example.com"),
+    ] {
+        let error = nai::check_realm(realm).unwrap_err();
+        assert_eq!(error.fault, Fault::Form { expected }, "{realm}");
     }
 }
 
@@ -2223,45 +2235,45 @@ fn a_missing_field_of_a_nai_says_how_it_is_written() {
     for (text, error) in [
         (
             "typ1.rid678.schid0.useriduser17@example.com".to_string(),
-            "`type` is written as type and the SUPI type in decimal, as type1",
+            "invalid type: expected a field such as type1",
         ),
         (
             "type1.rid678.schid0.user17@example.com".into(),
-            "`userid` is written as userid and the identity in clear, as useriduser17",
+            "invalid userid: expected a field such as useriduser17",
         ),
         (
             "type1@example.com".to_string(),
-            "`rid` is written as rid and the routing indicator, as rid678",
+            "invalid rid: expected a field such as rid678",
         ),
         (
             "type1.rid678@example.com".into(),
-            "`schid` is written as schid and the protection scheme in decimal, as schid0",
+            "invalid schid: expected a field such as schid0",
         ),
         (
             "type1.rid678.schid1@example.com".into(),
-            "`hnkey` is written as hnkey and the key identifier in decimal, as hnkey27",
+            "invalid hnkey: expected a field such as hnkey27",
         ),
         (
             format!("type1.rid678.schid1.hnkey27.ecckey{key}.cipaabb.mac00112233@example.com"),
-            "`mac` is written as 8 octets",
+            "invalid mac: expected 8 octets",
         ),
         (
             format!("type1.rid678.schid1.hnkey27.ecckey{key}.cipaabb@example.com"),
-            "`mac` is written as mac and the 8 octets of the MAC tag in hexadecimal digits",
+            "invalid mac: expected mac and the MAC tag in hexadecimal",
         ),
         (
             format!(
                 "type1.rid678.schid1.hnkey27.ecckey{key}.cipaab.mac0011223344556677@example.com"
             ),
-            "`cip` is written as 1 to 253 octets",
+            "invalid cip: expected 1 to 253 octets",
         ),
         (
             format!("type1.rid678.schid1.hnkey27.ecckey{key}@example.com"),
-            "`cip` is written as cip and the ciphertext in hexadecimal digits",
+            "invalid cip: expected cip and the ciphertext in hexadecimal",
         ),
         (
             "type1.rid678.schid1.hnkey27.ecckey4242.cipaabb.mac0011223344556677@example.com".into(),
-            "`ecckey` is written as the octets of the ephemeral public key of its profile",
+            "invalid ecckey: expected 32 octets for profile A or 33 for profile B",
         ),
     ] {
         assert_eq!(

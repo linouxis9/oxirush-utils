@@ -103,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // An error names the wrong part
     let error = Plmn::new("208", "9").unwrap_err();
-    assert_eq!(error.to_string(), "`mnc` has 1 digit, and must have 2 or 3");
+    assert_eq!(error.to_string(), "invalid mnc: expected 2 or 3 digits, found 1");
     Ok(())
 }
 ```
@@ -162,8 +162,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A realm needs at least two labels
     assert_eq!(
         nai::check_realm("example").unwrap_err().to_string(),
-        "`realm` is written as a domain name of two labels at least, of letters, digits and \
-         hyphens, with no hyphen at either end and 63 octets at most each, as example.com",
+        "invalid realm: expected at least two labels, such as example.com",
     );
     Ok(())
 }
@@ -184,7 +183,7 @@ use oxirush_utils::identity::Imeisv;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // PacketRusher sends an IMEISV that ends with 0 instead of 0xf
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-    let fault = "`imeisv` has the half octet 0x0 where its end mark is, and the end mark is 0xf";
+    let fault = "invalid imeisv: expected the end mark 0xf, found 0x0";
     assert_eq!(Imeisv::from_nas_octets(5, &sent).unwrap_err().to_string(), fault);
 
     let (imeisv, faults) = Imeisv::from_nas_octets_tolerant(5, &sent)?;
@@ -244,8 +243,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An error says where and why
     assert_eq!(
         tree::from_value::<Slice>(&tree!({"sst": 256})).unwrap_err().to_string(),
-        "this is not a value of S-NSSAI: a number from 0 to 255 is expected, and 256 is written, \
-         at sst",
+        "invalid S-NSSAI: expected a number from 0 to 255, found 256 at /sst",
     );
 
     // Any serde format works
@@ -279,7 +277,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An unknown name is an error
     assert_eq!(
         tree::select(&message, "/requested-nssai/0/sts").unwrap_err().to_string(),
-        r#""sts" is not a member of this value: it has sst, at /requested-nssai/0/sts"#,
+        r#"unknown member "sts", expected sst at /requested-nssai/0/sts"#,
     );
 
     // List every value with its path
@@ -361,7 +359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let refused = value.set_kind(RegistrationType::Other(8)).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "5GS registration type value: 8 is more than 7, the most that its bits hold",
+        "invalid 5GS registration type value: expected at most 7, found 8",
     );
 
     let names: Vec<_> = Registration::FIELDS.iter().map(|field| field.0).collect();

@@ -882,7 +882,7 @@ impl<'de> serde_core::de::Visitor<'de> for Visitor {
         while let Some((name, value)) = object.next_entry::<String, Value>()? {
             if members.len() == MOST_MEMBERS {
                 return Err(A::Error::custom(alloc::format!(
-                    "an object has {MOST_MEMBERS} members at most"
+                    "expected at most {MOST_MEMBERS} members in an object"
                 )));
             }
             members.push((Cow::Owned(name), value));
@@ -891,7 +891,7 @@ impl<'de> serde_core::de::Visitor<'de> for Visitor {
         names.sort_unstable();
         if let Some(twice) = names.windows(2).find(|pair| pair[0] == pair[1]) {
             return Err(A::Error::custom(alloc::format!(
-                "the member {:?} is written twice in an object",
+                "duplicate member {:?}",
                 twice[0]
             )));
         }

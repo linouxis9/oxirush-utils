@@ -55,7 +55,7 @@ pub mod tbcd {
             let known = CHARACTERS
                 .iter()
                 .position(|known| char::from(*known) == character);
-            let expected = "digits, *, #, a, b and c";
+            let expected = "digits, *, #, a, b or c";
             let fault = Fault::Character {
                 given: character,
                 expected,

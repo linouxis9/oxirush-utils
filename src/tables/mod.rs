@@ -525,7 +525,7 @@ impl core::fmt::Display for Missing {
         let mandatory = if self.mandatory { "mandatory " } else { "" };
         write!(
             f,
-            "the {mandatory}{} of the {} ({what}{}) is missing",
+            "missing {mandatory}{} in {} ({what}{})",
             self.row, self.scope, self.id
         )
     }
@@ -545,8 +545,12 @@ pub struct WrongMessage {
 impl core::fmt::Display for WrongMessage {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self.found {
-            Some(found) => write!(f, "the message is the {found}, not the {}", self.expected),
-            None => write!(f, "the message is of no table, not the {}", self.expected),
+            Some(found) => write!(f, "expected {}, found {found}", self.expected),
+            None => write!(
+                f,
+                "expected {}, found an unknown message type",
+                self.expected
+            ),
         }
     }
 }

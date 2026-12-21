@@ -439,7 +439,7 @@ impl<'a, E: Narrowable> Field<'a> for Narrow<E> {
             found.push(D::found(
                 path,
                 Some(clause),
-                Finding::Rule("a value wider than its bits"),
+                Finding::Rule("value too large for its bits"),
             ));
         }
         if self.spare != 0 {
@@ -489,9 +489,10 @@ impl<'a, E: NarrowTree> FieldTree<'a> for Narrow<E> {
             }
         };
         if !narrow.fits() {
-            return Err(
-                reading.mismatch("a value of its bits, and spare bits of the others", value)
-            );
+            return Err(reading.mismatch(
+                "a value that fits its bits, and spare bits outside them",
+                value,
+            ));
         }
         Ok(narrow)
     }
@@ -584,7 +585,7 @@ impl<'a> Field<'a> for U40 {
             found.push(D::found(
                 path,
                 Some(clause),
-                Finding::Rule("a value wider than its bits"),
+                Finding::Rule("value too large for its bits"),
             ));
         }
     }
@@ -687,7 +688,7 @@ macro_rules! __length_value {
             #[inline]
             fn check<D: $crate::fields::Deviate>(&self, path: &$crate::fields::Path<'_>, clause: &'static str, found: &mut $crate::__alloc::vec::Vec<D>) {
                 if !self.fits() {
-                    found.push(D::found(path, Some(clause), $crate::fields::Finding::Rule("more octets than their length can say")));
+                    found.push(D::found(path, Some(clause), $crate::fields::Finding::Rule("too many octets for the length field")));
                 }
             }
         }
@@ -706,7 +707,7 @@ macro_rules! __length_value {
             ) -> core::result::Result<Self, $crate::tree::Refused> {
                 let octets = $crate::__length_value!(@from_tree $tree $(($fields, $takes))? value, reading)?;
                 if octets.len() > usize::from(<$length>::MAX) {
-                    return Err(reading.mismatch("octets that their length can say", value));
+                    return Err(reading.mismatch(&$crate::__alloc::format!("at most {} octets", <$length>::MAX), value));
                 }
                 Ok(Self(octets.into()))
             }
@@ -918,7 +919,7 @@ impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
             found.push(D::found(
                 path,
                 Some(clause),
-                Finding::Rule("more values than their number can say"),
+                Finding::Rule("too many values for the count field"),
             ));
         }
         for value in &self.0 {
@@ -1039,7 +1040,7 @@ impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
     #[inline]
     fn check<D: Deviate>(&self, path: &Path<'_>, clause: &'static str, found: &mut Vec<D>) {
         if !self.fits() {
-            let rule = Finding::Rule("more octets than their length can say");
+            let rule = Finding::Rule("too many octets for the length field");
             found.push(D::found(path, Some(clause), rule));
         }
         for entry in &self.0 {
@@ -1198,7 +1199,7 @@ impl<'a> Field<'a> for U24 {
             found.push(D::found(
                 path,
                 Some(clause),
-                Finding::Rule("a value wider than its bits"),
+                Finding::Rule("value too large for its bits"),
             ));
         }
     }
@@ -1221,7 +1222,7 @@ impl<'a> FieldTree<'a> for U24 {
 }
 
 macro_rules! address_field {
-    ($($t:ty, $n:literal, $takes:ident);*) => {$(
+    ($($t:ty, $n:literal, $takes:ident, $expected:literal);*) => {$(
         impl<'a> Field<'a> for $t {
             const OCTETS: Option<usize> = Some($n);
 
@@ -1252,12 +1253,12 @@ macro_rules! address_field {
                 reading: &mut crate::tree::Reading,
             ) -> Result<Self, crate::tree::Refused> {
                 let text = reading.text(value)?;
-                text.parse().map_err(|_| reading.mismatch(stringify!($t), value))
+                text.parse().map_err(|_| reading.mismatch($expected, value))
             }
         }
     )*};
 }
-address_field!(Ipv4Addr, 4, Ipv4; Ipv6Addr, 16, Ipv6);
+address_field!(Ipv4Addr, 4, Ipv4, "an IPv4 address"; Ipv6Addr, 16, Ipv6, "an IPv6 address");
 
 /// An IPv4 address, `0.0.0.0` by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1531,10 +1532,7 @@ impl<'a> FieldTree<'a> for Fqdn<'a> {
     ) -> Result<Self, crate::tree::Refused> {
         if let Some(name) = value.as_str() {
             return Self::new(name).ok_or_else(|| {
-                reading.mismatch(
-                    "a name of 253 octets at most, of labels of 1 to 63 octets with dots between them",
-                    value,
-                )
+                reading.mismatch("a domain name such as internet.example.com", value)
             });
         }
         let (_, content) = reading.alternative(value, &["octets"])?;
@@ -1581,7 +1579,7 @@ impl<'a> Field<'a> for SecretLv8<'a> {
             found.push(D::found(
                 path,
                 Some(clause),
-                Finding::Rule("more octets than their length can say"),
+                Finding::Rule("too many octets for the length field"),
             ));
         }
     }
@@ -1705,7 +1703,7 @@ impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
         reading.secret(|reading| {
             let octets = text_from_tree(value, reading, "octets")?;
             if octets.len() > usize::from(u8::MAX) {
-                return Err(reading.mismatch("octets that their length can say", value));
+                return Err(reading.mismatch("at most 255 octets", value));
             }
             Ok(Self(octets.into()))
         })
@@ -1828,7 +1826,7 @@ impl<'a> FieldTree<'a> for Digits<'a> {
     ) -> Result<Self, crate::tree::Refused> {
         let octets = match value.as_str() {
             Some(text) => crate::identity::tbcd::encode(text)
-                .map_err(|_| reading.mismatch("Digits", value))?,
+                .map_err(|_| reading.mismatch("a string of digits, *, #, a, b or c", value))?,
             None => {
                 let (_, content) = reading.alternative(value, &["octets"])?;
                 reading.within("octets", content, |content, reading| {
@@ -1888,7 +1886,7 @@ macro_rules! identity_lv8 {
             #[inline]
             fn check<D: Deviate>(&self, path: &Path<'_>, clause: &'static str, found: &mut Vec<D>) {
                 if !self.fits() {
-                    found.push(D::found(path, Some(clause), Finding::Rule("more octets than their length can say")));
+                    found.push(D::found(path, Some(clause), Finding::Rule("too many octets for the length field")));
                 }
             }
         }
@@ -1914,7 +1912,9 @@ macro_rules! identity_lv8 {
                 let octets = match value.as_str() {
                     Some(text) => {
                         let from_text: fn(&str) -> Option<Vec<u8>> = $from_text;
-                        from_text(text).ok_or_else(|| reading.mismatch(stringify!($ty), value))?
+                        from_text(text).ok_or_else(|| {
+                            reading.mismatch("a string of digits, *, #, a, b or c", value)
+                        })?
                     }
                     None => {
                         let (_, content) = reading.alternative(value, &["octets"])?;
@@ -1922,7 +1922,7 @@ macro_rules! identity_lv8 {
                     }
                 };
                 if octets.len() > usize::from(<$length>::MAX) {
-                    return Err(reading.mismatch("octets that their length can say", value));
+                    return Err(reading.mismatch(&$crate::__alloc::format!("at most {} octets", <$length>::MAX), value));
                 }
                 Ok(Self(octets.into()))
             }
@@ -2046,7 +2046,7 @@ mod tests {
         assert!(!longer.fits());
         let mut found: Vec<Found> = Vec::new();
         longer.check(&Path::Root(""), "8.2.276", &mut found);
-        let rule = Finding::Rule("more octets than their length can say");
+        let rule = Finding::Rule("too many octets for the length field");
         assert_eq!(found, [Found(Some("8.2.276"), rule)]);
         #[cfg(feature = "tree")]
         {
@@ -2060,10 +2060,7 @@ mod tests {
             assert_eq!(read(&FieldTree::to_tree(&octets)).unwrap(), octets);
             assert_eq!(read(&FieldTree::to_tree(&longest)).unwrap(), longest);
             let error = read(&FieldTree::to_tree(&longer)).unwrap_err().to_string();
-            assert!(
-                error.contains("octets that their length can say"),
-                "{error}"
-            );
+            assert!(error.contains("at most 255 octets"), "{error}");
             assert!(!error.contains("xxx"), "{error}");
         }
     }

@@ -195,7 +195,7 @@ impl FromStr for Plmn {
 
     /// Parses `208-93`.
     fn from_str(text: &str) -> Result<Self, Error> {
-        let expected = "an MCC of three digits, a hyphen and an MNC of two or three, as 208-93";
+        let expected = "an MCC and an MNC, such as 208-93";
         let (mcc, mnc) = text
             .split_once('-')
             .ok_or(Error::new("plmn", Fault::Form { expected }))?;

@@ -27,7 +27,7 @@ use core::fmt;
 /// let error = Plmn::new("208", "9").unwrap_err();
 /// assert_eq!(error.member, "mnc");
 /// assert!(matches!(error.fault, Fault::Length { given: 1, min: 2, max: 3, .. }));
-/// assert_eq!(error.to_string(), "`mnc` has 1 digit, and must have 2 or 3");
+/// assert_eq!(error.to_string(), "invalid mnc: expected 2 or 3 digits, found 1");
 /// ```
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +46,7 @@ pub struct Error {
 /// let error = Plmn::new("310", "4").unwrap_err();
 /// assert_eq!(error.member, "mnc");
 /// assert_eq!(error.fault, Fault::Length { given: 1, min: 2, max: 3, unit: "digits" });
-/// assert_eq!(error.to_string(), "`mnc` has 1 digit, and must have 2 or 3");
+/// assert_eq!(error.to_string(), "invalid mnc: expected 2 or 3 digits, found 1");
 /// ```
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +143,7 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let member = self.member;
+        write!(f, "invalid {}: ", self.member)?;
         match self.fault {
             Fault::Length {
                 given,
@@ -152,52 +152,41 @@ impl fmt::Display for Error {
                 unit,
             } => {
                 let one = unit.strip_suffix('s').unwrap_or(unit);
-                let counted = if given == 1 { one } else { unit };
-                write!(f, "`{member}` has {given} {counted}, and must have ")?;
+                let counted = if min == 1 && matches!(max, 1 | usize::MAX) {
+                    one
+                } else {
+                    unit
+                };
                 match (min, max) {
-                    (min, usize::MAX) => write!(f, "{min} at least"),
-                    (min, max) if min == max => write!(f, "{min}"),
-                    (min, max) if min + 1 == max => write!(f, "{min} or {max}"),
-                    (min, max) => write!(f, "{min} to {max}"),
+                    (min, usize::MAX) => write!(f, "expected at least {min}")?,
+                    (min, max) if min == max => write!(f, "expected {min}")?,
+                    (min, max) if min + 1 == max => write!(f, "expected {min} or {max}")?,
+                    (min, max) => write!(f, "expected {min} to {max}")?,
                 }
+                write!(f, " {counted}, found {given}")
             }
             Fault::Range { given, max } => {
-                write!(f, "`{member}` is {given}, and must be {max} at most")
+                write!(f, "expected at most {max}, found {given}")
             }
             Fault::Value { given, expected } => {
-                write!(f, "`{member}` is {given}, and must be {expected}")
+                write!(f, "expected {expected}, found {given}")
             }
             Fault::Character { given, expected } => {
-                write!(
-                    f,
-                    "`{member}` has the character `{given}`, and must have {expected}"
-                )
+                write!(f, "expected {expected}, found {given:?}")
             }
             Fault::Digit { given } => {
-                write!(
-                    f,
-                    "`{member}` has the half octet {given:#x} where a digit is, and a digit is 0 to 9"
-                )
+                write!(f, "expected a digit from 0 to 9, found {given:#x}")
             }
             Fault::EndMark { given } => {
-                write!(
-                    f,
-                    "`{member}` has the half octet {given:#x} where its end mark is, and the end mark is 0xf"
-                )
+                write!(f, "expected the end mark 0xf, found {given:#x}")
             }
             Fault::Octet { given, expected } => {
-                write!(
-                    f,
-                    "`{member}` has the octet {given:#04x}, and must have {expected:#04x} there"
-                )
+                write!(f, "expected the octet {expected:#04x}, found {given:#04x}")
             }
             Fault::Spare { given } => {
-                write!(
-                    f,
-                    "`{member}` has a spare bit set in the octet {given:#04x}, and a spare bit is 0"
-                )
+                write!(f, "spare bit set in the octet {given:#04x}")
             }
-            Fault::Form { expected } => write!(f, "`{member}` is written as {expected}"),
+            Fault::Form { expected } => write!(f, "expected {expected}"),
         }
     }
 }

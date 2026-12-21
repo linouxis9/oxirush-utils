@@ -230,8 +230,8 @@ impl fmt::Display for OutOfRange {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: {} is more than {}, the most that its bits hold",
-            self.field, self.value, self.most
+            "invalid {}: expected at most {}, found {}",
+            self.field, self.most, self.value
         )
     }
 }
@@ -368,6 +368,8 @@ pub fn name_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::
 }
 
 /// Reads the octets back from the tree of [`name_tree`].
+///
+/// A name has at most 253 octets, in labels of 1 to 63 octets.
 #[cfg(feature = "tree")]
 #[inline]
 pub fn name_from_tree(
@@ -376,12 +378,8 @@ pub fn name_from_tree(
     field: &'static [&'static str],
 ) -> Result<alloc::vec::Vec<u8>, crate::tree::Refused> {
     if let Some(name) = value.as_str() {
-        return fqdn_of(name).ok_or_else(|| {
-            reading.mismatch(
-                "a name of 253 octets at most, of labels of 1 to 63 octets with dots between them",
-                value,
-            )
-        });
+        return fqdn_of(name)
+            .ok_or_else(|| reading.mismatch("a domain name such as internet.example.com", value));
     }
     let (_, octets) = reading.alternative(value, field)?;
     reading.within(field[0], octets, |octets, reading| reading.octets(octets))
@@ -422,7 +420,7 @@ pub fn text_from_tree(
             reading.within(member, octets, |octets, reading| reading.octets(octets))
         }
         None => {
-            let expected = alloc::format!("a text, or its octets as {{\"{member}\": ...}}");
+            let expected = alloc::format!("a string or {{\"{member}\": ...}}");
             Err(reading.mismatch(&expected, value))
         }
     }

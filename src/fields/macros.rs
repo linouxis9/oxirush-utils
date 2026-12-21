@@ -328,7 +328,7 @@ macro_rules! bits {
         impl $rules_trait for $ty {
             fn check(&self, path: &$crate::fields::Path<'_>, found: &mut $crate::__alloc::vec::Vec<$deviation>) {
                 if self.wide().is_some() {
-                    found.push(<$deviation as $crate::fields::Deviate>::found(path, Some($clause), $crate::fields::Finding::Rule("a value wider than its bits")));
+                    found.push(<$deviation as $crate::fields::Deviate>::found(path, Some($clause), $crate::fields::Finding::Rule("value too large for its bits")));
                 }
                 if self.past_length() {
                     found.push(<$deviation as $crate::fields::Deviate>::found(path, Some($clause), $crate::fields::Finding::Inconsistent { field: "length" }));
@@ -394,12 +394,12 @@ macro_rules! bits {
                     .map($crate::fields::Extra::from)
                     .unwrap_or_default();
                 if bits.spare.iter().zip(Self::MASKS).any(|(spare, mask)| spare & mask != 0) {
-                    return Err(reading.refuse($crate::tree::ErrorKind::Value, "Spare has a bit that a field has"));
+                    return Err(reading.refuse($crate::tree::ErrorKind::Value, "expected only spare bits in Spare"));
                 }
                 if bits.past_length() {
                     return Err(reading.refuse(
                         $crate::tree::ErrorKind::Value,
-                        $crate::__alloc::format!("a field or a spare bit is set past the length, or unknown octets follow a length short of the fields ({})", $clause),
+                        $crate::__alloc::format!("the length does not match the fields ({})", $clause),
                     ));
                 }
                 Ok(bits)
@@ -752,7 +752,7 @@ macro_rules! layout {
                     found.push(<$deviation as $crate::fields::Deviate>::found(path, Some($clause), $crate::fields::Finding::Inconsistent { field }));
                 }
                 if self.wide().is_some() {
-                    found.push(<$deviation as $crate::fields::Deviate>::found(path, Some($clause), $crate::fields::Finding::Rule("a value wider than its bits")));
+                    found.push(<$deviation as $crate::fields::Deviate>::found(path, Some($clause), $crate::fields::Finding::Rule("value too large for its bits")));
                 }
                 $(
                     if self.spare != <$fk>::default() {
@@ -841,7 +841,7 @@ macro_rules! layout {
                     if spare & Self::FLAGS != 0 {
                         return Err(reading.refuse(
                             $crate::tree::ErrorKind::Value,
-                            "Spare has a bit that is a flag",
+                            "expected only spare bits in Spare",
                         ));
                     }
                     $(
@@ -859,7 +859,7 @@ macro_rules! layout {
                     Some(field) => Err(reading.refuse(
                         $crate::tree::ErrorKind::Value,
                         $crate::__alloc::format!(
-                            "{field} is written where its flags or its other fields do not have it, or is missing where they do, or its octets would read as another value ({})",
+                            "{field} does not match its flags or the other fields ({})",
                             $clause
                         ),
                     )),

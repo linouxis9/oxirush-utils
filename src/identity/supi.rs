@@ -210,7 +210,7 @@ impl Supi {
                 identity: String::from(nai),
             }),
             _ => {
-                let expected = "a username, @ and a realm, as user@example.com";
+                let expected = "a username and a realm, such as user@example.com";
                 Err(Error::new("nai", Fault::Form { expected }))
             }
         }
@@ -237,7 +237,7 @@ impl Supi {
                 };
             }
         }
-        let expected = "imsi-, nai-, gli- or gci-, then the identity, as imsi-208930000000001";
+        let expected = "imsi-, nai-, gci- or gli- and the identity, such as imsi-208930000000001";
         Err(Error::new("supi", Fault::Form { expected }))
     }
 

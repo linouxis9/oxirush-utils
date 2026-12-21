@@ -331,16 +331,11 @@ fn a_refusal_says_the_member_and_why() {
         let mut tree = sample().to_tree();
         edit(&mut tree);
         let error = tree::from_value::<Sample>(&tree).unwrap_err();
-        assert!(
-            error
-                .reason()
-                .starts_with("this is not a value of Sample: "),
-            "{error}"
-        );
+        assert!(error.reason().starts_with("invalid Sample: "), "{error}");
         (
             error.kind(),
             error.at().to_string(),
-            error.reason()[31..].to_string(),
+            error.reason()[16..].to_string(),
         )
     };
     let value = |at: &str, why: &str| (ErrorKind::Value, at.to_string(), why.to_string());
@@ -348,134 +343,121 @@ fn a_refusal_says_the_member_and_why() {
     assert_eq!(
         refused(&|tree| tree["count"] = tree!("7")),
         value(
-            "count",
-            "a number from 0 to 18446744073709551615 is expected, and \"7\" is written"
+            "/count",
+            "expected a number from 0 to 18446744073709551615, found \"7\""
         )
     );
     assert_eq!(
         refused(&|tree| tree["count"] = tree!(1.0)),
         value(
-            "count",
-            "a number from 0 to 18446744073709551615 is expected, and 1.0 is written"
+            "/count",
+            "expected a number from 0 to 18446744073709551615, found 1.0"
         )
     );
     assert_eq!(
         refused(&|tree| tree["count"] = tree!(-1)),
         value(
-            "count",
-            "a number from 0 to 18446744073709551615 is expected, and -1 is written"
+            "/count",
+            "expected a number from 0 to 18446744073709551615, found -1"
         )
     );
     assert_eq!(
         refused(&|tree| tree["offset"] = tree!(8)),
-        value(
-            "offset",
-            "a number from -8 to 7 is expected, and 8 is written"
-        )
+        value("/offset", "expected a number from -8 to 7, found 8")
     );
     assert_eq!(
         refused(&|tree| tree["flag"] = tree!("true")),
-        value("flag", "true or false is expected, and \"true\" is written")
+        value("/flag", "expected true or false, found \"true\"")
     );
     assert_eq!(
         refused(&|tree| tree["payload"] = tree!("0xc0ff")),
         value(
-            "payload",
-            "octets in hexadecimal, two digits for each, are expected, and \"0xc0ff\" is written"
+            "/payload",
+            "expected octets of two hexadecimal digits each, found \"0xc0ff\""
         )
     );
     assert_eq!(
         refused(&|tree| tree["payload"] = tree!([192, 255])),
         value(
-            "payload",
-            "octets in hexadecimal, two digits for each, are expected, and [192,255] is written"
+            "/payload",
+            "expected octets of two hexadecimal digits each, found [192,255]"
         )
     );
     assert_eq!(
         refused(&|tree| tree["fixed"] = tree!("02f8")),
-        value("fixed", "3 octets are expected, and 02f8 has 2")
+        value("/fixed", "expected 3 octets, found 2")
     );
     assert_eq!(
         refused(&|tree| tree["kind"] = tree!("congestio")),
         value(
-            "kind",
-            "\"congestio\" is none of its names: plmn-not-allowed, congestion, 5gs-services-not-allowed"
+            "/kind",
+            "unknown name \"congestio\", expected one of plmn-not-allowed, congestion, 5gs-services-not-allowed"
         )
     );
     assert_eq!(
         refused(&|tree| tree["kind"] = tree!(1)),
-        value("kind", "a name is expected, and 1 is written")
+        value("/kind", "expected a name, found 1")
     );
     // `false` is a name only where the type has it
     assert_eq!(
         refused(&|tree| tree["kind"] = tree!(false)),
-        value("kind", "a name is expected, and false is written")
+        value("/kind", "expected a name, found false")
     );
     // A string of bits has the octets of its length, and zero bits after it.
     assert_eq!(
         refused(&|tree| tree["mask"] = tree!({"value": "c0", "length": 9})),
-        value("mask", "9 bits are not 1 octets")
+        value("/mask", "expected 2 octets for 9 bits, found 1")
     );
     assert_eq!(
         refused(&|tree| tree["mask"] = tree!({"value": "c1", "length": 3})),
-        value("mask", "the bits after the 3 of the string are not zero")
+        value("/mask", "expected zeros after the first 3 bits")
     );
     // The four bits after 12, whichever of them is set
     for last in ["fff8", "ffe2"] {
         assert_eq!(
             refused(&|tree| tree["mask"] = tree!({"value": last, "length": 12})),
-            value("mask", "the bits after the 12 of the string are not zero"),
+            value("/mask", "expected zeros after the first 12 bits"),
             "{last}"
         );
     }
     // Where in a list, and in an alternative.
     assert_eq!(
         refused(&|tree| tree["list"] = tree!([1, 256, 3])),
-        value(
-            "list/1",
-            "a number from 0 to 255 is expected, and 256 is written"
-        )
+        value("/list/1", "expected a number from 0 to 255, found 256")
     );
     assert_eq!(
         refused(&|tree| tree["either"] = tree!({"number": 10})),
-        value(
-            "either/number",
-            "a number from 0 to 9 is expected, and 10 is written"
-        )
+        value("/either/number", "expected a number from 0 to 9, found 10")
     );
     assert_eq!(
         refused(&|tree| tree["either"] = tree!({"number": 1, "other": 2})),
         value(
-            "either",
-            "an object with one member, the name of an alternative with its value, is expected, \
-             and {\"number\":1,\"other\":2} is written"
+            "/either",
+            "expected an object with one member, found {\"number\":1,\"other\":2}"
         )
     );
     // A member that the type has not, one that is missing, one that is there twice.
     let (kind, at, why) = refused(&|tree| tree["cuont"] = tree!(1));
     assert_eq!((kind, at.as_str()), (ErrorKind::NoSuchMember, ""));
     assert!(
-        why.starts_with("\"cuont\" is not a member that its type has: it has count, offset, "),
+        why.starts_with("unknown member \"cuont\", expected one of count, offset, "),
         "{why}"
     );
     assert_eq!(
         refused(&|tree| drop(tree.as_object_mut().unwrap().shift_remove("flag"))),
-        value("flag", "the member is missing")
+        value("/flag", "missing member")
     );
     assert_eq!(
         refused(&|tree| tree["FLAG"] = tree!(true)),
-        value("", "the member \"flag\" is written twice")
+        value("", "duplicate member \"flag\"")
     );
     let (_, _, why) = refused(&|tree| *tree = tree!([1, 2]));
-    assert_eq!(why, "an object is expected, and [1,2] is written");
+    assert_eq!(why, "expected an object, found [1,2]");
     // What is written is shown as far as it says which value it is.
     let (_, _, why) = refused(&|tree| tree["name"] = tree!(["x".repeat(100)]));
     assert_eq!(
         why,
-        format!(
-            "a string is expected, and [\"{}… is written",
-            "x".repeat(38)
-        )
+        format!("expected a string, found [\"{}…", "x".repeat(38))
     );
 }
 
@@ -519,20 +501,15 @@ fn a_name_that_a_type_has_not_is_refused_with_the_nearest_of_many() {
     };
     assert_eq!(
         refused("user-inactive"),
-        "this is not a value of CauseRadioNetwork: \"user-inactive\" is none of its names: \
-         the nearest of its 14 is user-inactivity"
+        "invalid CauseRadioNetwork: unknown name \"user-inactive\", expected one of 14, such as user-inactivity"
     );
     assert_eq!(
         refused("resource-not-available"),
-        "this is not a value of CauseRadioNetwork: \"resource-not-available\" is none of its \
-         names: the nearest of its 14 are resources-not-available and radio-resources-not-available"
+        "invalid CauseRadioNetwork: unknown name \"resource-not-available\", expected one of 14, such as resources-not-available, radio-resources-not-available"
     );
     assert_eq!(
         refused("x"),
-        "this is not a value of CauseRadioNetwork: \"x\" is none of its names: unspecified, \
-         user-inactivity, radio-connection-with-ue-lost, interaction-with-other-procedure, \
-         unknown-PDU-session-ID, handover-cancelled, partial-handover, cell-not-available, and \
-         6 more"
+        "invalid CauseRadioNetwork: unknown name \"x\", expected one of unspecified, user-inactivity, radio-connection-with-ue-lost, interaction-with-other-procedure, unknown-PDU-session-ID, handover-cancelled, partial-handover, cell-not-available and 6 more"
     );
     assert_eq!(nearest(&NAMES, "partial handover", 3), ["partial-handover"]);
 }
@@ -555,7 +532,7 @@ fn a_null_is_read_from_null_alone() {
     for written in [tree!(0), tree!(false), tree!({}), tree!("null")] {
         let error = tree::from_value::<Nothing>(&written).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Value, "{written}");
-        assert!(error.reason().contains("null is expected"), "{error}");
+        assert!(error.reason().contains("expected null"), "{error}");
     }
 }
 
@@ -639,7 +616,7 @@ fn octets_of_a_size_that_no_type_says_are_read_as_an_array_of_it() {
     assert_eq!(refused.kind(), ErrorKind::Value);
     assert_eq!(
         refused.to_string(),
-        "this is not a value of Octets: 3 octets are expected, and 02f8 has 2"
+        "invalid Octets: expected 3 octets, found 2"
     );
     // As an array of three octets refuses them.
     let array = tree::read(&tree!("02f8"), "Octets", |value, reading| {

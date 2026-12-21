@@ -34,6 +34,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `Extra::from(vec)`.
 - **Breaking:** the traits `Field`, `FieldTree`, `Scope`, `TreeScope` and the
   `Raw` type of `Protocol` have a lifetime. The table below shows each change.
+- **Breaking:** the place of an error of `tree::from_value` is a path: `/slices/0/sst`,
+  not `slices/0/sst`. You can pass it to `tree::select`.
+- Error messages are shorter and have one form:
+  `invalid mnc: expected 2 or 3 digits, found 1`.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.
 
 ### Migration from 0.5

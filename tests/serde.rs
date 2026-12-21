@@ -150,19 +150,15 @@ fn yaml_carries_the_same_tree() {
     let error = serde_norway::from_str::<Request>("{slices: [{sst: 256}], cause: x}").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "this is not a value of Request: a number from 0 to 255 is expected, and 256 is written, \
-         at slices/0/sst"
+        "invalid Request: expected a number from 0 to 255, found 256 at /slices/0/sst"
     );
     let error = serde_norway::from_str::<Slice>("{sst: 1, sd: 255}").unwrap_err();
-    assert!(
-        error.to_string().contains("octets in hexadecimal"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("expected octets"), "{error}");
     let error = serde_json::from_str::<Slice>(r#"{"sst":1,"sd":"0000ff","x":1}"#).unwrap_err();
     assert!(
         error
             .to_string()
-            .contains("\"x\" is not a member that its type has: it has sst, sd"),
+            .contains("unknown member \"x\", expected one of sst, sd"),
         "{error}"
     );
 }
@@ -218,7 +214,7 @@ fn a_boolean_is_the_name_true_or_false_where_the_type_has_it() {
     let error = tree::from_value::<Only>(&Value::Bool(true)).err().unwrap();
     assert_eq!(
         error.to_string(),
-        "this is not a value of Only: a name is expected, and true is written"
+        "invalid Only: expected a name, found true"
     );
 }
 
@@ -246,25 +242,23 @@ fn a_refusal_of_a_secret_shows_nothing_of_what_is_written() {
     for (written, why) in [
         (
             oxirush_utils::tree!({ "key": key.clone() }),
-            "octets in hexadecimal, two digits for each, are expected, and a secret value is \
-             written",
+            "expected octets of two hexadecimal digits each, found a secret value",
         ),
         (
             Value::String(format!("{key}5").into()),
-            "octets in hexadecimal, two digits for each, are expected, and a secret value is \
-             written",
+            "expected octets of two hexadecimal digits each, found a secret value",
         ),
         (
             Value::String("5a".repeat(31).into()),
-            "32 octets are expected, and what is written has 31",
+            "expected 32 octets, found 31",
         ),
     ] {
         let error = tree::from_value::<Key>(&written).err().unwrap().to_string();
-        assert_eq!(error, format!("this is not a value of SecurityKey: {why}"));
+        assert_eq!(error, format!("invalid SecurityKey: {why}"));
     }
     // Outside the secret, a refusal shows what is written.
     let error = tree::from_value::<Slice>(&oxirush_utils::tree!({"sst": "5a5a"})).unwrap_err();
-    assert!(error.to_string().contains("\"5a5a\" is written"), "{error}");
+    assert!(error.to_string().contains("found \"5a5a\""), "{error}");
     assert_eq!(
         tree::from_value::<Key>(&Value::String(key.into()))
             .unwrap()

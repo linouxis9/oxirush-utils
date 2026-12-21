@@ -51,7 +51,10 @@ pub(crate) const MAX_SELECTED: usize = 65_536;
 /// ```
 pub fn segments(path: &str) -> Result<Vec<String>, Error> {
     if path.len() > MAX_OCTETS {
-        let reason = format!("a path has {MAX_OCTETS} octets at most");
+        let reason = format!(
+            "expected a path of at most {MAX_OCTETS} octets, found {}",
+            path.len()
+        );
         let start = path
             .char_indices()
             .nth(64)
@@ -62,13 +65,13 @@ pub fn segments(path: &str) -> Result<Vec<String>, Error> {
         return Ok(Vec::new());
     }
     let Some(rest) = path.strip_prefix('/') else {
-        let reason = format!("{path:?} is no path: a path starts with \"/\"");
+        let reason = "expected a path that starts with \"/\"";
         return Err(Error::new(ErrorKind::Path, path, reason));
     };
     let mut parts = Vec::new();
     for part in rest.split('/') {
         if parts.len() == MAX_SEGMENTS {
-            let reason = format!("a path has {MAX_SEGMENTS} segments at most");
+            let reason = format!("expected a path of at most {MAX_SEGMENTS} segments");
             return Err(Error::new(ErrorKind::Limit, path, reason));
         }
         let mut decoded = String::with_capacity(part.len());
@@ -80,8 +83,7 @@ pub fn segments(path: &str) -> Result<Vec<String>, Error> {
                     Some('0') => '~',
                     Some('1') => '/',
                     _ => {
-                        let reason = "in a path, \"~\" is followed by 0 or 1, which stand for \
-                                      \"~\" and \"/\"";
+                        let reason = "expected 0 or 1 after \"~\"";
                         return Err(Error::new(ErrorKind::Path, path, reason));
                     }
                 },

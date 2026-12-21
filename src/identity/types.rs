@@ -51,7 +51,7 @@ macro_rules! type_of_identity {
                 match bits {
                     $($bits => Ok(Self::$variant),)*
                     given => {
-                        let expected = concat!("a type of identity of ", $member);
+                        let expected = concat!("a type of ", $member);
                         let given = given.into();
                         Err(Error::new("type-of-identity", Fault::Value { given, expected }))
                     }

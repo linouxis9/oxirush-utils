@@ -198,27 +198,27 @@ fn a_path_names_an_ie_however_it_is_written_and_what_is_not_there_is_nothing() {
         (
             "/nas/requested-nssai/value/0/misspelled",
             ErrorKind::NoSuchMember,
-            "\"misspelled\" is not a member of this value: it has sst",
+            "unknown member \"misspelled\", expected sst",
         ),
         (
             "/nas/requested-nssai/value/first",
             ErrorKind::NotAList,
-            "\"first\" is no position in a list",
+            "expected an index or \"*\", found \"first\"",
         ),
         (
             "/nas/requested-nssai/octets/deeper",
             ErrorKind::Scalar,
-            "which has none",
+            "unknown member \"deeper\", expected none",
         ),
         (
             "/message/requested_nssai",
             ErrorKind::Path,
-            "is not a path of this tree: it starts with /nas",
+            "expected a path that starts with /nas",
         ),
         (
             "nas/requested-nssai",
             ErrorKind::Path,
-            "a path starts with \"/\"",
+            "expected a path that starts with \"/\"",
         ),
     ] {
         let error = select(path).unwrap_err();
@@ -326,12 +326,12 @@ fn a_view_is_edited_at_its_paths() {
         (
             tree::insert_in(&Nas, &mut tree, "/nas/requested-nssai", tree!(1)),
             ErrorKind::NotAList,
-            "insert adds to a list",
+            "a place in a list",
         ),
         (
             tree::set_in(&Nas, &mut tree, "/nas", tree!({})),
             ErrorKind::Path,
-            "the path of the tree itself",
+            "below the root",
         ),
     ] {
         let error = edit.unwrap_err();
@@ -826,11 +826,11 @@ fn a_path_is_the_segments_of_a_json_pointer_within_its_limits() {
         (
             "a",
             ErrorKind::Path,
-            "\"a\" is no path: a path starts with \"/\"",
+            "expected a path that starts with \"/\" at a",
         ),
-        ("a/b", ErrorKind::Path, "\"a/b\" is no path"),
-        ("/a~2b", ErrorKind::Path, "\"~\" is followed by 0 or 1"),
-        ("/a~", ErrorKind::Path, "\"~\" is followed by 0 or 1"),
+        ("a/b", ErrorKind::Path, "starts with \"/\" at a/b"),
+        ("/a~2b", ErrorKind::Path, "expected 0 or 1 after \"~\""),
+        ("/a~", ErrorKind::Path, "expected 0 or 1 after \"~\""),
     ] {
         let error = tree::segments(path).unwrap_err();
         assert_eq!((error.kind(), error.at()), (kind, path));
@@ -841,12 +841,15 @@ fn a_path_is_the_segments_of_a_json_pointer_within_its_limits() {
     assert_eq!(tree::segments(&longest).unwrap().len(), 1);
     let error = tree::segments(&format!("{longest}a")).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Limit);
-    assert_eq!(error.reason(), "a path has 4096 octets at most");
+    assert_eq!(
+        error.reason(),
+        "expected a path of at most 4096 octets, found 4097"
+    );
     assert_eq!(tree::segments(&"/a".repeat(64)).unwrap().len(), 64);
     let error = tree::segments(&"/a".repeat(65)).unwrap_err();
     assert_eq!(
         (error.kind(), error.reason()),
-        (ErrorKind::Limit, "a path has 64 segments at most")
+        (ErrorKind::Limit, "expected a path of at most 64 segments")
     );
     for (segment, position) in [
         ("0", Some(0)),
@@ -1164,7 +1167,7 @@ fn a_family_takes_a_segment_in_a_member_with_its_own_rule() {
     let error = tree::select_in(&InValue, &tree, "/ie/timer").unwrap_err();
     assert_eq!(
         error.to_string(),
-        "\"timer\" is a member of neither the entry nor its value, at /ie/timer"
+        "\"timer\" is a member of neither the entry nor its value at /ie/timer"
     );
     // An edit there is under the member.
     tree::set_in(&InValue, &mut tree, "/ie/cause", tree!(4)).unwrap();
@@ -1465,13 +1468,11 @@ fn a_name_written_twice_in_an_object_is_refused() {
         serde_json::from_str::<Value>(r#"{"sst": 1, "sd": "000001", "sst": 2}"#).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "the member \"sst\" is written twice in an object at line 1 column 36"
+        "duplicate member \"sst\" at line 1 column 36"
     );
     let error = serde_json::from_str::<Value>(r#"[{"a": {"b": 1, "b": 1}}]"#).unwrap_err();
     assert!(
-        error
-            .to_string()
-            .starts_with("the member \"b\" is written twice"),
+        error.to_string().starts_with("duplicate member \"b\""),
         "{error}"
     );
     // Twice in two objects is no repetition.
@@ -1492,7 +1493,7 @@ fn a_name_written_twice_in_an_object_is_refused() {
     );
     assert_eq!(
         read.as_str()
-            .map(|text| text.starts_with("the member \"m7\"")),
+            .map(|text| text.starts_with("duplicate member \"m7\"")),
         Some(true)
     );
     let members: tree::Map = [("a", 1), ("b", 2), ("a", 3)]
@@ -1549,7 +1550,10 @@ fn the_operations_are_linear_in_the_size_of_the_tree() {
     let error = tree::select(&pdu, "/message/protocolIEs/*/value").unwrap_err();
     assert_eq!(
         (error.kind(), error.reason()),
-        (ErrorKind::Limit, "a path selects 65536 values at most")
+        (
+            ErrorKind::Limit,
+            "expected a path that selects at most 65536 values"
+        )
     );
     // A plain tree of as many members as an object that is read has.
     let members: tree::Map = (0..4096)
@@ -1785,17 +1789,18 @@ fn a_missing_name_is_refused_with_twelve_names_at_most() {
             .to_string()
     };
     assert!(
-        reason(12, "zzzz").ends_with(": it has m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11"),
+        reason(12, "zzzz")
+            .ends_with("expected one of m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11"),
         "{}",
         reason(12, "zzzz")
     );
     assert!(
-        reason(13, "zzzz").ends_with(": it has m0, m1, m2, m3, m4, m5, m6, m7, and 5 more"),
+        reason(13, "zzzz").ends_with("expected one of m0, m1, m2, m3, m4, m5, m6, m7 and 5 more"),
         "{}",
         reason(13, "zzzz")
     );
     assert!(
-        reason(13, "m111").ends_with(": the nearest of its 13 are m11, m1 and m10"),
+        reason(13, "m111").ends_with("expected one of 13, such as m11, m1, m10"),
         "{}",
         reason(13, "m111")
     );
@@ -1997,9 +2002,7 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
     let read = |tree: Value| {
         let error = tree::from_value::<Slice>(&tree).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NoSuchMember);
-        error
-            .reason()
-            .replace("this is not a value of S-NSSAI: ", "")
+        error.reason().replace("invalid S-NSSAI: ", "")
     };
     let slices = tree!({"slices": [{"sst": 1}]});
     let path = tree::select_in(&Slices, &slices, "/slices/0/sts").unwrap_err();
@@ -2007,8 +2010,7 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
     assert_eq!(path.reason(), read(tree!({"sst": 1, "sts": 2})));
     assert_eq!(
         path.reason(),
-        "\"sts\" is not a member that its type has: it has sst, sd, mapped-hplmn-sst, \
-         mapped-hplmn-sd"
+        "unknown member \"sts\", expected one of sst, sd, mapped-hplmn-sst, mapped-hplmn-sd"
     );
     // So does one that `set` cannot add below an entry that it adds.
     let mut edited = slices.clone();
@@ -2016,23 +2018,19 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
     assert_eq!(added.unwrap_err().reason(), path.reason());
     // The plain family knows no type: the members that the value has.
     let plain = tree::select(&slices, "/slices/0/sts").unwrap_err();
-    assert_eq!(
-        plain.reason(),
-        "\"sts\" is not a member of this value: it has sst"
-    );
+    assert_eq!(plain.reason(), "unknown member \"sts\", expected sst");
     assert_eq!(
         tree::select(&tree!({"slices": {}}), "/slices/sst")
             .unwrap_err()
             .reason(),
-        "\"sst\" is not a member of this value: it has none"
+        "unknown member \"sst\", expected none"
     );
 
     // Of many names, the nearest, or the first eight when none is near.
     let timers = tree::from_value::<Timers>(&tree!({"t35122": 1})).unwrap_err();
     assert_eq!(
         timers.reason(),
-        "this is not a value of Timers: \"t35122\" is not a member that its type has: the \
-         nearest of its 13 are t3512, t3412 and t3502"
+        "invalid Timers: unknown member \"t35122\", expected one of 13, such as t3512, t3412, t3502"
     );
     let object = Value::Object(
         TIMERS
@@ -2042,13 +2040,11 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
     );
     assert_eq!(
         tree::select(&object, "/t35122").unwrap_err().reason(),
-        "\"t35122\" is not a member of this value: the nearest of its 13 are t3512, t3412 and \
-         t3502"
+        "unknown member \"t35122\", expected one of 13, such as t3512, t3412, t3502"
     );
     assert_eq!(
         tree::select(&object, "/cause").unwrap_err().reason(),
-        "\"cause\" is not a member of this value: it has t3324, t3346, t3348, t3396, t3402, \
-         t3412, t3412-extended, t3442, and 5 more"
+        "unknown member \"cause\", expected one of t3324, t3346, t3348, t3396, t3402, t3412, t3412-extended, t3442 and 5 more"
     );
 }
 

@@ -18,7 +18,7 @@
 //! Functions that select and edit values by path, and the [`Family`] trait.
 
 use super::forms::{key, same_name};
-use super::members::not_a_member;
+use super::not_a_member;
 use super::path::{AsPath, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
 use super::value::{Map, Value};
 use super::{Error, ErrorKind};
@@ -556,10 +556,7 @@ fn resolve<'a, 'p>(
     if rooted {
         return Ok((root.stands_for, &parts[1..], true));
     } else if root.required {
-        let reason = format!(
-            "{path} is not a path of this tree: it starts with /{}",
-            root.name
-        );
+        let reason = format!("expected a path that starts with /{}", root.name);
         return Err(Error::new(ErrorKind::Path, path.as_str(), reason));
     }
     Ok((&[], parts, false))
@@ -573,10 +570,10 @@ fn no_member<F: Family>(
     path: &str,
 ) -> Error {
     let reason = match family.names(shape) {
-        Some(names) => not_a_member(part, "that its type has", &names),
+        Some(names) => not_a_member(part, &names),
         None => {
             let names: Vec<&str> = members.keys().collect();
-            not_a_member(part, "of this value", &names)
+            not_a_member(part, &names)
         }
     };
     Error::new(ErrorKind::NoSuchMember, path, reason)
@@ -663,16 +660,13 @@ fn plain<'v, F: Family>(
                     next.added(position, family.entry(shape, None));
                 }
             } else {
-                let reason = format!(
-                    "{part:?} is no position in a list: a position is a number as decimal \
-                     writes it, or \"*\" for each entry"
-                );
+                let reason = format!("expected an index or \"*\", found {part:?}");
                 return Err(Error::new(ErrorKind::NotAList, path, reason));
             }
             Ok(())
         }
         Some(_) => {
-            let reason = format!("{part:?} is not a member of this value, which has none");
+            let reason = not_a_member(part, &[]);
             Err(Error::new(ErrorKind::Scalar, path, reason))
         }
     }
@@ -689,7 +683,7 @@ fn advance<'v, F: Family>(
     next.from = place.at.clone();
     match family.step(place, part, next)? {
         Step::Taken if !next.opened.is_empty() && next.edit != Some(Edit::Open) => {
-            let reason = "the family opens a value where the edit is not to open one";
+            let reason = "the family opened a value outside Edit::Open";
             Err(Error::new(ErrorKind::Refused, path, reason))
         }
         Step::Taken => Ok(()),
@@ -697,7 +691,7 @@ fn advance<'v, F: Family>(
         Step::Through(name, shape) => {
             // The family would loop forever.
             if through == MAX_SEGMENTS {
-                let reason = "the segment is taken through more members than a path has segments";
+                let reason = "the family took a segment through too many members";
                 return Err(Error::new(ErrorKind::Refused, path, reason));
             }
             let members = place.value.and_then(Value::as_object);
@@ -730,7 +724,7 @@ fn walk<'v, F: Family>(
         Walked::Open(..) => Err(Error::new(
             ErrorKind::Refused,
             path,
-            "the family opens a value where the edit is not to open one",
+            "the family opened a value outside Edit::Open",
         )),
     }
 }
@@ -787,7 +781,7 @@ fn walk_to_open<'v, F: Family>(
                 Err(error) => refusal = refusal.or(Some(error.located(path))),
             }
             if next.found.len() + next.opened.len() > MAX_SELECTED {
-                let reason = format!("a path selects {MAX_SELECTED} values at most");
+                let reason = format!("expected a path that selects at most {MAX_SELECTED} values");
                 return Err(Error::new(ErrorKind::Limit, path, reason));
             }
         }
@@ -1194,7 +1188,7 @@ fn edit<F: Family>(
         return Err(nothing());
     }
     if places.iter().any(|(keys, ..)| keys.is_empty()) {
-        let reason = "an edit takes a path into the tree, and this is the path of the tree itself";
+        let reason = "expected a path below the root of the tree";
         return Err(Error::new(ErrorKind::Path, path, reason));
     }
     // Last place first, so that earlier indexes stay valid.
@@ -1292,14 +1286,14 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
         for (at, value) in opened.into_iter().rev() {
             let Some(place) = at_mut(tree, &at) else {
                 take_back(tree, undo);
-                let reason = "the family opens a value at a place that the tree does not have";
+                let reason = "the family opened a value that is not in the tree";
                 return Err(Error::new(ErrorKind::Refused, path, reason));
             };
             undo.push(Undo::Was(at, core::mem::replace(place, value)));
         }
     }
     take_back(tree, undo);
-    let reason = format!("a path opens values at {MAX_SEGMENTS} segments at most");
+    let reason = format!("expected a path that opens at most {MAX_SEGMENTS} values in a row");
     Err(Error::new(ErrorKind::Limit, path, reason))
 }
 
@@ -1544,7 +1538,7 @@ fn apply(
         open(holder, last, before, undo);
     }
     let not_a_list = || {
-        let reason = "insert adds to a list, and the path ends at a member";
+        let reason = "expected a path that ends at a place in a list";
         Error::new(ErrorKind::NotAList, path, reason)
     };
     let written = || value.cloned().unwrap_or_default();

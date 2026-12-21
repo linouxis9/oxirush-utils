@@ -57,7 +57,7 @@
 //!
 //! // Errors of the tree become errors of the format
 //! let error = serde_json::from_str::<Tai>(r#"{"plmn":"208-93","tac":"1"}"#).unwrap_err();
-//! assert!(error.to_string().starts_with("this is not a value of TAI: a number from 0 to 16777215"));
+//! assert!(error.to_string().starts_with("invalid TAI: expected a number from 0 to 16777215"));
 //! ```
 
 use super::value::Value;

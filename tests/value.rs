@@ -198,7 +198,7 @@ fn an_object_that_is_read_has_4096_members_at_most() {
     assert!(
         error
             .to_string()
-            .starts_with("an object has 4096 members at most"),
+            .starts_with("expected at most 4096 members"),
         "{error}"
     );
     // In a list, as deep as it is
@@ -206,7 +206,7 @@ fn an_object_that_is_read_has_4096_members_at_most() {
         .parse::<Value>()
         .unwrap_err();
     assert!(
-        error.to_string().starts_with("an object has 4096"),
+        error.to_string().starts_with("expected at most 4096"),
         "{error}"
     );
 }

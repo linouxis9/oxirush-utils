@@ -54,7 +54,7 @@ pub enum ErrorKind {
 /// assert_eq!(error.at(), "/cause/valeu");
 /// assert_eq!(
 ///     error.to_string(),
-///     "\"valeu\" is not a member of this value: it has value, at /cause/valeu"
+///     "unknown member \"valeu\", expected value at /cause/valeu"
 /// );
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,7 +117,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.at.is_empty() {
             true => f.write_str(&self.reason),
-            false => write!(f, "{}, at {}", self.reason, self.at),
+            false => write!(f, "{} at {}", self.reason, self.at),
         }
     }
 }
