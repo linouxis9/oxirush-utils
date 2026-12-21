@@ -15,8 +15,8 @@
    limitations under the License.
 */
 
-use super::forms::{alike, named, nearest, same_name, unhex};
-use super::value::{Map, Value};
+use super::forms::{alike, named, nearest, same_name, unhex, unhex_into};
+use super::value::{Map, Value, same};
 use super::{Error, ErrorKind, escape};
 use alloc::borrow::Cow;
 use alloc::format;
@@ -247,13 +247,43 @@ enum Name {
     Entry(usize),
 }
 
+// The names from the root to the value that is read. The first ones need no
+// allocation.
+#[derive(Debug)]
+struct Names {
+    first: [Name; 8],
+    others: Vec<Name>,
+    count: usize,
+}
+
+impl Names {
+    #[inline]
+    fn push(&mut self, name: Name) {
+        match self.first.get_mut(self.count) {
+            Some(first) => *first = name,
+            None => self.others.push(name),
+        }
+        self.count += 1;
+    }
+
+    #[inline]
+    fn pop(&mut self) {
+        self.others.pop();
+        self.count -= 1;
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Name> {
+        self.first.iter().take(self.count).chain(&self.others)
+    }
+}
+
 /// Reads a value from a tree and records the first error.
 ///
 /// [`Tree::from_tree`] receives one. Every method that reads returns
 /// [`Refused`] if the tree is invalid.
 #[derive(Debug)]
 pub struct Reading {
-    at: Vec<Name>,
+    at: Names,
     // The kind, the place and the reason of the first error.
     refusal: Option<(ErrorKind, String, String)>,
     // Errors must not show the value.
@@ -333,7 +363,7 @@ impl<'v> Read<'v> {
 
     // Returns `None` for `null`, which counts as absent.
     fn value(&self, name: &str) -> Option<&'v Value> {
-        let position = self.names.iter().position(|known| *known == name);
+        let position = self.names.iter().position(|known| same(known, name));
         self.values.as_slice()[position.expect("a member that its type lists")]
             .filter(|value| !value.is_null())
     }
@@ -342,7 +372,11 @@ impl<'v> Read<'v> {
 impl Reading {
     fn new() -> Self {
         Self {
-            at: Vec::new(),
+            at: Names {
+                first: [Name::Entry(0); 8],
+                others: Vec::new(),
+                count: 0,
+            },
             refusal: None,
             secret: false,
         }
@@ -451,7 +485,7 @@ impl Reading {
         let mut next = 0;
         for (written, held) in members {
             // Fast path: the members are in the order of the names.
-            let exact = names[next..].iter().position(|name| *name == written);
+            let exact = names[next..].iter().position(|name| same(name, written));
             let position = exact.map(|position| next + position);
             let Some(position) = position.or_else(|| named(names, written)) else {
                 let why = match self.secret {
@@ -624,30 +658,21 @@ impl Reading {
 
     /// Reads a whole number from `lower` to `upper`.
     pub fn unsigned(&mut self, value: &Value, lower: u64, upper: u64) -> Result<u64, Refused> {
-        let number = self.number(value, lower.into(), upper.into())?;
-        match u64::try_from(number) {
-            Ok(number) if (lower..=upper).contains(&number) => Ok(number),
+        match value.as_u64().or_else(|| value.as_i64()?.try_into().ok()) {
+            Some(number) if (lower..=upper).contains(&number) => Ok(number),
             _ => Err(self.outside(value, lower.into(), upper.into())),
         }
     }
 
     /// Reads a whole number from `lower` to `upper`, which may be negative.
     pub fn signed(&mut self, value: &Value, lower: i64, upper: i64) -> Result<i64, Refused> {
-        let number = self.number(value, lower.into(), upper.into())?;
-        match i64::try_from(number) {
-            Ok(number) if (lower..=upper).contains(&number) => Ok(number),
+        match value.as_i64() {
+            Some(number) if (lower..=upper).contains(&number) => Ok(number),
             _ => Err(self.outside(value, lower.into(), upper.into())),
         }
     }
 
-    fn number(&mut self, value: &Value, lower: i128, upper: i128) -> Result<i128, Refused> {
-        let read = value.as_number().and_then(|number| {
-            let signed = number.as_i64().map(i128::from);
-            signed.or_else(|| number.as_u64().map(i128::from))
-        });
-        read.ok_or_else(|| self.outside(value, lower, upper))
-    }
-
+    #[cold]
     fn outside(&mut self, value: &Value, lower: i128, upper: i128) -> Refused {
         self.mismatch(&format!("a number from {lower} to {upper}"), value)
     }
@@ -662,6 +687,12 @@ impl Reading {
 
     /// Reads exactly `N` hexadecimal octets.
     pub fn octet_array<const N: usize>(&mut self, value: &Value) -> Result<[u8; N], Refused> {
+        let mut octets = [0; N];
+        let text = value.as_str();
+        if text.is_some_and(|text| text.len() == 2 * N && unhex_into(text, &mut octets)) {
+            return Ok(octets);
+        }
+        // The error of a value that is not `N` octets.
         let octets = self.octets_sized(value, N)?;
         Ok(<[u8; N]>::try_from(octets).expect("N octets"))
     }

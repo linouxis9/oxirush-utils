@@ -76,7 +76,7 @@ pub struct Map {
 // Most names of the same length differ in their last letter, so that few of them
 // are compared whole.
 #[inline]
-fn same(known: &str, name: &str) -> bool {
+pub(super) fn same(known: &str, name: &str) -> bool {
     known.len() == name.len() && known.as_bytes().last() == name.as_bytes().last() && known == name
 }
 

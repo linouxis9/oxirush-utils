@@ -47,11 +47,17 @@ pub fn hex(octets: &[u8]) -> String {
 ///
 /// Returns `None` for a prefix, a separator or an odd number of digits.
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
-    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
-    if !rest.is_empty() {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
-    let mut octets = vec![0; pairs.len()];
+    let mut octets = vec![0; text.len() / 2];
+    unhex_into(text, &mut octets).then_some(octets)
+}
+
+// Decodes two digits for each of `octets`. Returns `false` if one is no digit.
+#[inline]
+pub(crate) fn unhex_into(text: &str, octets: &mut [u8]) -> bool {
+    let (pairs, _) = text.as_bytes().as_chunks::<2>();
     // Eight digits at a time, then the last pairs.
     let (eights, _) = text.as_bytes().as_chunks::<8>();
     let (fours, _) = octets.as_chunks_mut::<4>();
@@ -68,7 +74,7 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
         other |= high | low;
         *octet = high << 4 | low & 15;
     }
-    (valid && other & NO_DIGIT == 0).then_some(octets)
+    valid && other & NO_DIGIT == 0
 }
 
 // Greater than any half octet.
