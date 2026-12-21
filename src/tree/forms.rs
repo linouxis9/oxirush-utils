@@ -126,7 +126,11 @@ fn letters(name: &str) -> impl Iterator<Item = u8> + '_ {
 /// assert!(!same_name("pLMNIdentity", "plmn") && !same_name("-", "_"));
 /// ```
 pub fn same_name(a: &str, b: &str) -> bool {
-    letters(a).next().is_some() && letters(a).eq(letters(b))
+    let (mut a, mut b) = (letters(a), letters(b));
+    match (a.next(), b.next()) {
+        (Some(first), Some(other)) => first == other && a.eq(b),
+        _ => false,
+    }
 }
 
 // Compares without case, and treats `-`, `_` and space alike.
