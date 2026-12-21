@@ -15,304 +15,379 @@
    limitations under the License.
 */
 
-//! The checks of a table on a scope of a protocol written here, of one-octet keys: the
-//! IEs that a scope keeps as octets, and the error of a missing mandatory row.
+//! The tables of a small protocol with 1-octet headers and its own type for raw IEs.
 
 #![cfg(feature = "tables")]
+// For the table of 128 rows.
+#![recursion_limit = "512"]
 
-use oxirush_utils::fields::{Copying, MakeOctets, Path};
+use oxirush_utils::fields::{Borrowing, FieldError, MakeOctets, Octets, Path, Rest, U24};
 use oxirush_utils::tables::{
-    self, Checking, Missing, Placed, Placing, Protocol, Raw, Row, Scope, Table, TableFinding,
+    self, Checking, Codec, Deviation, IeFault, Missing, Protocol, Raw, Table, TableFinding,
     WrongMessage,
 };
+use oxirush_utils::{bits, ies, interfaces, layout, messages, table};
 
-/// A protocol of one-octet keys, whose IEs are a key, a length and octets.
-#[derive(Debug)]
-struct Toy;
+/// A protocol whose IEs have 4 bits of type and 4 bits of length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Toy;
 
-/// An IE kept as octets, with the Length that it was written with.
+/// An IE kept as octets, which can have a false length.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ToyRaw {
-    key: u8,
+pub struct ToyRaw<'a> {
+    key: u16,
     length: usize,
-    octets: Vec<u8>,
+    octets: Octets<'a>,
 }
 
-impl Raw for ToyRaw {
-    type Key = u8;
-    type Error = ();
+fn raw(key: u16, length: usize, octets: &[u8]) -> ToyRaw<'static> {
+    ToyRaw {
+        key,
+        length,
+        octets: octets.to_vec().into(),
+    }
+}
 
-    fn key(&self) -> u8 {
+impl oxirush_utils::fields::IntoOwned for ToyRaw<'_> {
+    type Owned = ToyRaw<'static>;
+
+    fn into_owned(self) -> ToyRaw<'static> {
+        ToyRaw {
+            key: self.key,
+            length: self.length,
+            octets: self.octets.into_owned(),
+        }
+    }
+}
+
+impl<'a> Raw<'a> for ToyRaw<'a> {
+    type Key = u16;
+    type Error = ToyError;
+
+    fn new_with<'i, M: MakeOctets<'i, 'a>>(key: u16, content: &'i [u8]) -> Self {
+        Self {
+            key,
+            length: content.len(),
+            octets: M::octets(content),
+        }
+    }
+
+    fn key(&self) -> u16 {
         self.key
-    }
-
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ()> {
-        out.push(self.key);
-        out.push(self.octets.len() as u8);
-        out.extend_from_slice(&self.octets);
-        Ok(())
-    }
-
-    fn encoded_len(&self) -> usize {
-        2 + self.octets.len()
     }
 
     fn content(&self) -> &[u8] {
         &self.octets
     }
+
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), ToyError> {
+        out.push((self.key as u8) << 4 | self.length as u8);
+        out.extend_from_slice(&self.octets);
+        Ok(())
+    }
+
+    fn encoded_len(&self) -> usize {
+        1 + self.octets.len()
+    }
+
+    fn has_true_length(&self) -> bool {
+        self.length == self.octets.len()
+    }
+
+    fn correct_length(&mut self) {
+        self.length = self.octets.len();
+    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ToyPresence {
-    Mandatory,
-    Optional,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToyError {
+    TooLong(u16),
+    Field(FieldError),
 }
 
-impl tables::Presence for ToyPresence {
-    const OPTIONAL: Self = Self::Optional;
-
-    fn is_mandatory(self) -> bool {
-        self == Self::Mandatory
-    }
-
-    fn rank(self) -> u8 {
-        u8::from(self == Self::Optional)
+impl From<FieldError> for ToyError {
+    fn from(error: FieldError) -> Self {
+        Self::Field(error)
     }
 }
 
-/// One interface, which every row is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ToyInterfaces;
-
-impl tables::Interfaces for ToyInterfaces {
-    const NONE: Self = Self;
-
-    fn has(self, _other: Self) -> bool {
-        true
-    }
-
-    fn covers(self, _other: Self) -> bool {
-        true
-    }
-
-    fn union(self, _other: Self) -> Self {
-        Self
-    }
-
-    fn each(self) -> impl Iterator<Item = Self> {
-        core::iter::once(self)
+interfaces! {
+    /// The interfaces.
+    pub struct Interfaces(u8) {
+        /// The first.
+        A,
+        /// The second.
+        B,
+        /// The third.
+        C,
     }
 }
 
 impl Protocol for Toy {
-    type Key = u8;
-    type Raw<'a> = ToyRaw;
-    type Error = ();
-    type Fault = ();
-    type Presence = ToyPresence;
-    type Interfaces = ToyInterfaces;
+    type Key = u16;
+    type Raw<'a> = ToyRaw<'a>;
+    type Error = ToyError;
+    type Interfaces = Interfaces;
 
-    fn ies(octets: &[u8]) -> impl Iterator<Item = Result<(u8, &[u8]), ()>> {
-        octets.chunks(2).map(|ie| Ok((ie[0], &ie[1..])))
+    const HEADER: usize = 1;
+    const ROOT: &'static str = "/toy";
+
+    fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(u16, &'a [u8]), IeFault> {
+        let (&header, rest) = octets.split_first().expect("the octets are not empty");
+        let (ie_type, length) = (u16::from(header >> 4), u16::from(header & 0x0f));
+        let Some((content, rest)) = rest.split_at_checked(length.into()) else {
+            return Err(IeFault::Length {
+                ie_type,
+                length,
+                available: rest.len(),
+            });
+        };
+        *octets = rest;
+        Ok((ie_type, content))
     }
 
-    fn placeable(_key: u8, _content: &[u8]) -> bool {
-        true
-    }
-
-    fn raw<'i, 'o, M: MakeOctets<'i, 'o>>(key: u8, content: &'i [u8]) -> ToyRaw {
-        ToyRaw {
-            key,
-            length: content.len(),
-            octets: content.to_vec(),
+    fn write_header(key: u16, ie: &mut [u8]) -> Result<(), ToyError> {
+        match ie.len() - Self::HEADER {
+            length @ 0..16 => ie[0] = (key as u8) << 4 | length as u8,
+            _ => return Err(ToyError::TooLong(key)),
         }
+        Ok(())
     }
 }
 
 impl Checking for Toy {
-    /// The path, the table and what was found.
-    type Deviation = String;
-    type Context = ();
+    type Deviation = Deviation<u16>;
+    type Context = Interfaces;
 
-    fn interfaces((): ()) -> ToyInterfaces {
-        ToyInterfaces
+    fn context(interfaces: Interfaces) -> Interfaces {
+        interfaces
+    }
+
+    fn interfaces(context: Interfaces) -> Interfaces {
+        context
     }
 
     fn deviation(
         path: &dyn core::fmt::Display,
-        table: &'static Table<Self>,
-        finding: TableFinding<u8>,
-        (): (),
-    ) -> String {
-        format!("{path} of {}: {finding:?}", table.name)
-    }
-
-    fn mandatory(_row: &Row<Self>, (): ()) -> usize {
-        0
-    }
-
-    fn rejected(_table: &'static str, _row: &Row<Self>, _count: usize, (): ()) -> bool {
-        false
-    }
-
-    fn check_row_more(
-        _table: &'static str,
-        _row: &Row<Self>,
-        _count: usize,
-        _path: &Path<'_>,
-        (): (),
-        _found: &mut Vec<String>,
-    ) {
-    }
-
-    fn of_no_row(path: &str, table: &'static Table<Self>, ie: &ToyRaw) -> Option<String> {
-        // Of the even keys alone, which the toy protocol knows of
-        ie.key
-            .is_multiple_of(2)
-            .then(|| format!("{path} of {}: IE {} of no row", table.name, ie.key))
-    }
-
-    fn is_null(ie: &ToyRaw) -> bool {
-        ie.octets.is_empty()
-    }
-
-    fn frames(ie: &ToyRaw) -> bool {
-        ie.length == ie.octets.len()
-    }
-
-    fn clear_length(ie: &mut ToyRaw) {
-        ie.length = ie.octets.len();
-    }
-
-    fn name_of(key: u8, _table: Option<&Table<Self>>) -> String {
-        key.to_string()
-    }
-
-    fn unframed_within(_row: &Row<Self>, _ie: &ToyRaw) -> Option<u8> {
-        None
+        _table: &'static Table<Self>,
+        finding: TableFinding<u16>,
+        _context: Interfaces,
+    ) -> Deviation<u16> {
+        Deviation::new(path, finding)
     }
 }
 
-/// The table of a scope of no rows.
-static EMPTY: Table<Toy> = Table {
-    id: "1-1",
-    name: "Toy Message",
-    code: 1,
-    rows: &[],
-    constructors: ToyInterfaces,
-};
-
-/// A scope of no rows, which keeps every IE as octets.
-#[derive(Debug, Default)]
-struct Bare {
-    raw: Vec<ToyRaw>,
-    order: Vec<Placed<u8>>,
+ies! {
+    protocol: Toy, tree: false;
+    1 "Flags" fixed(1) "2.1" => Flags;
+    2 "Limits" variable "2.2" => Limits;
+    3 "Text" variable "2.3" => Text<'a>;
+    4 "Pair" grouped "Table 2-1" => Pair<'a>;
+    5 "Old" variable "2.4";
 }
 
-impl<'a> Scope<'a> for Bare {
-    type P = Toy;
-    const PRESIZE: bool = false;
-
-    fn table() -> &'static Table<Toy> {
-        &EMPTY
-    }
-
-    fn position(_ie_type: u8) -> Option<usize> {
-        None
-    }
-
-    fn presize(&mut self, _octets: &[u8]) {}
-
-    fn place<'i, M: MakeOctets<'i, 'a>>(&mut self, _ie_type: u8, _body: &'i [u8]) -> Placing {
-        Placing::Unexpected
-    }
-
-    fn emit(&self, _ie_type: u8, _nth: usize, _out: &mut Vec<u8>) -> Result<bool, ()> {
-        Ok(false)
-    }
-
-    fn encoded_len(&self) -> usize {
-        self.raw.iter().map(Raw::encoded_len).sum()
-    }
-
-    fn encode_fields(&self, _out: &mut Vec<u8>) -> Result<(), ()> {
-        Ok(())
-    }
-
-    fn count(&self, _ie_type: u8) -> usize {
-        0
-    }
-
-    fn clear(&mut self, _ie_type: u8) {}
-
-    fn decodes(&self, _ie_type: u8, _octets: &[u8]) -> bool {
-        false
-    }
-
-    fn plain(&self) -> bool {
-        self.order.is_empty()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.raw.is_empty()
-    }
-
-    fn raw(&self) -> &[ToyRaw] {
-        &self.raw
-    }
-
-    fn raw_mut(&mut self) -> &mut Vec<ToyRaw> {
-        &mut self.raw
-    }
-
-    fn order(&self) -> &[Placed<u8>] {
-        &self.order
-    }
-
-    fn order_mut(&mut self) -> &mut Vec<Placed<u8>> {
-        &mut self.order
-    }
-
-    fn reread(&self) -> Option<Self> {
-        let mut octets = Vec::new();
-        tables::encode_scope(self, &mut octets).ok()?;
-        tables::decode_scope::<Copying, _>(&octets).ok()
+bits! {
+    protocol: Toy, tree: false;
+    /// Two flags.
+    pub struct Flags "2.1" octets 1 {
+        first "First": 0 1 1,
+        level "Level": 0 5 3,
     }
 }
 
-/// The IEs that a scope keeps as octets, of no row of its table: each that the protocol
-/// tells by `of_no_row`, which has the table, and each whose Length is not that of its
-/// content, at its path.
+layout! {
+    protocol: Toy, tree: false;
+    /// Optional limits.
+    pub struct Limits "2.2" {
+        flags(u8) { has_up "UP": 1, has_down "DOWN": 2 }
+        up "Uplink": U24 if has_up,
+        down "Downlink": u16 if has_down,
+    }
+
+    /// Any octets.
+    pub struct Text<'a> "2.3" {
+        fields { text "Text": Rest<'a> }
+    }
+}
+
+table! {
+    protocol: Toy, raw: ToyRaw, tree: false;
+    /// A flag and a text.
+    group Pair = 4, "Pair", "Table 2-1" {
+        flags: "Flags" M Flags,
+        text: "Text" C Text<'a> if |pair| pair.flags.as_ref().is_some_and(|flags| flags.first),
+    }
+}
+
+table! {
+    protocol: Toy, raw: ToyRaw, tree: false;
+    /// A message with constructors for each interface.
+    message Request = 1, "Request", "Table 1-1" by [A B] {
+        flags: "Flags" M Flags,
+        pairs: "Pair" M*2 Pair<'a> [A],
+        limits: "Limits" M Limits [B C],
+        text: "Text" O* Text<'a>,
+    }
+}
+
+table! {
+    protocol: Toy, raw: ToyRaw, tree: false;
+    /// A message without rows.
+    message Bare = 2, "Bare", "1.2" {}
+}
+
+struct Message<'a> {
+    body: Body<'a>,
+}
+
+messages! {
+    protocol: Toy, tree: false;
+    1 Request,
+    2 Bare [A],
+}
+
+fn deviations(octets: &[u8], interface: Interfaces) -> Vec<(String, tables::Problem<u16>)> {
+    let body = Body::decode::<Borrowing>(1, octets).unwrap();
+    let found = body.check(interface).into_iter();
+    found.map(|found| (found.path, found.problem)).collect()
+}
+
+/// A message keeps its octets, and its size counts headers of 1 octet.
 #[test]
-fn the_ies_of_no_row_that_a_scope_keeps_are_checked() {
-    let raw = |key, length, octets: &[u8]| ToyRaw {
-        key,
-        length,
-        octets: octets.to_vec(),
+fn a_message_keeps_its_octets() {
+    let octets: &[u8] = &[
+        0x32, b'h', b'i', // Text before the flags
+        0x11, 0x71, // Flags
+        0x43, 0x11, 0x00, 0x30, // Pair: Flags, an empty Text
+        0x51, 9,    // Old: kept as octets
+        0x90, // unknown
+        0x26, 3, 0, 0, 1, 0, 2, // Limits
+    ];
+    let message = Message {
+        body: Body::decode::<Borrowing>(1, octets).unwrap(),
     };
-    let scope = Bare {
-        raw: vec![raw(2, 1, &[7]), raw(3, 1, &[8]), raw(5, 4, &[9])],
-        order: Vec::new(),
+    let request = message.as_request().unwrap();
+    assert_eq!(request.flags().unwrap().level, 7);
+    assert_eq!(request.text[0].text.0.as_ref(), b"hi");
+    assert_eq!(request.limits().unwrap().up, Some(U24(1)));
+    assert_eq!(request.raw, [raw(5, 1, &[9]), raw(9, 0, &[])]);
+    let mut out = Vec::new();
+    message.body.encode(&mut out).unwrap();
+    assert_eq!(out, octets);
+    assert_eq!(message.body.encoded_len(), octets.len());
+    assert_eq!(message.body.clone().into_owned(), message.body);
+}
+
+/// Each interface has a constructor with its mandatory IEs.
+#[test]
+fn a_constructor_takes_the_mandatory_ies_of_its_interface() {
+    let flags = Flags {
+        level: 2,
+        ..Default::default()
     };
-    let mut found = Vec::new();
-    tables::check_scope(&scope, &Path::Root("/toy"), (), &mut found, |_, _, _, _| {});
+    let on_a = Request::new_a(flags.clone(), [Pair::new(flags.clone())]);
+    let on_b = Request::new_b(flags, Limits::default());
+    assert!(on_a.check_on(Interfaces::A).is_empty());
+    assert!(on_b.check_on(Interfaces::B).is_empty());
+    assert!(!on_b.check_on(Interfaces::A).is_empty());
+}
+
+impl Request<'_> {
+    fn check_on(&self, interface: Interfaces) -> Vec<Deviation<u16>> {
+        Body::from(self.clone()).check(interface)
+    }
+}
+
+/// The checks report the rows and the values at their paths.
+#[test]
+fn the_checks_report_rows_and_values() {
+    use tables::Problem::Table as Row;
+    let path = |path: &str| path.to_string();
+    // No Flags, a Pair whose first flag needs a Text, and an unknown IE
+    assert_eq!(
+        deviations(&[0x42, 0x11, 0x01, 0x90], Interfaces::A),
+        [
+            (path("/toy/Flags"), Row(TableFinding::MandatoryMissing(1))),
+            (path("/toy/9"), Row(TableFinding::Unexpected(9))),
+            (
+                path("/toy/Pair/0/Text"),
+                Row(TableFinding::ConditionalMissing(3))
+            ),
+        ]
+    );
+    // Limits are not on interface A, and two octets are too many for Flags
+    let found = deviations(&[0x12, 0x01, 0, 0x42, 0x11, 0x00, 0x21, 0], Interfaces::A);
     assert_eq!(
         found,
         [
-            "/toy/2 of Toy Message: IE 2 of no row",
-            "/toy/5 of Toy Message: InvalidLength(5)",
+            (path("/toy/Flags"), Row(TableFinding::InvalidLength(1))),
+            (path("/toy/Limits"), Row(TableFinding::NotOnInterface(2))),
         ]
     );
-    // A scope that keeps nothing breaks nothing
-    let mut found = Vec::new();
-    tables::check_scope(
-        &Bare::default(),
-        &Path::Root("/toy"),
-        (),
-        &mut found,
-        |_, _, _, _| {},
+}
+
+/// A length that the header has no room for, and one that is past the end.
+#[test]
+fn a_length_that_does_not_fit_is_an_error() {
+    let text = Text {
+        text: Rest(vec![0; 16].into()),
+        ..Default::default()
+    };
+    let request = Request::default().with_text(text);
+    let mut out = Vec::new();
+    assert_eq!(
+        Body::from(request).encode(&mut out),
+        Err(ToyError::TooLong(3))
     );
-    assert!(found.is_empty());
+    assert_eq!(
+        Body::decode::<Borrowing>(1, &[0x32, 0]),
+        Err(IeFault::Length {
+            ie_type: 3,
+            length: 2,
+            available: 1
+        })
+    );
+}
+
+/// The checks report the IEs that a scope keeps as octets, and the false lengths.
+#[test]
+fn the_ies_of_no_row_that_a_scope_keeps_are_checked() {
+    let scope = Bare {
+        raw: vec![raw(5, 1, &[7]), raw(6, 1, &[8]), raw(7, 4, &[9])],
+        order: Vec::new(),
+    };
+    let found = |scope: Bare| -> Vec<String> {
+        let found = Body::from(scope).check(Interfaces::A).into_iter();
+        found
+            .map(|found| format!("{} {:?}", found.path, found.problem))
+            .collect()
+    };
+    assert_eq!(
+        found(scope),
+        [
+            "/toy/7 Table(InvalidLength(7))",
+            "/toy/Old Table(Unexpected(5))",
+            "/toy/6 Table(Unexpected(6))",
+            "/toy/7 Table(Unexpected(7))",
+        ]
+    );
+    assert_eq!(found(Bare::default()), [""; 0]);
+}
+
+/// A value has its own checks, without a message.
+#[test]
+fn a_value_has_its_own_checks() {
+    let value = Limits {
+        has_up: true,
+        ..Default::default()
+    };
+    assert_eq!(value.deviations().len(), 1);
+    assert_eq!(<Text<'_> as tables::IeType>::IE_TYPE, 3);
+    assert_eq!(
+        Interfaces::A | Interfaces::B | Interfaces::C,
+        Interfaces::ALL
+    );
+    assert_eq!(MESSAGE_TYPES[1].interfaces, Interfaces::A);
 }
 
 /// The error of a mandatory row that a scope lacks names the row, the scope and its table:
@@ -371,4 +446,122 @@ fn a_wrong_message_names_both() {
         wrong.to_string(),
         "expected Create Session Response, found an unknown message type"
     );
+}
+
+/// A protocol whose IEs have a type and an instance, with the largest table.
+mod instances {
+    use super::*;
+    use oxirush_utils::tables::{AnyInterface, RawIe};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Wide;
+
+    impl Protocol for Wide {
+        type Key = (u16, u8);
+        type Raw<'a> = RawIe<'a, Self>;
+        type Error = ToyError;
+        type Interfaces = AnyInterface;
+
+        const HEADER: usize = 3;
+        const ROOT: &'static str = "/wide";
+
+        fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<((u16, u8), &'a [u8]), IeFault> {
+            let [ie_type, instance, length, rest @ ..] = *octets else {
+                return Err(IeFault::HeaderCut {
+                    octets: octets.len(),
+                });
+            };
+            let (content, rest) = rest.split_at(usize::from(*length));
+            *octets = rest;
+            Ok(((u16::from(*ie_type), *instance), content))
+        }
+
+        fn write_header(key: (u16, u8), ie: &mut [u8]) -> Result<(), ToyError> {
+            let length = (ie.len() - Self::HEADER) as u8;
+            ie[..3].copy_from_slice(&[key.0 as u8, key.1, length]);
+            Ok(())
+        }
+    }
+
+    impl Checking for Wide {
+        type Deviation = Deviation<(u16, u8)>;
+        type Context = AnyInterface;
+
+        fn context(interfaces: AnyInterface) -> AnyInterface {
+            interfaces
+        }
+
+        fn interfaces(context: AnyInterface) -> AnyInterface {
+            context
+        }
+
+        fn deviation(
+            path: &dyn core::fmt::Display,
+            _table: &'static Table<Self>,
+            finding: TableFinding<(u16, u8)>,
+            _context: AnyInterface,
+        ) -> Deviation<(u16, u8)> {
+            Deviation::new(path, finding)
+        }
+    }
+
+    ies! {
+        protocol: Wide, tree: false;
+        1 "Octet" fixed(1) "1.1" => Octet;
+    }
+
+    bits! {
+        protocol: Wide, tree: false;
+        /// An octet.
+        pub struct Octet "1.1" octets 1 { value "Value": 0 1 8 }
+    }
+
+    macro_rules! wide {
+        ($($field:ident $instance:literal)*) => {
+            table! {
+                protocol: Wide, tree: false;
+                /// A table with as many rows as possible.
+                message Largest = 1, "Largest", "1.2" {
+                    $($field: "Octet" O Octet $instance),*
+                }
+            }
+        };
+    }
+
+    #[rustfmt::skip]
+    wide! {
+        r0 0 r1 1 r2 2 r3 3 r4 4 r5 5 r6 6 r7 7 r8 8 r9 9
+        r10 10 r11 11 r12 12 r13 13 r14 14 r15 15 r16 16 r17 17 r18 18 r19 19
+        r20 20 r21 21 r22 22 r23 23 r24 24 r25 25 r26 26 r27 27 r28 28 r29 29
+        r30 30 r31 31 r32 32 r33 33 r34 34 r35 35 r36 36 r37 37 r38 38 r39 39
+        r40 40 r41 41 r42 42 r43 43 r44 44 r45 45 r46 46 r47 47 r48 48 r49 49
+        r50 50 r51 51 r52 52 r53 53 r54 54 r55 55 r56 56 r57 57 r58 58 r59 59
+        r60 60 r61 61 r62 62 r63 63 r64 64 r65 65 r66 66 r67 67 r68 68 r69 69
+        r70 70 r71 71 r72 72 r73 73 r74 74 r75 75 r76 76 r77 77 r78 78 r79 79
+        r80 80 r81 81 r82 82 r83 83 r84 84 r85 85 r86 86 r87 87 r88 88 r89 89
+        r90 90 r91 91 r92 92 r93 93 r94 94 r95 95 r96 96 r97 97 r98 98 r99 99
+        r100 100 r101 101 r102 102 r103 103 r104 104 r105 105 r106 106 r107 107 r108 108 r109 109
+        r110 110 r111 111 r112 112 r113 113 r114 114 r115 115 r116 116 r117 117 r118 118 r119 119
+        r120 120 r121 121 r122 122 r123 123 r124 124 r125 125 r126 126 r127 127
+    }
+
+    /// Every row has its place, up to the last of `MAX_ROWS`, in any order.
+    #[test]
+    fn a_table_has_up_to_max_rows() {
+        assert_eq!(Largest::table().rows.len(), tables::MAX_ROWS);
+        let ies = |instances: &mut dyn Iterator<Item = u8>| -> Vec<u8> {
+            instances.flat_map(|at| [1, at, 1, at]).collect()
+        };
+        // An unknown instance in the middle, then all rows backwards
+        let octets = ies(&mut (0..64).rev().chain([200]).chain((64..128).rev()));
+        let largest: Largest = tables::decode_scope::<Borrowing, _>(&octets).unwrap();
+        assert_eq!(largest.r127.as_ref().map(|octet| octet.value), Some(127));
+        assert_eq!(largest.raw[0].key, (1, 200));
+        let mut out = Vec::new();
+        tables::encode_scope(&largest, &mut out).unwrap();
+        assert_eq!(out, octets);
+        let mut found = Vec::new();
+        tables::check_scope(&largest, &Path::Root("/wide"), AnyInterface, &mut found);
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
 }

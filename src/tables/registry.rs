@@ -63,9 +63,29 @@ impl<P: Protocol> Clone for IeTypeInfo<P> {
 
 impl<P: Protocol> Copy for IeTypeInfo<P> {}
 
+/// The IE types of a protocol. [`ies!`](crate::ies) implements it.
+pub trait Registry: Protocol {
+    /// Returns the IE types, sorted by number.
+    fn ie_types() -> &'static [IeTypeInfo<Self>];
+}
+
+/// The message types of a protocol. [`messages!`](crate::messages) implements
+/// it.
+pub trait Messages: Protocol {
+    /// Returns the message types.
+    fn message_types() -> &'static [MessageTypeInfo<Self>];
+}
+
+/// Returns an IE type, or `None` if the number is unknown.
+pub(super) fn ie_type_info<P: Registry>(ie_type: u16) -> Option<&'static IeTypeInfo<P>> {
+    let types = P::ie_types();
+    let at = types.binary_search_by_key(&ie_type, |info| info.ie_type);
+    at.ok().map(|at| &types[at])
+}
+
 /// The trees of the IE types. [`ies!`](crate::ies) implements it.
 #[cfg(feature = "tree")]
-pub trait RegistryTree: Protocol {
+pub trait RegistryTree: Registry {
     /// Describes the trees of an IE type, or returns `None` for a grouped IE.
     fn takes_of(ie_type: u16) -> Option<&'static crate::tree::Takes>;
     /// Returns the tree of an encoded value, or `None` if it does not decode.

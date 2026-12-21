@@ -242,7 +242,7 @@ impl<'a> Octets<'a> {
     }
 
     /// Shortens the octets to `length`. Does nothing if they are shorter
-    /// already.
+    /// already. Borrowed octets stay borrowed.
     pub fn truncate(&mut self, length: usize) {
         if self.len() <= length {
             return;
@@ -285,9 +285,9 @@ impl<'a> MakeOctets<'a, 'a> for Borrowing {
 #[derive(Debug, Clone, Copy)]
 pub enum Copying {}
 
-impl<'i> MakeOctets<'i, 'static> for Copying {
+impl<'i, 'o> MakeOctets<'i, 'o> for Copying {
     #[inline]
-    fn octets(octets: &'i [u8]) -> Octets<'static> {
+    fn octets(octets: &'i [u8]) -> Octets<'o> {
         copied(octets)
     }
 }

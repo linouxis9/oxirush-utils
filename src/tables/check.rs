@@ -18,11 +18,16 @@
 //! Checks a scope against its table.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
-use super::{Presence, Protocol, Raw, Row, Scope, Table, kept_positions, value_positions};
-use crate::fields::{Path, Segment};
+use super::registry::ie_type_info;
+use super::{
+    Codec, FieldValues, IeFault, IeType, Key as _, Presence, Protocol, Raw, Registry, Row, Scope,
+    Table, ies, kept_positions, value_positions,
+};
+use crate::fields::{Deviate, Finding, Path, Segment};
 
 /// A problem found in a scope. Each variant has the key of the IE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,30 +54,89 @@ pub enum TableFinding<K> {
     WithRejection(K),
     /// The length of the IE is wrong.
     InvalidLength(K),
+    /// The table has no row for the IE.
+    Unexpected(K),
 }
 
-/// A protocol whose scopes can be checked.
-pub trait Checking: Protocol {
-    /// The error type of the checks.
-    type Deviation;
-    /// The context of a check, such as the interface.
+/// How a protocol reports what is wrong with a scope.
+///
+/// Only the first four items are required. The others adapt the checks to the
+/// specification of a protocol.
+pub trait Checking: Registry {
+    /// What a check reports. Usually [`Deviation`].
+    type Deviation: Deviate + core::fmt::Debug;
+    /// What a check must know about the message, such as its interface.
+    ///
+    /// Usually the [`Interfaces`](Protocol::Interfaces) of the protocol.
     type Context: Copy;
 
+    /// Returns the context of a message on these interfaces.
+    fn context(interfaces: Self::Interfaces) -> Self::Context;
     /// Returns the interfaces of a context.
     fn interfaces(context: Self::Context) -> Self::Interfaces;
-    /// Creates the error for a finding at `path`.
+
+    /// Creates the report of a finding at `path`.
     fn deviation(
-        path: &dyn core::fmt::Display,
+        path: &dyn fmt::Display,
         table: &'static Table<Self>,
         finding: TableFinding<Self::Key>,
         context: Self::Context,
     ) -> Self::Deviation;
+
+    /// Returns the report of an unknown message type, or `None` to accept it.
+    fn unknown_message(message_type: u8) -> Option<Self::Deviation> {
+        let _ = message_type;
+        None
+    }
+
+    /// Returns the report of an IE that has no row in the table, or `None` to
+    /// accept it.
+    ///
+    /// By default, this is [`TableFinding::Unexpected`].
+    fn unexpected(
+        path: &str,
+        table: &'static Table<Self>,
+        ie: &Self::Raw<'_>,
+        context: Self::Context,
+    ) -> Option<Self::Deviation> {
+        let finding = TableFinding::Unexpected(ie.key());
+        Some(Self::deviation(&path, table, finding, context))
+    }
+
+    /// Returns the context of the IEs in a grouped IE with this presence.
+    ///
+    /// By default, this is the context of the grouped IE.
+    #[inline]
+    fn within(context: Self::Context, presence: Presence) -> Self::Context {
+        let _ = presence;
+        context
+    }
+
     /// Returns how many IEs of a row are required.
-    fn mandatory(row: &Row<Self>, context: Self::Context) -> usize;
-    /// Returns `true` if a rejection may not have `count` IEs of this row.
-    fn rejected(table: &'static str, row: &Row<Self>, count: usize, context: Self::Context)
-    -> bool;
-    /// Adds checks of a row that are specific to the protocol.
+    ///
+    /// By default, this is one for each mandatory role on the interface.
+    #[inline]
+    fn mandatory(row: &Row<Self>, context: Self::Context) -> usize {
+        row.on(Self::interfaces(context)).map_or(0, |on| on.needed)
+    }
+
+    /// Returns `true` if the message rejects a request, and may therefore not
+    /// have `count` IEs of this row.
+    ///
+    /// By default, this is `false`.
+    #[inline]
+    fn rejected(
+        table: &'static str,
+        row: &Row<Self>,
+        count: usize,
+        context: Self::Context,
+    ) -> bool {
+        let _ = (table, row, count, context);
+        false
+    }
+
+    /// Adds checks of a row. By default, there are none.
+    #[inline]
     fn check_row_more(
         table: &'static str,
         row: &Row<Self>,
@@ -80,36 +144,117 @@ pub trait Checking: Protocol {
         path: &Path<'_>,
         context: Self::Context,
         found: &mut Vec<Self::Deviation>,
-    );
-    /// Returns the error for an unknown IE, or `None` to accept it.
-    fn of_no_row(
-        path: &str,
-        table: &'static Table<Self>,
-        ie: &Self::Raw<'_>,
-    ) -> Option<Self::Deviation>;
-    /// Returns `true` if the length of the IE is 0.
-    fn is_null(ie: &Self::Raw<'_>) -> bool;
-    /// Returns `true` if the length of the IE matches its content.
-    fn frames(ie: &Self::Raw<'_>) -> bool;
-    /// Corrects the length of the IE.
-    fn clear_length(ie: &mut Self::Raw<'_>);
-    /// Returns the name of an IE in the tree of its scope.
-    fn name_of(key: Self::Key, table: Option<&Table<Self>>) -> String;
-    /// Finds the first IE with a wrong length inside a grouped IE.
+    ) {
+        let _ = (table, row, count, path, context, found);
+    }
+
+    /// Adds checks of a value. `found[from..]` is what its own check found.
     ///
-    /// Returns `None` if `ie` does not belong to `row` or all lengths are
-    /// correct.
-    fn unframed_within(row: &Row<Self>, ie: &Self::Raw<'_>) -> Option<Self::Key>;
+    /// By default, this reports a value with a wrong size as
+    /// [`TableFinding::InvalidLength`].
+    #[inline]
+    fn check_value_more<'a, T: Codec<'a, P = Self> + IeType>(
+        value: &T,
+        table: &'static Table<Self>,
+        row: &'static Row<Self>,
+        path: &Path<'_>,
+        context: Self::Context,
+        found: &mut Vec<Self::Deviation>,
+        from: usize,
+    ) {
+        let _ = from;
+        if T::FIXED.is_some_and(|fixed| value.encoded_len() != usize::from(fixed)) {
+            let finding = TableFinding::InvalidLength(row.ie_type);
+            found.push(Self::deviation(path, table, finding, context));
+        }
+    }
+
+    /// Adds checks of a scope. `found[from..]` is what the others found.
+    ///
+    /// By default, there are none.
+    #[inline]
+    fn check_scope_more<'a, S: Scope<'a, P = Self>>(
+        scope: &S,
+        path: &Path<'_>,
+        context: Self::Context,
+        found: &mut Vec<Self::Deviation>,
+        from: usize,
+    ) {
+        let _ = (scope, path, context, found, from);
+    }
+
+    /// Returns the name of an IE in the tree of its scope, and in a path.
+    ///
+    /// By default, this is the name of its row or of its type. It is the number
+    /// of the type if there is no name, or if a row of another type has a
+    /// similar name.
+    fn ie_name(key: Self::Key, table: Option<&Table<Self>>) -> String {
+        if let Some(row) = table.and_then(|table| table.row_of(key)) {
+            return row.name.into();
+        }
+        let ie_type = key.ie_type();
+        let letters = |name: &'static str| {
+            name.bytes()
+                .filter(u8::is_ascii_alphanumeric)
+                .map(|letter| letter.to_ascii_lowercase())
+        };
+        let mut rows = table.into_iter().flat_map(|table| table.rows);
+        match ie_type_info::<Self>(ie_type).map(|info| info.name) {
+            Some(name) if !rows.any(|row| letters(row.name).eq(letters(name))) => name.into(),
+            _ => ie_type.to_string(),
+        }
+    }
+}
+
+/// What is wrong with a message, for a protocol that needs no report of its
+/// own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deviation<K> {
+    /// The path of the IE or the field, such as `/demo/Name`.
+    pub path: String,
+    /// What is wrong there.
+    pub problem: Problem<K>,
+}
+
+/// What is wrong at the [`path`](Deviation::path) of a [`Deviation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem<K> {
+    /// An IE does not follow the table.
+    Table(TableFinding<K>),
+    /// A value does not follow its clause.
+    Value(Finding),
+}
+
+impl<K> Deviation<K> {
+    /// Creates a deviation from a finding, as
+    /// [`Checking::deviation`] needs it.
+    pub fn new(path: &dyn fmt::Display, finding: TableFinding<K>) -> Self {
+        Self {
+            path: path.to_string(),
+            problem: Problem::Table(finding),
+        }
+    }
+}
+
+impl<K> Deviate for Deviation<K> {
+    fn found(path: &Path<'_>, _clause: Option<&'static str>, finding: Finding) -> Self {
+        Self {
+            path: path.to_string(),
+            problem: Problem::Value(finding),
+        }
+    }
 }
 
 type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
+type Context<'a, S> = <<S as Scope<'a>>::P as Checking>::Context;
+type Found<'a, S> = Vec<<<S as Scope<'a>>::P as Checking>::Deviation>;
 
-/// Returns the presence of a row, which is optional if the interface lacks the
-/// row.
-pub fn presence<P: Checking>(row: &Row<P>, context: P::Context) -> P::Presence {
+/// Returns the presence of a row, which is optional if one of the interfaces
+/// lacks the row.
+pub fn presence<P: Checking>(row: &Row<P>, context: P::Context) -> Presence {
     row.on(P::interfaces(context))
         .and_then(|on| on.presence)
-        .unwrap_or(P::Presence::OPTIONAL)
+        .unwrap_or(Presence::Optional)
 }
 
 /// Checks that a row may have `count` IEs.
@@ -167,26 +312,23 @@ fn row_deviations<P: Checking>(
 
 /// Checks the row at index `at` and each of its values.
 #[inline(always)]
-pub fn check_values<'a, S: Scope<'a>, T>(
+pub fn check_field<'a, 'v, T, F, S>(
     scope: &S,
     at: usize,
-    values: &[T],
+    field: &F,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-    mut check: impl FnMut(
-        &T,
-        &Path<'_>,
-        <S::P as Protocol>::Presence,
-        &mut Vec<<S::P as Checking>::Deviation>,
-    ),
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
 ) where
-    S::P: Checking,
+    T: Codec<'v, P = S::P> + IeType,
+    F: FieldValues<T>,
+    S: Scope<'a>,
 {
+    let values = field.values();
     if values.is_empty() {
         return;
     }
-    let table = S::table();
+    let table = S::TABLE;
     let row = &table.rows[at];
     if !check_row(table, row, values.len(), path, context, found) {
         return;
@@ -196,6 +338,7 @@ pub fn check_values<'a, S: Scope<'a>, T>(
         false => Vec::new(),
         true => value_positions(scope, row),
     };
+    let presence = presence(row, context);
     for (nth, value) in values.iter().enumerate() {
         let nth = match kept {
             false => row.is_list().then_some(nth),
@@ -206,28 +349,22 @@ pub fn check_values<'a, S: Scope<'a>, T>(
             row: row.name,
             nth,
         };
-        check(value, &here, presence(row, context), found);
+        let from = found.len();
+        value.check_in(&here, <S::P as Checking>::within(context, presence), found);
+        value.check_placed(table.id, &here, found);
+        <S::P as Checking>::check_value_more(value, table, row, &here, context, found, from);
     }
 }
 
-/// Checks a scope against its table.
-///
-/// `values` checks the values of the fields.
+/// Checks a scope against its table, and the values of its fields.
 pub fn check_scope<'a, S: Scope<'a>>(
     scope: &S,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-    values: impl FnOnce(
-        &S,
-        &Path<'_>,
-        <S::P as Checking>::Context,
-        &mut Vec<<S::P as Checking>::Deviation>,
-    ),
-) where
-    S::P: Checking,
-{
-    let table = S::table();
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) {
+    let from = found.len();
+    let table = S::TABLE;
     for row in table.rows {
         let needed = <S::P as Checking>::mandatory(row, context);
         if scope.count(row.ie_type) < needed {
@@ -237,7 +374,8 @@ pub fn check_scope<'a, S: Scope<'a>>(
     if !scope.raw().is_empty() {
         raw_deviations(scope, path, context, found);
     }
-    values(scope, path, context, found);
+    scope.check_values(path, context, found);
+    <S::P as Checking>::check_scope_more(scope, path, context, found, from);
 }
 
 #[cold]
@@ -247,19 +385,18 @@ fn mandatory_missing<'a, S: Scope<'a>>(
     row: &Row<S::P>,
     needed: usize,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-) where
-    S::P: Checking,
-{
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) {
     let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.ie_type);
     // `raw_deviations` reports a wrong length.
-    if kept.clone().any(|ie| {
-        !<S::P as Checking>::frames(ie) || <S::P as Checking>::unframed_within(row, ie).is_some()
-    }) {
+    if kept
+        .clone()
+        .any(|ie| !ie.has_true_length() || unframed_within::<S::P>(row, ie).is_some())
+    {
         return;
     }
-    let null = |ie| <S::P as Checking>::is_null(ie);
+    let null = |ie: &<S::P as Protocol>::Raw<'a>| ie.content().is_empty();
     let (nulls, incorrect) = match row.is_list() {
         false => match kept.next() {
             Some(ie) if null(ie) => (1, false),
@@ -283,10 +420,20 @@ fn mandatory_missing<'a, S: Scope<'a>>(
     };
     found.push(<S::P as Checking>::deviation(
         &at,
-        S::table(),
+        S::TABLE,
         finding,
         context,
     ));
+}
+
+// The IE with a wrong length inside a grouped IE: a receiver cannot read the
+// IEs after it.
+fn unframed_within<P: Checking>(row: &Row<P>, ie: &P::Raw<'_>) -> Option<P::Key> {
+    row.content?;
+    ies::<P>(ie.content()).find_map(|ie| match ie.err()? {
+        IeFault::Length { ie_type, .. } => Some(P::Key::of_type(ie_type)),
+        IeFault::HeaderCut { .. } => Some(row.ie_type),
+    })
 }
 
 fn decodes<'a, S: Scope<'a>>(scope: &S, ie: &<S::P as Protocol>::Raw<'a>) -> bool {
@@ -299,26 +446,24 @@ fn decodes<'a, S: Scope<'a>>(scope: &S, ie: &<S::P as Protocol>::Raw<'a>) -> boo
 fn raw_deviations<'a, S: Scope<'a>>(
     scope: &S,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-) where
-    S::P: Checking,
-{
-    let table = S::table();
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) {
+    let table = S::TABLE;
     let raws = scope.raw();
     let positions = kept_positions(scope);
     let mut handled: Vec<Key<'a, S>> = Vec::new();
     for (at, ie) in raws.iter().enumerate() {
         let Some(row) = table.row_of(ie.key()) else {
             let here = kept_path(scope, &positions, at, path);
-            if !<S::P as Checking>::frames(ie) {
+            if !ie.has_true_length() {
                 let finding = TableFinding::InvalidLength(ie.key());
                 found.push(<S::P as Checking>::deviation(
                     &here, table, finding, context,
                 ));
                 continue;
             }
-            if let Some(deviation) = <S::P as Checking>::of_no_row(&here, table, ie) {
+            if let Some(deviation) = <S::P as Checking>::unexpected(&here, table, ie, context) {
                 found.push(deviation);
             }
             continue;
@@ -336,7 +481,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
             nth: positions[at],
         };
         // With a wrong length, a receiver misreads every IE after it.
-        if !<S::P as Checking>::frames(ie) {
+        if !ie.has_true_length() {
             let finding = TableFinding::InvalidLength(row.ie_type);
             found.push(<S::P as Checking>::deviation(
                 &here, table, finding, context,
@@ -347,15 +492,12 @@ fn raw_deviations<'a, S: Scope<'a>>(
         if row.on(<S::P as Checking>::interfaces(context)).is_none() {
             continue;
         }
-        let null = <S::P as Checking>::is_null(ie);
+        let null = ie.content().is_empty();
         let first = match row.is_list() {
             false => alone,
             true => !null && !decodes(scope, ie),
         };
-        if let Some(inner) = first
-            .then(|| <S::P as Checking>::unframed_within(row, ie))
-            .flatten()
-        {
+        if let Some(inner) = first.then(|| unframed_within::<S::P>(row, ie)).flatten() {
             let finding = TableFinding::InvalidLength(inner);
             found.push(<S::P as Checking>::deviation(
                 &here, table, finding, context,
@@ -377,7 +519,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
                 let presence = presence(row, context);
                 match (presence.is_mandatory(), presence.rank()) {
                     (true, _) => TableFinding::MandatoryIncorrect(key),
-                    (false, rank) if rank < <S::P as Protocol>::Presence::OPTIONAL.rank() => {
+                    (false, rank) if rank < Presence::Optional.rank() => {
                         TableFinding::ConditionalIncorrect(key)
                     }
                     _ => TableFinding::Incorrect(key),
@@ -394,18 +536,15 @@ fn raw_deviations<'a, S: Scope<'a>>(
 
 /// Returns the scope as a receiver would decode it.
 ///
-/// Returns `None` if that is the scope itself. IEs with a wrong length are
+/// Returns `None` if [`Scope::is_plain`] is `true`. IEs with a wrong length are
 /// reported in `found` and read with the correct length.
 pub fn as_read<'a, S: Scope<'a> + Clone>(
     scope: &S,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-) -> Option<S>
-where
-    S::P: Checking,
-{
-    if scope.plain() {
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) -> Option<S> {
+    if scope.is_plain() {
         return None;
     }
     if let Some(read) = scope.reread() {
@@ -414,7 +553,7 @@ where
     unframed(scope, path, context, found);
     let mut cleared = scope.clone();
     for ie in cleared.raw_mut() {
-        <S::P as Checking>::clear_length(ie);
+        ie.correct_length();
     }
     Some(cleared.reread().unwrap_or(cleared))
 }
@@ -422,19 +561,17 @@ where
 fn unframed<'a, S: Scope<'a>>(
     scope: &S,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-) where
-    S::P: Checking,
-{
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) {
     let positions = kept_positions(scope);
     for (at, ie) in scope.raw().iter().enumerate() {
-        if !<S::P as Checking>::frames(ie) {
+        if !ie.has_true_length() {
             let here = kept_path(scope, &positions, at, path);
             let finding = TableFinding::InvalidLength(ie.key());
             found.push(<S::P as Checking>::deviation(
                 &here,
-                S::table(),
+                S::TABLE,
                 finding,
                 context,
             ));
@@ -448,11 +585,8 @@ pub fn kept_path<'a, S: Scope<'a>>(
     positions: &[Option<usize>],
     at: usize,
     path: &Path<'_>,
-) -> String
-where
-    S::P: Checking,
-{
-    let (table, raws) = (S::table(), scope.raw());
+) -> String {
+    let (table, raws) = (S::TABLE, scope.raw());
     let ie = &raws[at];
     if let Some(row) = table.row_of(ie.key()) {
         let here = Path::Row {
@@ -462,7 +596,7 @@ where
         };
         return format!("{here}");
     }
-    let name = <S::P as Checking>::name_of(ie.key(), Some(table));
+    let name = <S::P as Checking>::ie_name(ie.key(), Some(table));
     let same = |other: &&<S::P as Protocol>::Raw<'a>| other.key() == ie.key();
     let name = Segment(&name);
     match raws.iter().filter(same).count() {
@@ -479,7 +613,7 @@ pub fn taken<'a, S: Scope<'a> + Clone>(scope: &S, off: u128) -> Option<S> {
         return None;
     }
     let mut taken = scope.clone();
-    let rows = S::table().rows.iter().enumerate();
+    let rows = S::TABLE.rows.iter().enumerate();
     for (_, row) in rows.filter(|(at, _)| off >> at & 1 == 1) {
         taken.clear(row.ie_type);
     }
@@ -496,17 +630,15 @@ pub fn condition_missing<'a, S: Scope<'a>>(
     scope: &S,
     at: usize,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-) where
-    S::P: Checking,
-{
-    let table = S::table();
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) {
+    let table = S::TABLE;
     let row = &table.rows[at];
     let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.ie_type);
     let null = match kept.next() {
         _ if scope.count(row.ie_type) > 0 || !on_each(row, context) => return,
-        Some(ie) if <S::P as Checking>::is_null(ie) => true,
+        Some(ie) if ie.content().is_empty() => true,
         Some(_) => return,
         None => false,
     };
@@ -529,12 +661,10 @@ pub fn condition_absent<'a, S: Scope<'a>>(
     scope: &S,
     at: usize,
     path: &Path<'_>,
-    context: <S::P as Checking>::Context,
-    found: &mut Vec<<S::P as Checking>::Deviation>,
-) where
-    S::P: Checking,
-{
-    let table = S::table();
+    context: Context<'a, S>,
+    found: &mut Found<'a, S>,
+) {
+    let table = S::TABLE;
     let row = &table.rows[at];
     let there =
         scope.count(row.ie_type) > 0 || scope.raw().iter().any(|ie| ie.key() == row.ie_type);

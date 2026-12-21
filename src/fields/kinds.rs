@@ -1555,7 +1555,7 @@ impl<'a> FieldTree<'a> for Fqdn<'a> {
 
 /// A secret after a one-octet length.
 ///
-/// `Debug` prints only its length.
+/// `Debug` prints only its length. The tree does contain the secret.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretLv8<'a>(pub Octets<'a>);
 
@@ -1616,7 +1616,7 @@ impl<'a> FieldTree<'a> for SecretLv8<'a> {
 
 /// A secret up to the end of the IE.
 ///
-/// `Debug` prints only its length.
+/// `Debug` prints only its length. The tree does contain the secret.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretRest<'a>(pub Octets<'a>);
 

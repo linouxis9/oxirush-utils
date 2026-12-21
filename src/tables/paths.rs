@@ -35,68 +35,55 @@ use crate::tree::{
     self, Absent, Edit, ErrorKind, Map, Next, Place, Reading, Refused, Root, Step, Takes, Value,
 };
 
+use super::registry::ie_type_info;
 use super::{
-    Entry, FieldValues, Form, IeTypeInfo, MessageTypeInfo, Placed, Protocol, Raw, RegistryTree,
-    Row, Scope, Table, each_entry, keep_order,
+    Checking, Entry, FieldValues, Form, IeTypeInfo, Key as _, MessageTypeInfo, Messages, Placed,
+    Protocol, Raw, RegistryTree, Row, Scope, Table, each_entry, keep_order,
 };
+use crate::fields::Copying;
 
 type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 
 /// A protocol whose messages have a tree.
-pub trait TreeProtocol: RegistryTree {
-    /// The first segment of a path to an IE, such as `pfcp`.
-    const ROOT: &'static str;
+///
+/// The defaults suit a message with the members `message`, `header` and `ies`.
+pub trait TreeProtocol: RegistryTree + Messages + Checking {
     /// The members of the tree of a message.
-    const MESSAGE_MEMBERS: &'static [&'static str];
+    const MESSAGE_MEMBERS: &'static [&'static str] = &["message", "header", "ies"];
     /// The members of the tree of a header.
-    const HEADER_MEMBERS: &'static [&'static str];
+    const HEADER_MEMBERS: &'static [&'static str] = &[];
     /// Describes the tree of an IE kept as octets.
-    const KEPT: &'static Takes;
-    /// Whether the type alone is the key of an IE.
-    const BY_TYPE: bool = true;
+    const KEPT: &'static Takes = &Takes::Members(None, &[("octets", &Takes::Octets(None))]);
     /// Whether trees keep the original order of the IEs.
     ///
     /// If `false`, trees and the messages read from them use the order of the
     /// table.
     const WIRE_ORDER: bool = false;
-    /// Returns the IE types, sorted by number.
-    fn ie_types() -> &'static [IeTypeInfo<Self>];
-    /// Returns the message types.
-    fn message_types() -> &'static [MessageTypeInfo<Self>];
-    /// Returns the type of the IE with this key.
-    fn ie_type(key: Self::Key) -> u16;
-    /// Returns the key for an IE without a row.
-    fn key_of(ie_type: u16) -> Self::Key;
-    /// Returns `true` if the IE may contain a secret key.
-    ///
-    /// Errors never show the value of such an IE.
-    fn holds_secret(ie_type: u16) -> bool;
-    /// Returns the name of an IE in the tree.
-    fn tree_name(key: Self::Key, table: Option<&Table<Self>>) -> String;
     /// Returns the tree of an IE kept as octets.
-    fn raw_tree(ie: &Self::Raw<'_>) -> Value;
+    ///
+    /// By default, this is `{"octets": ...}`.
+    fn raw_tree(ie: &Self::Raw<'_>) -> Value {
+        tree::alternative("octets", tree::octets(ie.content()))
+    }
     /// Reads an IE kept as octets from its tree.
     fn read_raw<'a>(
         ie_type: u16,
         value: &Value,
         reading: &mut Reading,
-    ) -> Result<Self::Raw<'a>, Refused>;
+    ) -> Result<Self::Raw<'a>, Refused> {
+        let read = reading.members(value, &["octets"])?;
+        let octets = reading.member(&read, "octets", |value, reading| reading.octets(value))?;
+        let key = <Self::Key as super::Key>::of_type(ie_type);
+        Ok(Raw::new_with::<Copying>(key, &octets))
+    }
 }
 
 /// The row and the IE type at a path. See [`row_at`].
 pub type RowAt<P> = Option<(&'static Row<P>, &'static IeTypeInfo<P>)>;
 
-fn info<P: TreeProtocol>(ie_type: u16) -> Option<&'static IeTypeInfo<P>> {
-    let types = P::ie_types();
-    types
-        .binary_search_by_key(&ie_type, |info| info.ie_type)
-        .ok()
-        .map(|at| &types[at])
-}
-
 fn row_of_type<P: TreeProtocol>(table: &Table<P>, ie_type: u16) -> Option<&'static Row<P>> {
     let rows: &'static [Row<P>] = table.rows;
-    rows.iter().find(|row| P::ie_type(row.ie_type) == ie_type)
+    rows.iter().find(|row| row.ie_type.ie_type() == ie_type)
 }
 
 fn is_header_field<P: TreeProtocol>(name: &str) -> bool {
@@ -156,7 +143,7 @@ fn put(members: &mut Map, name: Cow<'static, str>, list: bool, value: Value) {
 ///
 /// Unknown IEs come last.
 pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(scope: &S) -> Value {
-    let table = S::table();
+    let table = S::TABLE;
     let raws = scope.raw();
     let mut members = Map::new();
     for row in table.rows {
@@ -174,7 +161,7 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
     for ie in raws.iter().filter(|ie| table.row_of(ie.key()).is_none()) {
         put(
             &mut members,
-            P::tree_name(ie.key(), Some(table)).into(),
+            P::ie_name(ie.key(), Some(table)).into(),
             false,
             P::raw_tree(ie),
         );
@@ -187,7 +174,7 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
 
 #[cold]
 fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: Map) -> Map {
-    let table = S::table();
+    let table = S::TABLE;
     let raws = scope.raw();
     let mut names: Vec<Cow<'static, str>> = Vec::new();
     let mut kept = 0;
@@ -202,7 +189,7 @@ fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: M
         };
         let name: Cow<'static, str> = match table.row_of(key) {
             Some(row) => row.name.into(),
-            None => P::tree_name(key, Some(table)).into(),
+            None => P::ie_name(key, Some(table)).into(),
         };
         if !names.contains(&name) {
             names.push(name);
@@ -229,7 +216,7 @@ fn is_octets(value: &Value) -> bool {
 }
 
 fn label_of<P: TreeProtocol>(ie_type: u16) -> &'static str {
-    info::<P>(ie_type).map_or("IE", |info| info.name)
+    ie_type_info::<P>(ie_type).map_or("IE", |info| info.name)
 }
 
 /// Adds the full path to an error of [`tree::from_value`].
@@ -254,7 +241,7 @@ pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error
         let name = found.map_or(label.as_str(), |(name, _)| name);
         path.push('/');
         match path.len() == 1 && found.is_some() && tree::same_name(name, "ies") {
-            true => path.push_str(P::ROOT),
+            true => path.push_str(&P::ROOT[1..]),
             false => path.push_str(&tree::escape(name)),
         }
         place = found.map(|(_, held)| held);
@@ -288,7 +275,7 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     let Some(members) = value.as_object() else {
         return Err(reading.mismatch("an object of IEs", value));
     };
-    let table = S::table();
+    let table = S::TABLE;
     let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
     let mut scope = S::default();
     let mut placed: Vec<(usize, Placed<P::Key>)> = Vec::new();
@@ -353,7 +340,7 @@ fn written_ie<'w, P: TreeProtocol>(
 ) -> Result<(Option<usize>, u16), Refused> {
     let at = tree::named(names, written);
     let Some(ie_type) = at
-        .map(|at| P::ie_type(table.rows[at].ie_type))
+        .map(|at| table.rows[at].ie_type.ie_type())
         .or_else(|| type_of_name::<P>(written))
     else {
         return Err(reading.refuse(
@@ -374,7 +361,7 @@ fn written_ie<'w, P: TreeProtocol>(
             }
             rows_written.push((at, written));
         }
-        None if P::BY_TYPE => {
+        None if P::Key::BY_TYPE => {
             if let Some(row) = row_of_type::<P>(table, ie_type) {
                 let why = alloc::format!(
                     "expected the name {}, found the IE type {written:?}",
@@ -402,7 +389,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
         if is_octets(value) || row.is_none() {
             let raw = P::read_raw(ie_type, value, reading)?;
             if row.is_none()
-                && let Some(row) = S::table().rows.iter().find(|row| row.ie_type == raw.key())
+                && let Some(row) = S::TABLE.rows.iter().find(|row| row.ie_type == raw.key())
             {
                 let why = alloc::format!("expected the name {} for an IE of this type", row.name);
                 return Err(reading.refuse(ErrorKind::Value, why));
@@ -554,7 +541,7 @@ fn of_row<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P>
 }
 
 fn of_value<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P> {
-    let Some(info) = info::<P>(P::ie_type(row.ie_type)) else {
+    let Some(info) = ie_type_info::<P>(row.ie_type.ie_type()) else {
         return Of::Nothing;
     };
     match row.content {
@@ -614,7 +601,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
     type Shape = Of<P>;
 
     fn root(&self) -> Root<'_> {
-        Root::new(P::ROOT, &["ies"], false)
+        Root::new(&P::ROOT[1..], &["ies"], false)
     }
 
     // A valid name that is absent selects nothing. An edit creates the rows on
@@ -656,7 +643,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
                     }
                 }
                 if !found {
-                    let name = P::tree_name(P::key_of(ie_type), Some(table));
+                    let name = P::ie_name(P::Key::of_type(ie_type), Some(table));
                     next.absent(&name, Of::Nothing);
                 }
                 Ok(Step::Taken)
@@ -747,7 +734,7 @@ fn no_such_member<P: TreeProtocol>(of: Of<P>, name: &str) -> Option<String> {
         Of::Ies(table) => {
             if let Some(row) = type_of_name::<P>(name)
                 .and_then(|ie_type| row_of_type::<P>(table, ie_type))
-                .filter(|_| P::BY_TYPE)
+                .filter(|_| P::Key::BY_TYPE)
             {
                 return Some(alloc::format!(
                     "expected the name {}, found the IE type {name:?}",
@@ -799,7 +786,10 @@ fn room<P: TreeProtocol>(
         }
         (Value::Object(members), Of::Ies(table)) if lacks(members, segment) => {
             let row = row_named::<P>(table, segment)?;
-            let empty = match (row.is_list(), info::<P>(P::ie_type(row.ie_type))?.form) {
+            let empty = match (
+                row.is_list(),
+                ie_type_info::<P>(row.ie_type.ie_type())?.form,
+            ) {
                 (false, Form::Grouped) => Value::Object(Map::new()),
                 (false, _) => return None,
                 _ => Value::Array(Vec::new()),
@@ -845,7 +835,7 @@ pub fn row_at<P: TreeProtocol>(tree: &Value, path: &str) -> Result<RowAt<P>, tre
         Of::Message(info) => row_of_path::<P>(info.table, &tree::segments(path)?),
         _ => None,
     };
-    Ok(row.and_then(|row| Some((row, info::<P>(P::ie_type(row.ie_type))?))))
+    Ok(row.and_then(|row| Some((row, ie_type_info::<P>(row.ie_type.ie_type())?))))
 }
 
 fn row_of_path<P: TreeProtocol>(
@@ -853,7 +843,7 @@ fn row_of_path<P: TreeProtocol>(
     segments: &[String],
 ) -> Option<&'static Row<P>> {
     let (ies, segments) = segments.split_first()?;
-    if !tree::same_name(ies, P::ROOT) && !tree::same_name(ies, "ies") {
+    if !tree::same_name(ies, &P::ROOT[1..]) && !tree::same_name(ies, "ies") {
         return None;
     }
     let (mut row, mut entry): (Option<&'static Row<P>>, bool) = (None, false);
@@ -885,7 +875,9 @@ fn row_of_path<P: TreeProtocol>(
 ///
 /// The tree does not change if `set` fails.
 ///
-/// - `NoSuchMember`: a name is not valid at its place.
+/// Same as [`tree::select_in`], and:
+///
+/// - `Path`: the path is empty or is that of all IEs.
 /// - `NothingSelected`: the path goes below a value that is absent.
 pub fn set<P: TreeProtocol>(
     tree: &mut Value,

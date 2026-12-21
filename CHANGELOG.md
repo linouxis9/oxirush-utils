@@ -19,8 +19,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `check_nas_octets_tolerant` of `Suci` and `ImsiSuci`: checks a SUCI without
   creating it.
 - `fields::MakeOctets`: lets one decoder either borrow or copy its octets.
-- `bits!` with `over` accepts a type that borrows its octets:
-  `impl Type<'_> (field)`.
+- `bits!` accepts a type that borrows its octets: `impl Type<'_> (field)`.
+- `tables` has the code that each protocol had to write: `Codec`, `IeType`,
+  `Presence`, `RawIe`, `Deviation`, `IeFault` and the macro `interfaces!`. The module
+  has a complete protocol as an example.
 - `tree::Error::type_name()`: the type that was read, such as `S-NSSAI`.
 - `tree::Read::values()`: the members in the order of the names, without a search
   for each one.
@@ -33,11 +35,23 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `Octets::from(slice.to_vec())` to copy.
 - **Breaking:** a repeated IE whose type borrows nothing is a `List`, not a `Vec`.
   Write `[id].into()` instead of `vec![id]`.
+- **Breaking:** `TextLv8::from(text)` and `TextLv16::from(text)` borrow the text. Use
+  `TextLv8::from(text).into_owned()` to copy.
 - **Breaking:** `extra` is an `Extra`, not an `Octets`. Write `Extra::default()` or
   `Extra::from(vec)`.
 - **Breaking:** the traits `Field`, `FieldTree`, `Scope`, `TreeScope` and the
   `Raw` type of `Protocol` have a lifetime. The table below shows each change.
-- **Breaking:** the place of an error of `tree::from_value` is a path: `/slices/0/sst`,
+- **Breaking:** the macros of `tables`, `layout!` and `bits!` start with
+  `protocol: Type, tree: true;`, not with the modules of your crate. The traits
+  `Protocol`, `Checking` and `TreeProtocol` have defaults for most items.
+- **Breaking:** `tree: ...` decides whether a macro writes trees. A macro no longer
+  reads the feature `tree` of your crate, which gave a warning and no trees.
+- **Breaking:** `Finding::Rule` has other texts: "value too large for its bits", "too
+  many octets for the length field" and "too many values for the count field".
+- **Breaking:** `Imei::from_nas_octets_tolerant` is gone. It accepted the same octets
+  as `from_nas_octets`.
+- `over [...]` is optional in `bits!`. Without it, there is no `FIELDS`.
+ `tree::from_value` is a path: `/slices/0/sst`,
   not `slices/0/sst`. You can pass it to `tree::select`.
 - **Breaking:** `tree::Error::reason()` no longer starts with the name of the type.
   Use `type_name()`, or `to_string()` for the whole message.
@@ -49,6 +63,11 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Fixed
 
+- The size of a scope (`encoded_len`) counted 4 octets for each IE header. It now
+  counts the header of the protocol.
+- A table can have 128 rows. The limit was 127.
+- `OutOfRange::check` with a width of 32 or more, and `Imsi::plmn` with a large number
+  of digits, panicked in a debug build.
 - An error could show a secret that was read as a tree: as the name of a member, or
   where a value of `layout!` with a secret field had the wrong form. An error of a
   secret now gives only the type of the value, such as `found a string`.
@@ -70,21 +89,31 @@ If you write a protocol with the macros:
 
 | 0.5 | 0.6 |
 |-----|-----|
-| `[crate::ie::Codec, ...]` in `bits!` and `layout!` | `[crate::ie::Codec<'a>, ...]` |
+| `[crate::ie::Codec, ...]` in `bits!` and `layout!` | `protocol: Pfcp, tree: true;` |
+| `{proto: Pfcp, table: table, ...}` in `table!`, `ies!` and `messages!` | `protocol: Pfcp, tree: true;` |
+| A feature `tree` in your crate, read by the macros | `tree: "tree"` |
+| `ctors: ...` in `table!` | Nothing: the macro writes the constructors of `by [...]` |
+| `Interfaces` written by hand | `interfaces! { pub struct Interfaces(u8) { SXA, SXB } }` |
 | `pub struct SdfFilter "8.2.5" { ... TextLv16 if fd }` in `layout!` | `pub struct SdfFilter<'a> "8.2.5" { ... TextLv16<'a> if fd }` |
 | `O NetworkInstance [N4]` in `table!` | `O NetworkInstance<'a> [N4]` |
 | `=> CreatePdr;` in `ies!` | `=> CreatePdr<'a>;` |
 | `reads_itself!(crate::values::Imsi)` | `reads_itself!(Imsi<'a>)`, with `Imsi` imported |
 | A value type of your own in `table!` or `layout!` | Add `impl IntoOwned for X<'_>`, or `owned_as_itself!(X)` if it borrows nothing |
-| The `Message` type of the protocol | `Message<'a>`, with an alias `OwnedMessage` if you want one |
+| The `Message` and `Body` types of the protocol | `Message<'a>` and `Body<'a>`. `messages!` writes the alias `OwnedBody` |
 
 If you implement the traits yourself:
 
 | 0.5 | 0.6 |
 |-----|-----|
-| `impl Codec for X { fn decode(octets: &[u8]) }` | `impl<'a> Codec<'a> for X<'a> { fn decode_with<'i, M: MakeOctets<'i, 'a>>(octets: &'i [u8]) }`. Create octets with `M::octets(slice)` |
+| Your own `Codec` trait | `impl<'a> tables::Codec<'a> for X<'a>`, with `type P = Pfcp;`. Create octets with `M::octets(slice)` in `decode_with` |
+| `impl Rules for X` | The methods `check` and `check_placed` of `Codec` |
 | `impl Field for X { fn read(octets: &mut &[u8]) -> Option<Self> }` | `impl<'a> Field<'a> for X { fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> }`. Read inner fields with `read_with::<M>` |
-| `type Raw = RawIe;`, `fn raw(key, content: &[u8]) -> RawIe` | `type Raw<'a> = RawIe<'a>;`, `fn raw<'i, 'o, M: MakeOctets<'i, 'o>>(key, content: &'i [u8]) -> RawIe<'o>` |
+| `type Raw = RawIe;`, `fn raw(key, content: &[u8]) -> RawIe` | `type Raw<'a> = RawIe<'a>;`, with `impl<'a> tables::Raw<'a> for RawIe<'a>`, or `tables::RawIe<'a, Pfcp>` |
+| `Protocol::ies(octets)` | `Protocol::next_ie(&mut octets)`, `HEADER` and `write_header` |
+| `Presence`, `Fault` and `Body` as types of the protocol | `tables::Presence` and `tables::IeFault` |
+| `check_scope(scope, path, context, found, more)` | `Checking::check_value_more` instead of `more` |
+| `Checking::of_no_row`, `name_of`, `is_null`, `frames`, `clear_length` | `Checking::unexpected`, `Checking::ie_name`, and `has_true_length` and `correct_length` of `Raw` |
+| `Scope::table()`, `Scope::plain()` | `Scope::TABLE`, `Scope::is_plain()` |
 | `fn decode_push(list: &mut Vec<Self>, octets: &[u8]) -> bool` | `fn decode_push<'i, M: MakeOctets<'i, 'a>>(list: &mut impl Entries<Self>, octets: &'i [u8]) -> bool` |
 | `tables::decode_scope(octets)` | `decode_scope::<Borrowing, _>(octets)`, or `Copying` for a scope that borrows nothing |
 | `tables::decode_scope_into(&mut scope, octets)` | `decode_scope_sized::<M, _>(&mut scope, octets, false)` |

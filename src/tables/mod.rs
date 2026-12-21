@@ -15,25 +15,230 @@
    limitations under the License.
 */
 
-//! Tools for writing the codec of a TLV protocol from its tables of IEs.
+//! Macros that write the codec of a TLV protocol from its tables of IEs.
 //!
 //! You describe each message and grouped IE as a table: which IEs it has,
-//! whether they are mandatory, and how often they may repeat. The macros write
-//! the structs, the codec, the checks and the trees:
+//! whether they are mandatory, and how often they can repeat. The macros write
+//! the structs, the codec, the checks and the trees.
 //!
-//! - [`ies!`](crate::ies) lists the IE types.
-//! - [`table!`](crate::table) writes a message or a grouped IE.
-//! - [`messages!`](crate::messages) lists the message types.
+//! | Macro | Writes |
+//! |-------|--------|
+//! | [`ies!`](crate::ies) | The list of IE types |
+//! | [`layout!`](crate::layout), [`bits!`](crate::bits) | The value of an IE |
+//! | [`table!`](crate::table) | A message or a grouped IE |
+//! | [`messages!`](crate::messages) | The list of messages |
+//! | [`interfaces!`](crate::interfaces) | The interfaces, if the tables depend on them |
 //!
-//! A protocol crate implements [`Protocol`] and calls the macros. The macros
-//! refer to modules of that crate, so read
-//! [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) for a complete
-//! example.
+//! You implement [`Protocol`] and [`Checking`] for a type of your own. A
+//! *scope* is a message or a grouped IE: something that contains IEs.
 //!
-//! A *scope* is a message or a grouped IE: something that contains IEs.
+//! # A complete protocol
+//!
+//! ```toml
+//! [dependencies]
+//! oxirush-utils = { version = "0.6", features = ["tables", "tree"] }
+//! ```
+//!
+#![cfg_attr(feature = "tree", doc = "```")]
+#![cfg_attr(not(feature = "tree"), doc = "```ignore")]
+//! use std::fmt;
+//!
+//! use oxirush_utils::fields::{Borrowing, FieldError, Rest, TextLv8};
+//! use oxirush_utils::tables::{
+//!     self, AnyInterface, Checking, Deviation, IeFault, Protocol, RawIe, Table, TableFinding,
+//! };
+//! use oxirush_utils::tree::Value;
+//! use oxirush_utils::{bits, ies, layout, messages, table, tree};
+//!
+//! /// The protocol. An IE has a type of 1 octet and a length of 1 octet.
+//! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+//! pub struct Demo;
+//!
+//! /// The error of encoding.
+//! #[derive(Debug, PartialEq, Eq)]
+//! pub enum Error {
+//!     /// An IE is too long for its header.
+//!     TooLong { ie_type: u16 },
+//!     /// A field of a value is invalid.
+//!     Field(FieldError),
+//! }
+//!
+//! impl From<FieldError> for Error {
+//!     fn from(error: FieldError) -> Self {
+//!         Self::Field(error)
+//!     }
+//! }
+//!
+//! // 1. How an IE looks on the wire.
+//! impl Protocol for Demo {
+//!     type Key = u16;
+//!     type Raw<'a> = RawIe<'a, Self>;
+//!     type Error = Error;
+//!     type Interfaces = AnyInterface;
+//!
+//!     const HEADER: usize = 2;
+//!     const ROOT: &'static str = "/demo";
+//!
+//!     fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(u16, &'a [u8]), IeFault> {
+//!         let [ie_type, length, rest @ ..] = *octets else {
+//!             return Err(IeFault::HeaderCut { octets: octets.len() });
+//!         };
+//!         let (ie_type, length) = (u16::from(*ie_type), u16::from(*length));
+//!         let Some((content, rest)) = rest.split_at_checked(length.into()) else {
+//!             return Err(IeFault::Length { ie_type, length, available: rest.len() });
+//!         };
+//!         *octets = rest;
+//!         Ok((ie_type, content))
+//!     }
+//!
+//!     fn write_header(ie_type: u16, ie: &mut [u8]) -> Result<(), Error> {
+//!         let length = ie.len() - Self::HEADER;
+//!         ie[0] = ie_type as u8;
+//!         ie[1] = u8::try_from(length).map_err(|_| Error::TooLong { ie_type })?;
+//!         Ok(())
+//!     }
+//! }
+//!
+//! // 2. How a check reports what is wrong.
+//! impl Checking for Demo {
+//!     type Deviation = Deviation<u16>;
+//!     type Context = AnyInterface;
+//!
+//!     fn context(interfaces: AnyInterface) -> AnyInterface {
+//!         interfaces
+//!     }
+//!
+//!     fn interfaces(context: AnyInterface) -> AnyInterface {
+//!         context
+//!     }
+//!
+//!     fn deviation(
+//!         path: &dyn fmt::Display,
+//!         _table: &'static Table<Self>,
+//!         finding: TableFinding<u16>,
+//!         _context: AnyInterface,
+//!     ) -> Deviation<u16> {
+//!         Deviation::new(path, finding)
+//!     }
+//! }
+//!
+//! // 3. The IE types.
+//! ies! {
+//!     protocol: Demo, tree: true;
+//!     1 "Name" variable "Clause 7.1" => Name<'a>;
+//!     2 "Priority" fixed(1) "Clause 7.2" => Priority;
+//!     3 "Flow" grouped "Table 7.3" => Flow<'a>;
+//! }
+//!
+//! layout! {
+//!     protocol: Demo, tree: true;
+//!     /// The name of a client.
+//!     pub struct Name<'a> "Clause 7.1" {
+//!         fields { name "Name": TextLv8<'a>, comment "Comment": Rest<'a> }
+//!     }
+//! }
+//!
+//! bits! {
+//!     protocol: Demo, tree: true;
+//!     /// The priority of a flow.
+//!     pub struct Priority "Clause 7.2" octets 1 {
+//!         level "Level": 0 1 4,
+//!         urgent "Urgent": 0 8 1,
+//!     }
+//! }
+//!
+//! // 4. The tables.
+//! table! {
+//!     protocol: Demo, tree: true;
+//!     /// A flow.
+//!     group Flow = 3, "Flow", "Table 7.3" {
+//!         priority: "Priority" M Priority,
+//!         name: "Name" C Name<'a>
+//!             if |flow| flow.priority.as_ref().is_some_and(|priority| priority.urgent),
+//!     }
+//! }
+//!
+//! table! {
+//!     protocol: Demo, tree: true;
+//!     /// Asks for flows.
+//!     message FlowRequest = 1, "Flow Request", "Table 6.1" {
+//!         name: "Name" M Name<'a>,
+//!         flows: "Flow" O*8 Flow<'a>,
+//!     }
+//! }
+//!
+//! // 5. A message: the header and the IEs.
+//! pub struct Message<'a> {
+//!     pub sequence: u8,
+//!     pub body: Body<'a>,
+//! }
+//!
+//! messages! {
+//!     protocol: Demo, tree: true;
+//!     1 FlowRequest,
+//! }
+//!
+//! impl<'a> Message<'a> {
+//!     pub fn decode(octets: &'a [u8]) -> Result<Self, IeFault> {
+//!         let [message_type, sequence, ies @ ..] = octets else {
+//!             return Err(IeFault::HeaderCut { octets: octets.len() });
+//!         };
+//!         let body = Body::decode::<Borrowing>(*message_type, ies)?;
+//!         Ok(Self { sequence: *sequence, body })
+//!     }
+//!
+//!     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+//!         let mut octets = Vec::with_capacity(2 + self.body.encoded_len());
+//!         octets.extend([self.body.message_type(), self.sequence]);
+//!         self.body.encode(&mut octets)?;
+//!         Ok(octets)
+//!     }
+//!
+//!     pub fn check(&self) -> Vec<Deviation<u16>> {
+//!         self.body.check(AnyInterface)
+//!     }
+//!
+//!     pub fn to_tree(&self) -> Value {
+//!         tree!({
+//!             "message": self.body.name(),
+//!             "header": {"sequence": self.sequence},
+//!             "ies": self.body.ies_tree(),
+//!         })
+//!     }
+//! }
+//!
+//! impl tables::TreeProtocol for Demo {}
+//!
+//! // Name "ue", and a flow with urgent priority but no name.
+//! let octets = [1, 42, 1, 3, 2, b'u', b'e', 3, 3, 2, 1, 0x83];
+//! let message = Message::decode(&octets).unwrap();
+//! let request = message.as_flow_request().unwrap();
+//! assert_eq!(request.name().unwrap().name.0.as_ref(), b"ue");
+//! assert_eq!(request.flows[0].priority().unwrap().level, 3);
+//! assert_eq!(message.encode().unwrap(), octets);
+//!
+//! let found = message.check();
+//! assert_eq!(found[0].path, "/demo/Flow/0/Name");
+//! assert_eq!(found[0].problem, tables::Problem::Table(TableFinding::ConditionalMissing(1)));
+//!
+//! let mut tree = message.to_tree();
+//! let level = tables::select::<Demo>(&tree, "/demo/Flow/0/Priority/Level").unwrap();
+//! assert_eq!(level, [&tree!(3)]);
+//! ```
+//!
+//! [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) is a large
+//! protocol written this way.
+//!
+//! # Without trees
+//!
+//! Write `tree: false`, leave out `TreeProtocol`, and turn off the feature
+//! `tree`. If your crate has a feature for its trees, write the name of that
+//! feature, such as `tree: "json"`.
 
 use alloc::vec::Vec;
 use core::fmt::Debug;
+
+use crate::fields::Path;
 
 mod check;
 mod macros;
@@ -48,70 +253,463 @@ pub use paths::{
 };
 
 pub use check::{
-    Checking, TableFinding, as_read, check_row, check_scope, check_values, condition_absent,
-    condition_missing, kept_path, presence, taken,
+    Checking, Deviation, Problem, TableFinding, as_read, check_field, check_row, check_scope,
+    condition_absent, condition_missing, kept_path, presence, taken,
 };
 #[cfg(feature = "tree")]
 pub use registry::RegistryTree;
-pub use registry::{Form, IeTypeInfo, MessageTypeInfo};
+pub use registry::{Form, IeTypeInfo, MessageTypeInfo, Messages, Registry};
 
-/// A TLV protocol.
+/// The framing of a protocol, and the types that its tables use.
+///
+/// See the [module](self) for a complete protocol.
 pub trait Protocol: Debug + Sized + 'static {
-    /// Identifies an IE in its scope: its type, or its type and instance.
-    type Key: Copy + Eq + Debug;
-    /// An IE kept as octets.
-    type Raw<'a>: Raw<Key = Self::Key, Error = Self::Error>;
+    /// `u16`, or `(u16, u8)` if IEs have a type and an instance.
+    type Key: Key;
+    /// An IE kept as octets. Usually [`RawIe`].
+    type Raw<'a>: Raw<'a, Key = Self::Key, Error = Self::Error>;
     /// The error of encoding.
-    type Error;
-    /// The error of an IE whose length is wrong.
-    type Fault;
-    /// The type for "mandatory", "optional" and so on.
-    type Presence: Presence;
-    /// An interface, or a set of interfaces.
+    type Error: From<crate::fields::FieldError> + Debug;
+    /// A set written by [`interfaces!`](crate::interfaces), or
+    /// [`AnyInterface`].
     type Interfaces: Interfaces;
 
-    /// Splits octets into IEs. Stops after the first IE whose length is wrong.
-    fn ies(octets: &[u8]) -> impl Iterator<Item = Result<(Self::Key, &[u8]), Self::Fault>>;
-    /// Returns `false` if an IE must be kept as octets, whatever its row.
-    fn placeable(key: Self::Key, content: &[u8]) -> bool;
-    /// Creates an IE kept as octets.
-    fn raw<'i, 'o, M: crate::fields::MakeOctets<'i, 'o>>(
-        key: Self::Key,
-        content: &'i [u8],
-    ) -> Self::Raw<'o>;
+    /// The size of the header of an IE, in octets.
+    const HEADER: usize;
+    /// The path of the IEs of a message, such as `/pfcp`.
+    const ROOT: &'static str;
+
+    /// Splits the first IE off `octets`, which are not empty, and returns its
+    /// key and its content.
+    ///
+    /// # Errors
+    ///
+    /// `octets` do not contain the whole IE.
+    fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(Self::Key, &'a [u8]), IeFault>;
+
+    /// Fills in the header of an IE.
+    ///
+    /// `ie` is the whole IE. Its first [`HEADER`](Self::HEADER) octets are 0.
+    ///
+    /// # Errors
+    ///
+    /// The header has no room for the key or the length.
+    fn write_header(key: Self::Key, ie: &mut [u8]) -> Result<(), Self::Error>;
+
+    /// Returns `false` if an IE must be kept as octets, even if its scope has a
+    /// row for it.
+    ///
+    /// By default, this is an empty IE.
+    #[inline]
+    fn placeable(key: Self::Key, content: &[u8]) -> bool {
+        let _ = key;
+        !content.is_empty()
+    }
+
+    /// Returns `true` if IEs of this type may contain a secret, such as a key.
+    ///
+    /// Errors and `Debug` do not show their content. By default, no IE does.
+    fn holds_secret(ie_type: u16) -> bool {
+        let _ = ie_type;
+        false
+    }
 }
+
+/// Identifies an IE in its scope.
+///
+/// This is `u16` for a type, and `(u16, u8)` for a type and an instance.
+pub trait Key: Copy + Eq + Debug + 'static {
+    /// Whether the type alone identifies an IE.
+    const BY_TYPE: bool;
+    /// Returns the type of the IE.
+    fn ie_type(self) -> u16;
+    /// Returns the key of a type, with instance 0.
+    fn of_type(ie_type: u16) -> Self;
+}
+
+impl Key for u16 {
+    const BY_TYPE: bool = true;
+    #[inline]
+    fn ie_type(self) -> u16 {
+        self
+    }
+    #[inline]
+    fn of_type(ie_type: u16) -> Self {
+        ie_type
+    }
+}
+
+impl Key for (u16, u8) {
+    const BY_TYPE: bool = false;
+    #[inline]
+    fn ie_type(self) -> u16 {
+        self.0
+    }
+    #[inline]
+    fn of_type(ie_type: u16) -> Self {
+        (ie_type, 0)
+    }
+}
+
+/// Returns the IEs in `octets`. Stops after the first error.
+#[inline]
+pub fn ies<P: Protocol>(octets: &[u8]) -> impl Iterator<Item = Result<(P::Key, &[u8]), IeFault>> {
+    let mut rest = octets;
+    core::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let ie = P::next_ie(&mut rest);
+        if ie.is_err() {
+            rest = &[];
+        }
+        Some(ie)
+    })
+}
+
+/// Writes an IE: `content` writes what follows the header.
+///
+/// # Errors
+///
+/// The errors of `content` and of [`Protocol::write_header`].
+#[inline]
+pub fn write_ie<P: Protocol>(
+    key: P::Key,
+    out: &mut Vec<u8>,
+    content: impl FnOnce(&mut Vec<u8>) -> Result<(), P::Error>,
+) -> Result<(), P::Error> {
+    let start = out.len();
+    out.resize(start + P::HEADER, 0);
+    content(out)?;
+    P::write_header(key, &mut out[start..])
+}
+
+/// The error of octets that are not a list of IEs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IeFault {
+    /// Too few octets are left for the header of an IE.
+    HeaderCut {
+        /// The number of octets left.
+        octets: usize,
+    },
+    /// An IE is longer than the octets left.
+    Length {
+        /// The type of the IE.
+        ie_type: u16,
+        /// The length in its header.
+        length: u16,
+        /// The number of octets after its header.
+        available: usize,
+    },
+}
+
+impl core::fmt::Display for IeFault {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::HeaderCut { octets } => {
+                write!(f, "invalid IE header: only {octets} octets left")
+            }
+            Self::Length {
+                ie_type,
+                length,
+                available,
+            } => write!(
+                f,
+                "invalid length of IE type {ie_type}: expected at most {available}, found {length}"
+            ),
+        }
+    }
+}
+
+impl core::error::Error for IeFault {}
 
 /// An IE kept as octets, because its scope does not know it or cannot decode
 /// it.
-pub trait Raw {
+///
+/// Use [`RawIe`], unless your protocol must keep more than the key and the
+/// content.
+pub trait Raw<'a>: Sized {
     /// The key of the IE.
     type Key;
     /// The error of encoding.
     type Error;
+    /// Creates the IE. `M` chooses whether it borrows the content.
+    fn new_with<'i, M: crate::fields::MakeOctets<'i, 'a>>(
+        key: Self::Key,
+        content: &'i [u8],
+    ) -> Self;
     /// Returns the key.
     fn key(&self) -> Self::Key;
+    /// Returns the content without the header.
+    fn content(&self) -> &[u8];
     /// Writes the IE with its header.
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), Self::Error>;
     /// Returns the size with the header.
     fn encoded_len(&self) -> usize;
-    /// Returns the content without the header.
-    fn content(&self) -> &[u8];
+    /// Returns `false` if the IE has a wrong length on purpose, for a test.
+    #[inline]
+    fn has_true_length(&self) -> bool {
+        true
+    }
+    /// Corrects a wrong length.
+    #[inline]
+    fn correct_length(&mut self) {}
+}
+
+/// An IE kept as octets, because its scope does not know it or cannot decode
+/// it.
+///
+/// `Debug` hides the content of an IE that
+/// [may contain a secret](Protocol::holds_secret).
+pub struct RawIe<'a, P: Protocol> {
+    /// The key of the IE.
+    pub key: P::Key,
+    /// The content without the header.
+    pub octets: crate::fields::Octets<'a>,
+}
+
+impl<P: Protocol> Clone for RawIe<'_, P> {
+    fn clone(&self) -> Self {
+        Self {
+            key: self.key,
+            octets: self.octets.clone(),
+        }
+    }
+}
+
+impl<P: Protocol> PartialEq for RawIe<'_, P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.octets == other.octets
+    }
+}
+
+impl<P: Protocol> Eq for RawIe<'_, P> {}
+
+impl<P: Protocol> Debug for RawIe<'_, P> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut debug = f.debug_struct("RawIe");
+        debug.field("key", &self.key);
+        match P::holds_secret(self.key.ie_type()) {
+            true => debug.field("octets", &format_args!("{} octets", self.octets.len())),
+            false => debug.field("octets", &self.octets),
+        };
+        debug.finish()
+    }
+}
+
+impl<P: Protocol> crate::fields::IntoOwned for RawIe<'_, P> {
+    type Owned = RawIe<'static, P>;
+    fn into_owned(self) -> RawIe<'static, P> {
+        RawIe {
+            key: self.key,
+            octets: self.octets.into_owned(),
+        }
+    }
+}
+
+impl<'a, P: Protocol> Raw<'a> for RawIe<'a, P> {
+    type Key = P::Key;
+    type Error = P::Error;
+    fn new_with<'i, M: crate::fields::MakeOctets<'i, 'a>>(key: P::Key, content: &'i [u8]) -> Self {
+        Self {
+            key,
+            octets: M::octets(content),
+        }
+    }
+    fn key(&self) -> P::Key {
+        self.key
+    }
+    fn content(&self) -> &[u8] {
+        &self.octets
+    }
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), P::Error> {
+        write_ie::<P>(self.key, out, |out| {
+            out.extend_from_slice(&self.octets);
+            Ok(())
+        })
+    }
+    fn encoded_len(&self) -> usize {
+        P::HEADER + self.octets.len()
+    }
+}
+
+/// The original order of the IEs of a scope. Empty if it is that of the table.
+pub type Order<P> = Vec<Placed<<P as Protocol>::Key>>;
+
+/// What [`ies!`](crate::ies) writes for the type of a value: its IE type.
+pub trait IeType {
+    /// The number of the IE type.
+    const IE_TYPE: u16;
+    /// The name of the IE type.
+    const TYPE_NAME: &'static str;
+    /// The size in octets, if the specification fixes it.
+    const FIXED: Option<u16> = None;
+}
+
+/// The value of an IE: how it is decoded, encoded and checked.
+///
+/// [`layout!`](crate::layout) and [`bits!`](crate::bits) implement it for a
+/// value, and [`table!`](crate::table) for a grouped IE. Implement it yourself
+/// for a value that they cannot describe.
+pub trait Codec<'a>: Sized {
+    /// The protocol.
+    type P: Checking;
+
+    /// The names of the fields.
+    const FIELDS: &'static [&'static str] = &[];
+    /// The names of the members that the tree of a value can have.
+    const MEMBERS: &'static [&'static str] = &[];
+    /// Describes the tree of a value. By default, this is hexadecimal octets.
+    #[cfg(feature = "tree")]
+    const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
+    #[doc(hidden)]
+    const LAYOUT: Option<&'static crate::fields::Layout> = None;
+
+    /// Decodes the content of an IE. `M` chooses whether the value borrows it.
+    ///
+    /// Returns `None` if the octets are not a value. The IE is then kept as
+    /// octets.
+    fn decode_with<'i, M: crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self>;
+
+    /// Decodes the content of an IE and borrows it.
+    ///
+    /// Returns `None` if the octets are not a value.
+    #[inline]
+    fn decode(octets: &'a [u8]) -> Option<Self> {
+        Self::decode_with::<crate::fields::Borrowing>(octets)
+    }
+
+    /// Writes the content of the IE.
+    ///
+    /// # Errors
+    ///
+    /// The fields of the value contradict each other.
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), <Self::P as Protocol>::Error>;
+
+    /// Returns the size of the content.
+    fn encoded_len(&self) -> usize;
+
+    /// Adds what is wrong with the value to `found`. By default, nothing.
+    fn check(&self, path: &Path<'_>, found: &mut Vec<<Self::P as Checking>::Deviation>) {
+        let _ = (path, found);
+    }
+
+    /// Adds what is wrong with the value in this table, by its number.
+    ///
+    /// By default, nothing.
+    fn check_placed(
+        &self,
+        table: &'static str,
+        path: &Path<'_>,
+        found: &mut Vec<<Self::P as Checking>::Deviation>,
+    ) {
+        let _ = (table, path, found);
+    }
+
+    /// Checks the value on its own and returns what is wrong with it.
+    ///
+    /// The paths start below the value. A grouped IE is checked for all
+    /// interfaces of its table.
+    fn deviations(&self) -> Vec<<Self::P as Checking>::Deviation> {
+        let mut found = Vec::new();
+        self.check(&Path::Root(""), &mut found);
+        found
+    }
+
+    // A grouped IE overrides the rest.
+
+    #[doc(hidden)]
+    const TABLE: Option<&'static Table<Self::P>> = None;
+
+    #[doc(hidden)]
+    #[inline]
+    fn decode_into<'i, M: crate::fields::MakeOctets<'i, 'a>>(
+        slot: &mut Option<Self>,
+        octets: &'i [u8],
+    ) -> bool {
+        *slot = Self::decode_with::<M>(octets);
+        slot.is_some()
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn decode_push<'i, M: crate::fields::MakeOctets<'i, 'a>>(
+        list: &mut impl Entries<Self>,
+        octets: &'i [u8],
+    ) -> bool {
+        match Self::decode_with::<M>(octets) {
+            Some(value) => {
+                list.push(value);
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn heap_size(&self) -> usize {
+        0
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn check_in(
+        &self,
+        path: &Path<'_>,
+        context: <Self::P as Checking>::Context,
+        found: &mut Vec<<Self::P as Checking>::Deviation>,
+    ) {
+        let _ = context;
+        self.check(path, found);
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn is_plain(&self) -> bool {
+        self.encoded_len() > 0
+    }
 }
 
 /// Whether a sender must include an IE.
-pub trait Presence: Copy + Eq + Debug {
-    /// The presence of an optional IE.
-    const OPTIONAL: Self;
-    /// Returns `true` if a sender always includes the IE.
-    fn is_mandatory(self) -> bool;
-    /// Orders presences from the strongest (lowest) to the weakest.
-    fn rank(self) -> u8;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// `M`: always.
+    Mandatory,
+    /// `C`: if a condition holds.
+    Conditional,
+    /// `CO`: if a condition holds, but a receiver treats the IE as optional.
+    ConditionalOptional,
+    /// `O`: if the sender wants to.
+    Optional,
 }
 
-/// An interface, or a set of interfaces.
+impl Presence {
+    /// Returns `true` for a mandatory IE.
+    #[inline]
+    pub fn is_mandatory(self) -> bool {
+        self == Self::Mandatory
+    }
+
+    // From the strongest to the weakest, as a receiver sees them.
+    #[inline]
+    fn rank(self) -> u8 {
+        match self {
+            Self::Mandatory => 0,
+            Self::Conditional => 1,
+            Self::ConditionalOptional | Self::Optional => 2,
+        }
+    }
+}
+
+/// A set of interfaces.
+///
+/// Use [`interfaces!`](crate::interfaces) to write one, or [`AnyInterface`].
 pub trait Interfaces: Copy + Eq + Debug {
     /// The empty set.
     const NONE: Self;
+    /// All interfaces.
+    const ALL: Self;
     /// Returns `true` if the sets have an interface in common.
     fn has(self, other: Self) -> bool;
     /// Returns `true` if this set contains all of `other`.
@@ -120,6 +718,31 @@ pub trait Interfaces: Copy + Eq + Debug {
     fn union(self, other: Self) -> Self;
     /// Returns each interface of the set.
     fn each(self) -> impl Iterator<Item = Self>;
+}
+
+/// The interfaces of a protocol whose tables are the same on every interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnyInterface;
+
+impl Interfaces for AnyInterface {
+    const NONE: Self = Self;
+    const ALL: Self = Self;
+    #[inline]
+    fn has(self, _other: Self) -> bool {
+        true
+    }
+    #[inline]
+    fn covers(self, _other: Self) -> bool {
+        true
+    }
+    #[inline]
+    fn union(self, _other: Self) -> Self {
+        Self
+    }
+    #[inline]
+    fn each(self) -> impl Iterator<Item = Self> {
+        core::iter::once(self)
+    }
 }
 
 /// How often an IE may appear in a scope.
@@ -168,7 +791,7 @@ pub struct Role<P: Protocol> {
     /// The name in the specification.
     pub name: &'static str,
     /// The presence.
-    pub presence: P::Presence,
+    pub presence: Presence,
     /// How often the IE may appear.
     pub repeat: Repeat,
     /// The interfaces that have the row.
@@ -193,9 +816,9 @@ pub struct Table<P: Protocol> {
 
 /// The rules for a row on some interfaces. See [`Row::on`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct On<P: Protocol> {
+pub struct On {
     /// The weakest presence, or `None` if one of the interfaces lacks the row.
-    pub presence: Option<P::Presence>,
+    pub presence: Option<Presence>,
     /// The minimum number of IEs.
     pub needed: usize,
     /// The maximum number of IEs.
@@ -223,7 +846,7 @@ impl<P: Protocol> Row<P> {
     ///
     /// Returns `None` if none of them has the row. With several interfaces, the
     /// rules are the least strict ones.
-    pub fn on(&self, interfaces: P::Interfaces) -> Option<On<P>> {
+    pub fn on(&self, interfaces: P::Interfaces) -> Option<On> {
         // Fast path: most rows have one role.
         match self.roles {
             [role] if role.interfaces.has(interfaces) => {
@@ -252,11 +875,11 @@ impl<P: Protocol> Row<P> {
 
 /// Same as [`Row::on`], for a list of roles.
 #[doc(hidden)]
-pub fn on_roles<P: Protocol>(roles: &[Role<P>], interfaces: P::Interfaces) -> Option<On<P>> {
+pub fn on_roles<P: Protocol>(roles: &[Role<P>], interfaces: P::Interfaces) -> Option<On> {
     if !roles.iter().any(|role| role.interfaces.has(interfaces)) {
         return None;
     }
-    let rank = |presence: &P::Presence| presence.rank();
+    let rank = |presence: &Presence| presence.rank();
     // Per interface: the weakest presence, and the number of mandatory IEs.
     let each = interfaces.each().map(|one| {
         let there = roles.iter().filter(move |role| role.interfaces.has(one));
@@ -446,11 +1069,11 @@ pub enum Placing {
 /// A message or a grouped IE. The [`table!`](crate::table) macro implements it.
 pub trait Scope<'a>: Default {
     /// The protocol.
-    type P: Protocol;
-    /// Returns the table.
-    fn table() -> &'static Table<Self::P>;
+    type P: Checking;
+    /// The table.
+    const TABLE: &'static Table<Self::P>;
     /// Returns the index of the row for a key.
-    fn position(ie_type: <Self::P as Protocol>::Key) -> Option<usize>;
+    fn position(key: <Self::P as Protocol>::Key) -> Option<usize>;
     /// Whether decoding reserves the lists before it fills them.
     const PRESIZE: bool;
     /// Reserves the lists for the IEs in `octets`.
@@ -458,13 +1081,13 @@ pub trait Scope<'a>: Default {
     /// Decodes an IE into its field.
     fn place<'i, M: crate::fields::MakeOctets<'i, 'a>>(
         &mut self,
-        ie_type: <Self::P as Protocol>::Key,
+        key: <Self::P as Protocol>::Key,
         body: &'i [u8],
     ) -> Placing;
     /// Writes value `nth` of a field. Returns `false` if there is none.
     fn emit(
         &self,
-        ie_type: <Self::P as Protocol>::Key,
+        key: <Self::P as Protocol>::Key,
         nth: usize,
         out: &mut Vec<u8>,
     ) -> Result<bool, <Self::P as Protocol>::Error>;
@@ -472,19 +1095,18 @@ pub trait Scope<'a>: Default {
     fn encoded_len(&self) -> usize;
     /// Writes all fields in the order of the table.
     fn encode_fields(&self, out: &mut Vec<u8>) -> Result<(), <Self::P as Protocol>::Error>;
-    /// Returns the heap memory in use, or 0 if the crate does not measure it.
-    fn held(&self) -> usize {
-        0
-    }
+    /// Returns the size of the allocations of the lists, the boxes and the IEs
+    /// kept as octets.
+    fn heap_size(&self) -> usize;
     /// Returns the number of values of a field.
-    fn count(&self, ie_type: <Self::P as Protocol>::Key) -> usize;
+    fn count(&self, key: <Self::P as Protocol>::Key) -> usize;
     /// Removes the values of a field.
-    fn clear(&mut self, ie_type: <Self::P as Protocol>::Key);
+    fn clear(&mut self, key: <Self::P as Protocol>::Key);
     /// Returns `true` if `octets` decode as a value of the field.
-    fn decodes(&self, ie_type: <Self::P as Protocol>::Key, octets: &[u8]) -> bool;
-    /// Returns `true` if encoding and decoding the scope would give the same
-    /// scope.
-    fn plain(&self) -> bool;
+    fn decodes(&self, key: <Self::P as Protocol>::Key, octets: &[u8]) -> bool;
+    /// Returns `true` if decoding the encoded scope gives the same scope and no
+    /// IE is kept as octets.
+    fn is_plain(&self) -> bool;
     /// Returns `true` if there are no IEs.
     fn is_empty(&self) -> bool;
     /// Returns the IEs kept as octets.
@@ -495,11 +1117,20 @@ pub trait Scope<'a>: Default {
     /// table.
     fn order(&self) -> &[Placed<<Self::P as Protocol>::Key>];
     /// Returns the original order, to change it.
-    fn order_mut(&mut self) -> &mut Vec<Placed<<Self::P as Protocol>::Key>>;
+    fn order_mut(&mut self) -> &mut Order<Self::P>;
     /// Encodes the scope and decodes it again into an owned scope.
     ///
     /// Returns `None` if either step fails.
     fn reread(&self) -> Option<Self>;
+    /// Checks the values of the fields and the conditions of the rows.
+    ///
+    /// Use [`check_scope`] to check the whole scope.
+    fn check_values(
+        &self,
+        path: &Path<'_>,
+        context: <Self::P as Checking>::Context,
+        found: &mut Vec<<Self::P as Checking>::Deviation>,
+    );
 }
 
 /// The error of an accessor when a mandatory IE is missing.
@@ -557,9 +1188,26 @@ impl core::fmt::Display for WrongMessage {
 
 impl core::error::Error for WrongMessage {}
 
-type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
+type KeyOf<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 type Error<'a, S> = <<S as Scope<'a>>::P as Protocol>::Error;
-type Fault<'a, S> = <<S as Scope<'a>>::P as Protocol>::Fault;
+
+/// Writes value `nth` of a field. Returns `false` if there is none.
+#[doc(hidden)]
+#[inline]
+pub fn emit_field<'v, P: Protocol, T: Codec<'v>, F: FieldValues<T>>(
+    key: P::Key,
+    field: &F,
+    nth: usize,
+    out: &mut Vec<u8>,
+) -> Result<bool, P::Error>
+where
+    T::P: Protocol<Error = P::Error>,
+{
+    match field.values().get(nth) {
+        Some(value) => write_ie::<P>(key, out, |out| value.encode(out)).map(|()| true),
+        None => Ok(false),
+    }
+}
 
 /// Decodes a grouped IE into `slot`.
 ///
@@ -579,7 +1227,7 @@ pub fn decode_boxed<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
 /// Decodes a scope. `M` chooses whether it borrows the octets.
 pub fn decode_scope<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     octets: &'i [u8],
-) -> Result<S, Fault<'a, S>> {
+) -> Result<S, IeFault> {
     let mut scope = S::default();
     decode_scope_sized::<M, S>(&mut scope, octets, false)?;
     Ok(scope)
@@ -593,17 +1241,18 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     scope: &mut S,
     octets: &'i [u8],
     presize: bool,
-) -> Result<(), Fault<'a, S>> {
+) -> Result<(), IeFault> {
     if presizes::<S>(presize) {
         scope.presize(octets);
     }
     // Stays `None` while the IEs follow the order of the table.
-    let mut order: Option<Vec<Placed<Key<'a, S>>>> = None;
+    let mut order: Option<Vec<Placed<KeyOf<'a, S>>>> = None;
     let mut last = (0, false);
     // A receiver uses the first IE of a row, even if it is empty or malformed.
-    let mut kept_first: Vec<Key<'a, S>> = Vec::new();
-    for ie in <S::P as Protocol>::ies(octets) {
-        let (ie_type, body) = ie?;
+    let mut kept_first: Vec<KeyOf<'a, S>> = Vec::new();
+    let mut rest = octets;
+    while !rest.is_empty() {
+        let (ie_type, body) = <S::P as Protocol>::next_ie(&mut rest)?;
         let placing = match !<S::P as Protocol>::placeable(ie_type, body) {
             true => Placing::Unexpected,
             false if kept_first.contains(&ie_type) => Placing::Repeated,
@@ -617,7 +1266,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             _ => {
                 scope
                     .raw_mut()
-                    .push(<S::P as Protocol>::raw::<M>(ie_type, body));
+                    .push(<S::P as Protocol>::Raw::new_with::<M>(ie_type, body));
                 Placed::Raw
             }
         };
@@ -637,7 +1286,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             Placed::Field(_) => raws,
         };
         let count = |ie_type| scope.count(ie_type) - usize::from(placed == Placed::Field(ie_type));
-        let mut kept = in_table_order(S::table(), before, count);
+        let mut kept = in_table_order(S::TABLE, before, count);
         kept.push(placed);
         order = Some(kept);
     }
@@ -653,12 +1302,12 @@ fn unread(placing: Placing, body: &[u8]) -> bool {
     placing == Placing::Malformed || body.is_empty()
 }
 
-fn once<'a, S: Scope<'a>>(ie_type: Key<'a, S>) -> bool {
-    S::table().row_of(ie_type).is_some_and(|row| !row.is_list())
+fn once<'a, S: Scope<'a>>(ie_type: KeyOf<'a, S>) -> bool {
+    S::TABLE.row_of(ie_type).is_some_and(|row| !row.is_list())
 }
 
 // IEs kept as octets come after the values of their row; unknown IEs come last.
-fn rank<'a, S: Scope<'a>>(ie_type: Key<'a, S>, kept: bool) -> (usize, bool) {
+fn rank<'a, S: Scope<'a>>(ie_type: KeyOf<'a, S>, kept: bool) -> (usize, bool) {
     (S::position(ie_type).unwrap_or(usize::MAX), kept)
 }
 
@@ -682,8 +1331,8 @@ fn in_table_order<P: Protocol>(
 }
 
 /// Sets the order of a scope, unless it is that of the table.
-pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<Key<'a, S>>>) {
-    let table = S::table();
+pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S>>>) {
+    let table = S::TABLE;
     let ordered = in_table_order(table, scope.raw(), |ie_type| scope.count(ie_type));
     // The order must also be kept if the raw IEs are not grouped by row.
     let position = |ie: &<S::P as Protocol>::Raw<'a>| {
@@ -710,7 +1359,7 @@ pub enum Entry {
 }
 
 /// Calls `each` for every entry of a row, in the order of the tree.
-pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, mut each: impl FnMut(Entry)) {
+pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, mut each: impl FnMut(Entry)) {
     let (raws, count) = (scope.raw(), scope.count(ie_type));
     let (mut values, mut kept) = (0, 0);
     for placed in scope.order() {
@@ -739,9 +1388,9 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, mut each: im
 /// Returns the index of value `nth` in the tree.
 ///
 /// It differs from `nth` if the row has IEs kept as octets.
-pub fn place<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, nth: usize) -> usize {
+pub fn place<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, nth: usize) -> usize {
     let kept = scope.raw().iter().any(|ie| ie.key() == ie_type);
-    match S::table().row_of(ie_type).filter(|_| kept) {
+    match S::TABLE.row_of(ie_type).filter(|_| kept) {
         Some(row) => value_positions(scope, row).get(nth).copied().unwrap_or(nth),
         None => nth,
     }
@@ -766,7 +1415,7 @@ pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     let raws = scope.raw();
     let mut positions = alloc::vec![None; raws.len()];
     let kept = |row: &&Row<S::P>| raws.iter().any(|ie| ie.key() == row.ie_type);
-    for row in S::table().rows.iter().filter(kept) {
+    for row in S::TABLE.rows.iter().filter(kept) {
         let mut of_row = Vec::new();
         let entries = positions_of(scope, row, |entry, position| {
             if let Entry::Kept(at) = entry {
@@ -802,9 +1451,15 @@ pub const MAX_ROWS: usize = 128;
 /// They are written in their original order, if the scope has one. Otherwise
 /// they follow the table: the values of each row, its IEs kept as octets, and
 /// the unknown IEs last.
+///
+/// A value added after decoding is written at the place of its row.
+///
+/// # Errors
+///
+/// An IE does not encode, or does not fit in its header.
 pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<(), Error<'a, S>> {
     let order = scope.order();
-    let table = S::table();
+    let table = S::TABLE;
     if order.is_empty() {
         let raws = scope.raw();
         let of_row = |ie: &&<S::P as Protocol>::Raw<'a>| table.row_of(ie.key()).is_some();
@@ -853,7 +1508,9 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
     for placed in order {
         match placed {
             Placed::Field(ie_type) => {
-                let at = S::position(*ie_type).unwrap_or(table.rows.len());
+                let Some(at) = S::position(*ie_type) else {
+                    continue;
+                };
                 emit_added(at, out)?;
                 scope.emit(*ie_type, usize::from(emitted[at]), out)?;
                 emitted[at] = emitted[at].saturating_add(1);
