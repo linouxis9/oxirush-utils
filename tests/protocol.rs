@@ -25,6 +25,9 @@ use oxirush_utils::tables::{
 use oxirush_utils::tree::Value;
 use oxirush_utils::{ies, layout, messages, table, tree};
 
+/// A common alias, which the macros must not take for the `Result` of `core`.
+pub type Result<T> = core::result::Result<T, Error>;
+
 /// A protocol whose IEs have a type and a length of one octet each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Small;
@@ -50,7 +53,7 @@ impl Protocol for Small {
     const HEADER: usize = 2;
     const ROOT: &'static str = "/small";
 
-    fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(u16, &'a [u8]), IeFault> {
+    fn next_ie<'a>(octets: &mut &'a [u8]) -> core::result::Result<(u16, &'a [u8]), IeFault> {
         let [ie_type, length, rest @ ..] = *octets else {
             return Err(IeFault::HeaderCut {
                 octets: octets.len(),
@@ -68,7 +71,7 @@ impl Protocol for Small {
         Ok((ie_type, content))
     }
 
-    fn write_header(ie_type: u16, ie: &mut [u8]) -> Result<(), Error> {
+    fn write_header(ie_type: u16, ie: &mut [u8]) -> Result<()> {
         ie[0] = ie_type as u8;
         ie[1] = u8::try_from(ie.len() - Self::HEADER).map_err(|_| Error::TooLong)?;
         Ok(())
@@ -175,7 +178,7 @@ messages! {
     1 Request,
 }
 
-fn read(ies: &Value) -> Result<Body<'static>, tree::Error> {
+fn read(ies: &Value) -> core::result::Result<Body<'static>, tree::Error> {
     tree::read(ies, "ies", |value, reading| {
         Body::from_ies_tree(Ok(0), value, reading)
     })

@@ -292,7 +292,7 @@ macro_rules! __table {
                 }
             }
 
-            fn emit(&self, key: <$proto as $crate::tables::Protocol>::Key, nth: usize, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<bool, <$proto as $crate::tables::Protocol>::Error> {
+            fn emit(&self, key: <$proto as $crate::tables::Protocol>::Key, nth: usize, out: &mut $crate::__alloc::vec::Vec<u8>) -> core::result::Result<bool, <$proto as $crate::tables::Protocol>::Error> {
                 $(
                     if key == $crate::__table!(@key $vty $($instance)?) {
                         return $crate::tables::emit_field::<$proto, $vty $(<$vlt>)?, _>($crate::__table!(@key $vty $($instance)?), &self.$field, nth, out);
@@ -312,7 +312,7 @@ macro_rules! __table {
                 length
             }
 
-            fn encode_fields(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<(), <$proto as $crate::tables::Protocol>::Error> {
+            fn encode_fields(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> core::result::Result<(), <$proto as $crate::tables::Protocol>::Error> {
                 $( $crate::__table!(@each [$(* $($max)?)?] ($vty $(<$vlt>)?) self.$field, |value| {
                     $crate::tables::write_ie::<$proto>($crate::__table!(@key $vty $($instance)?), out, |out| $crate::tables::Codec::encode(value, out))?;
                 }); )*
@@ -434,7 +434,7 @@ macro_rules! __table {
                     key: <$proto as $crate::tables::Protocol>::Key,
                     value: &$crate::tree::Value,
                     reading: &mut $crate::tree::Reading,
-                ) -> Result<(), $crate::tree::Refused> {
+                ) -> core::result::Result<(), $crate::tree::Refused> {
                     $(
                         if key == $crate::__table!(@key $vty $($instance)?) {
                             return $crate::tables::read_field::<$vty $(<$vlt>)?, _>(&mut self.$field, value, reading);
@@ -555,7 +555,7 @@ macro_rules! __table {
                 $crate::tables::decode_scope::<M, Self>(octets).ok()
             }
 
-            fn encode(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<(), <$proto as $crate::tables::Protocol>::Error> {
+            fn encode(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> core::result::Result<(), <$proto as $crate::tables::Protocol>::Error> {
                 $crate::tables::encode_scope(self, out)
             }
 
@@ -622,7 +622,7 @@ macro_rules! __table {
                 fn from_tree(
                     value: &$crate::tree::Value,
                     reading: &mut $crate::tree::Reading,
-                ) -> Result<Self, $crate::tree::Refused> {
+                ) -> core::result::Result<Self, $crate::tree::Refused> {
                     $crate::tables::scope_from_tree(value, reading)
                 }
             }
@@ -684,7 +684,7 @@ macro_rules! __table {
     (@required $p:ident [] ($vty:ty) $row:literal $field:ident) => {
         #[doc = concat!("Returns the ", $row, " IE, or its value (see [`Read`](", "https://docs.rs/oxirush-utils/latest/oxirush_utils/fields/trait.Read.html", ")). Fails if it is missing.")]
         #[inline]
-        pub fn $field(&self) -> Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
+        pub fn $field(&self) -> core::result::Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
             match $crate::tables::FieldValues::<$vty>::first(&self.$field) {
                 Some(value) => Ok($crate::fields::Read::read(value)),
                 None => Err($crate::__table!(@missing $p $row)),
@@ -694,7 +694,7 @@ macro_rules! __table {
     (@required $p:ident [* $($max:literal)?] ($vty:ty) $row:literal $field:ident) => {
         #[doc = concat!("Returns the ", $row, " IEs. Fails if there is none.")]
         #[inline]
-        pub fn $field(&self) -> Result<&[$vty], $crate::tables::Missing> {
+        pub fn $field(&self) -> core::result::Result<&[$vty], $crate::tables::Missing> {
             match $crate::tables::FieldValues::<$vty>::values(&self.$field) {
                 [] => Err($crate::__table!(@missing $p $row)),
                 values => Ok(values),
@@ -1110,7 +1110,7 @@ macro_rules! messages {
             $(
                 #[doc = concat!("Returns the message as a `", stringify!($ty), "`. Fails if it has another type.")]
                 #[inline]
-                pub fn [<as_ $ty:snake>](&self) -> Result<&$ty<'a>, $crate::tables::WrongMessage> {
+                pub fn [<as_ $ty:snake>](&self) -> core::result::Result<&$ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
                     self.body.[<as_ $ty:snake>]().ok_or($crate::tables::WrongMessage {
                         expected: <$ty<'_> as $crate::tables::Scope<'_>>::TABLE.name,
@@ -1120,7 +1120,7 @@ macro_rules! messages {
 
                 #[doc = concat!("Returns the message as a mutable `", stringify!($ty), "`. Fails if it has another type.")]
                 #[inline]
-                pub fn [<as_ $ty:snake _mut>](&mut self) -> Result<&mut $ty<'a>, $crate::tables::WrongMessage> {
+                pub fn [<as_ $ty:snake _mut>](&mut self) -> core::result::Result<&mut $ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
                     self.body.[<as_ $ty:snake _mut>]().ok_or($crate::tables::WrongMessage {
                         expected: <$ty<'_> as $crate::tables::Scope<'_>>::TABLE.name,
@@ -1178,7 +1178,7 @@ macro_rules! messages {
                 self.table().map(|table| table.name)
             }
 
-            pub(crate) fn decode<'i, M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> Result<Self, $crate::tables::IeFault> {
+            pub(crate) fn decode<'i, M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> core::result::Result<Self, $crate::tables::IeFault> {
                 Ok(match message_type {
                     $( $code => {
                         // Decode in place, because the struct is large.
@@ -1190,7 +1190,7 @@ macro_rules! messages {
                 })
             }
 
-            pub(crate) fn encode(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> Result<(), <$proto as $crate::tables::Protocol>::Error> {
+            pub(crate) fn encode(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> core::result::Result<(), <$proto as $crate::tables::Protocol>::Error> {
                 match self {
                     $( Self::$ty(body) => $crate::tables::encode_scope(&**body, out), )*
                     Self::Other { octets, .. } => {
@@ -1267,10 +1267,10 @@ macro_rules! messages {
                 // `kind` is an index into `names()`, or the number of an
                 // unknown type.
                 pub(crate) fn from_ies_tree(
-                    kind: Result<usize, u8>,
+                    kind: core::result::Result<usize, u8>,
                     value: &$crate::tree::Value,
                     reading: &mut $crate::tree::Reading,
-                ) -> Result<Self, $crate::tree::Refused> {
+                ) -> core::result::Result<Self, $crate::tree::Refused> {
                     const CODES: &[u8] = &[$($code),*];
                     let code = match kind {
                         Ok(position) => CODES[position],
