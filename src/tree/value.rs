@@ -479,6 +479,9 @@ impl Value {
     }
 
     /// Returns a member of an object, or `None` if it is absent.
+    ///
+    /// The name must be exact. [`tree::select`](super::select) ignores case,
+    /// spaces and hyphens.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.as_object()?.get(name)
     }
@@ -492,7 +495,8 @@ impl Value {
 impl ops::Index<&str> for Value {
     type Output = Value;
 
-    /// Returns `null` if the member is absent.
+    /// Returns `null` if the member is absent. The name must be exact, as for
+    /// [`get`](Value::get).
     fn index(&self, name: &str) -> &Value {
         self.get(name).unwrap_or(&NULL)
     }

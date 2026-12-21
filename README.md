@@ -275,10 +275,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Case, spaces and hyphens in a name do not matter
     assert_eq!(tree::select(&message, "/Requested NSSAI/*/sst")?, [&tree!(1), &tree!(2)]);
 
-    // An absent value selects nothing
+    // A null value selects nothing
     assert!(tree::select(&message, "/t3512-value/unit")?.is_empty());
 
-    // An unknown name is an error
+    // A name that the value does not have is an error
     assert_eq!(
         tree::select(&message, "/requested-nssai/0/sts").unwrap_err().to_string(),
         r#"unknown member "sts", expected sst at /requested-nssai/0/sts"#,

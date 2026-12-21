@@ -32,7 +32,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::tree::{
-    self, Absent, Edit, ErrorKind, Map, Next, Place, Reading, Refused, Root, Step, Takes, Value,
+    self, Absent, AsPath, Edit, ErrorKind, Map, Next, Place, Reading, Refused, Root, Step, Takes,
+    Value,
 };
 
 use super::registry::{holds_secret, ie_type_info};
@@ -830,7 +831,7 @@ fn room<P: TreeProtocol>(
 /// Same as [`tree::select_in`].
 pub fn select<'v, P: TreeProtocol>(
     tree: &'v Value,
-    path: &str,
+    path: &(impl AsPath + ?Sized),
 ) -> Result<Vec<&'v Value>, tree::Error> {
     tree::select_in(&Paths::<P>::new(), tree, path)
 }
@@ -843,10 +844,14 @@ pub fn select<'v, P: TreeProtocol>(
 /// # Errors
 ///
 /// Same as [`select`].
-pub fn row_at<P: TreeProtocol>(tree: &Value, path: &str) -> Result<RowAt<P>, tree::Error> {
+pub fn row_at<P: TreeProtocol>(
+    tree: &Value,
+    path: &(impl AsPath + ?Sized),
+) -> Result<RowAt<P>, tree::Error> {
+    let path = &*path.as_path()?;
     select::<P>(tree, path)?;
     let row = match tree::Family::start(&Paths::<P>::new(), tree, true) {
-        Of::Message(info) => row_of_path::<P>(info.table, &tree::segments(path)?),
+        Of::Message(info) => row_of_path::<P>(info.table, path.segments()),
         _ => None,
     };
     Ok(row.and_then(|row| Some((row, ie_type_info::<P>(row.ie_type.ie_type())?))))
@@ -895,9 +900,10 @@ fn row_of_path<P: TreeProtocol>(
 /// - `NothingSelected`: the path goes below a value that is absent.
 pub fn set<P: TreeProtocol>(
     tree: &mut Value,
-    path: &str,
+    path: &(impl AsPath + ?Sized),
     value: impl Into<Value>,
 ) -> Result<(), tree::Error> {
+    let path = &*path.as_path()?;
     let mut edited = tree.clone();
     tree::open_in(&Paths::<P>::new(), &mut edited, path)?;
     tree::set_in(&Paths::<P>::new(), &mut edited, path, value)?;

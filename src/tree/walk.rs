@@ -805,7 +805,8 @@ fn walk_to_open<'v, F: Family>(
 
 /// Returns the values at `path`, with the rules of a family.
 ///
-/// An absent or `null` member and an index past the end select nothing.
+/// A `null` member, an index past the end and an absent member that the family
+/// knows ([`Absent::Optional`]) select nothing. Another absent member is an error.
 ///
 /// # Errors
 ///
@@ -848,7 +849,9 @@ pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
 
 /// Returns the values at `path`.
 ///
-/// An absent or `null` member and an index past the end select nothing.
+/// A `null` member and an index past the end select nothing. A member that no
+/// selected object has is an error. To read an optional member, use
+/// [`Value::get`].
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -857,10 +860,14 @@ pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
 /// assert_eq!(tree::select(&tree, "/slices/*/sst")?, [&tree!(1), &tree!(2)]);
 /// assert_eq!(tree::select(&tree, "/Slices/1/SD")?, [&tree!("0000ff")]);
 ///
-/// // An absent value selects nothing, but an unknown name is an error
+/// // An index past the end and `null` select nothing
 /// assert!(tree::select(&tree, "/slices/5/sst")?.is_empty());
 /// assert!(tree::select(&tree, "/t3512/unit")?.is_empty());
-/// assert!(tree::select(&tree, "/slices/0/sts").is_err());
+///
+/// // A member that the first slice lacks is an error. `*` finds it in the second
+/// assert!(tree::select(&tree, "/slices/0/sd").is_err());
+/// assert_eq!(tree::select(&tree, "/slices/*/sd")?, [&tree!("0000ff")]);
+/// assert_eq!(tree["slices"][0].get("sd"), None);
 /// # Ok::<(), tree::Error>(())
 /// ```
 ///
