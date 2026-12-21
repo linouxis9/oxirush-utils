@@ -330,14 +330,14 @@ fn an_imsi_has_its_plmn_and_its_msin_by_the_length_of_the_mnc() {
     assert!(error("20893000000000x").contains("found 'x'"));
     assert!(error("208-93-0000000001").contains("found '-'"));
     // The type of identity of an IMSI is 1 in TS 24.008 and in TS 24.301.
-    let octets = imsi.to_nas_octets(MobileIdentityTypeEps::Imsi.into());
+    let octets = imsi.to_nas_octets(MobileIdentityTypeEps::Imsi);
     assert_eq!(octets, [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10]);
     assert_eq!(Imsi::from_nas_octets(1, &octets), Ok(imsi));
     // Another type of identity is not this one.
     let other = Imsi::from_nas_octets(3, &octets).unwrap_err();
     assert_eq!(
         other.to_string(),
-        "invalid imsi: expected the octet 0x2b, found 0x29"
+        "invalid type-of-identity: expected 3, found 1"
     );
 }
 
@@ -391,7 +391,7 @@ fn an_imei_has_a_spare_digit_or_its_check_digit() {
 #[test]
 fn an_imeisv_with_another_end_mark_is_read_with_its_fault_and_is_not_canonical() {
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-    let kind = MobileIdentityType5gs::Imeisv.into();
+    let kind = MobileIdentityType5gs::Imeisv;
     let fault = Imeisv::from_nas_octets(kind, &sent).unwrap_err();
     assert_eq!(
         (fault.member, fault.fault),
@@ -836,7 +836,7 @@ fn a_type_of_identity_has_the_number_of_its_clause() {
             (u8::from(kind), Fgs::try_from(bits as u8)),
             (bits as u8, Ok(kind))
         );
-        assert_eq!(Fgs::of(0xf8 | bits as u8), Ok(kind));
+        assert_eq!(Fgs::of(0xf8 | bits as u8), kind);
     }
     use MobileIdentityTypeEps as Eps;
     for (bits, kind) in [(1, Eps::Imsi), (3, Eps::Imei), (6, Eps::Guti)] {
@@ -2657,8 +2657,59 @@ fn an_imsi_is_split_after_two_or_three_digits_of_mnc() {
 fn a_misplaced_tbcd_filler_is_an_error() {
     for octets in [&[0x1f][..], &[0xf1, 0x01]] {
         assert_eq!(
-            digits::tbcd::decode(octets).unwrap_err().to_string(),
+            tbcd::decode(octets).unwrap_err().to_string(),
             "invalid tbcd: expected a half octet from 0 to 14, found 15"
         );
     }
+}
+
+/// `Display` takes the width and the side of the formatter, as an address of std does.
+#[test]
+fn an_identity_is_aligned_in_a_table() {
+    let plmn = Plmn::new("208", "93").unwrap();
+    let imsi = Imsi::new("208930000000001").unwrap();
+    let guti = Guti5g::new(plmn, 0xca, 0x3fe, 1, 0xdead_beef).unwrap();
+    let null = ImsiSuci::null(plmn, RoutingIndicator::default(), "0000000001").unwrap();
+    let nai: NaiSuci = "type1.rid678.schid0.useriduser17@example.com"
+        .parse()
+        .unwrap();
+    let scheme = ProtectionScheme::new(1).unwrap();
+    let output = vec![7; 32 + 5 + 8];
+    let concealed = ImsiSuci::concealed(plmn, RoutingIndicator::default(), scheme, 1, output);
+    let identities: [&dyn std::fmt::Display; 12] = [
+        &plmn,
+        &imsi,
+        &Imei::new("490154203237518").unwrap(),
+        &guti,
+        &guti.s_tmsi(),
+        &Tai5gs::new(plmn, 1).unwrap(),
+        &Supi::parse("nai-user17@example.com").unwrap(),
+        &null,
+        &concealed.unwrap(),
+        &Suci::from(null.clone()),
+        &Suci::from(nai.clone()),
+        &nai,
+    ];
+    for identity in identities {
+        let text = identity.to_string();
+        assert_eq!(format!("{identity:>200}"), format!("{text:>200}"));
+        assert_eq!(format!("{identity:-<200}"), format!("{text:-<200}"));
+        assert_eq!(format!("{identity:1}"), text);
+    }
+}
+
+/// The faults of a tolerant decoder are read with a `for`, borrowed or not.
+#[test]
+fn the_faults_are_iterated() {
+    let spare = [
+        0xfa, 0x02, 0xf8, 0x39, 0xca, 0xff, 0x81, 0xde, 0xad, 0xbe, 0xef,
+    ];
+    let (_, faults) = Guti5g::from_nas_octets_tolerant(&spare).unwrap();
+    let mut seen = 0;
+    for fault in &faults {
+        assert_eq!(Some(fault), faults.first());
+        seen += 1;
+    }
+    assert_eq!((seen, faults.len()), (1, 1));
+    assert_eq!(faults.into_iter().collect::<Vec<_>>(), faults.to_vec());
 }

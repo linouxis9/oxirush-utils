@@ -289,12 +289,13 @@ fn read<const N: usize>(
         length += 1;
     })
     .map_err(|error| error.of(member))?;
-    if kind != type_of_identity & 0x07 {
-        let fault = Fault::Octet {
-            given: octets[0],
-            expected: octets[0] & 0xf8 | type_of_identity & 0x07,
+    let expected = type_of_identity & 0x07;
+    if kind != expected {
+        let fault = Fault::Value {
+            given: kind.into(),
+            expected: ["0", "1", "2", "3", "4", "5", "6", "7"][usize::from(expected)],
         };
-        return Err(Error::new(member, fault));
+        return Err(Error::new("type-of-identity", fault));
     }
     decimal_count(member, None, length, min, N)?;
     let length = length as u8;
@@ -315,11 +316,11 @@ macro_rules! tolerant_identity {
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
             pub fn from_nas_octets_tolerant(
-                type_of_identity: u8,
+                type_of_identity: impl Into<u8>,
                 octets: &[u8],
             ) -> Result<Tolerated<Self>, Error> {
                 let mut faults = Faults::new();
-                let digits = read($member, type_of_identity, octets, $min, &mut faults)?;
+                let digits = read($member, type_of_identity.into(), octets, $min, &mut faults)?;
                 Ok((Self(digits), faults.of($member)))
             }
         }
@@ -338,15 +339,22 @@ macro_rules! digits_identity {
             /// identity ([`digits::encode`](encode)).
             ///
             /// `type_of_identity` is the number that the information element
-            /// uses for this identity. Only its three low bits are used.
+            /// uses for this identity, or a variant of
+            /// [`MobileIdentityType5gs`](super::MobileIdentityType5gs),
+            /// [`MobileIdentityTypeEps`](super::MobileIdentityTypeEps) or
+            /// [`IdentityType`](super::IdentityType). Only its three low bits
+            /// are used.
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-            pub fn to_nas_octets(&self, type_of_identity: u8) -> Vec<u8> {
-                pack(type_of_identity & 0x07, self.as_str().as_bytes())
+            pub fn to_nas_octets(&self, type_of_identity: impl Into<u8>) -> Vec<u8> {
+                pack(type_of_identity.into() & 0x07, self.as_str().as_bytes())
             }
 
             #[doc = concat!("Decodes an ", $what, " from a")]
             /// mobile identity.
+            ///
+            /// `type_of_identity` is the same as in
+            /// [`to_nas_octets`](Self::to_nas_octets).
             ///
             /// # Errors
             ///
@@ -355,9 +363,12 @@ macro_rules! digits_identity {
             /// - The number of digits is wrong.
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-            pub fn from_nas_octets(type_of_identity: u8, octets: &[u8]) -> Result<Self, Error> {
+            pub fn from_nas_octets(
+                type_of_identity: impl Into<u8>,
+                octets: &[u8],
+            ) -> Result<Self, Error> {
                 let mut faults = Faults::new();
-                let digits = read($member, type_of_identity, octets, $min, &mut faults)?;
+                let digits = read($member, type_of_identity.into(), octets, $min, &mut faults)?;
                 match faults.first() {
                     Some(fault) => Err(fault.of($member)),
                     None => Ok(Self(digits)),
@@ -367,7 +378,7 @@ macro_rules! digits_identity {
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(self.as_str())
+                f.pad(self.as_str())
             }
         }
 
@@ -393,15 +404,18 @@ macro_rules! digits_identity {
 /// [`plmn`](Self::plmn) and [`msin`](Self::msin) ask for it.
 ///
 /// ```
-/// use oxirush_utils::identity::Imsi;
+/// use oxirush_utils::identity::{Imsi, MobileIdentityTypeEps};
 ///
 /// let imsi = Imsi::new("208930000000001")?;
 /// assert_eq!(imsi.plmn(2)?.to_string(), "208-93");
 /// assert_eq!(imsi.msin(2)?, "0000000001");
 ///
-/// // In an EPS mobile identity, 1 means IMSI
+/// // In an EPS mobile identity
 /// # #[cfg(feature = "alloc")]
-/// assert_eq!(imsi.to_nas_octets(1), [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10]);
+/// assert_eq!(
+///     imsi.to_nas_octets(MobileIdentityTypeEps::Imsi),
+///     [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10],
+/// );
 /// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

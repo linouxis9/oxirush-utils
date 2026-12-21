@@ -39,6 +39,19 @@
 //! 208-93 5g-guti-20893caff81deadbeef 208930000000001
 //! ```
 //!
+//! With the feature `tree`, an identity is its text in a tree and in serde. A
+//! [`Suci`] has neither: use [`ImsiSuci`] or [`NaiSuci`].
+//!
+//! ```
+//! # #[cfg(feature = "tree")] {
+//! use oxirush_utils::identity::Plmn;
+//!
+//! let plmn: Plmn = serde_json::from_str(r#""208-93""#)?;
+//! assert_eq!(serde_json::to_string(&plmn)?, r#""208-93""#);
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! # Strict and tolerant decoding
 //!
 //! `from_nas_octets` accepts only octets that follow the specification.
@@ -55,10 +68,12 @@
 //! | [`ImsiSuci`] | A spare bit set, a reserved SUPI format (4 to 7), or a scheme output of an unexpected length |
 
 mod algorithm;
-pub mod digits;
+#[cfg(feature = "tree")]
+mod as_text;
 mod error;
 mod guti;
-pub mod nai;
+mod nai_suci;
+mod numbers;
 mod plmn;
 mod suci;
 mod supi;
@@ -67,16 +82,14 @@ mod text;
 mod types;
 
 pub use algorithm::Algorithm;
-#[cfg(feature = "alloc")]
-#[doc(inline)]
-pub use digits::tbcd;
-#[doc(inline)]
-pub use digits::{Imei, Imeisv, Imsi};
 pub use error::{Error, Fault, Faults};
 pub use guti::{Guti5g, GutiEps, STmsi5g, STmsiEps};
 #[cfg(feature = "alloc")]
+pub use nai_suci::NaiSuci;
+#[cfg(feature = "alloc")]
 #[doc(inline)]
-pub use nai::NaiSuci;
+pub use numbers::tbcd;
+pub use numbers::{Imei, Imeisv, Imsi};
 pub use plmn::Plmn;
 #[cfg(feature = "alloc")]
 pub use suci::{ImsiSuci, Suci};
@@ -86,6 +99,26 @@ pub use supi::Supi;
 pub use supi::SupiType;
 pub use tai::{Tai5gs, TaiEps};
 pub use types::{IdentityType, MobileIdentityType5gs, MobileIdentityTypeEps};
+
+/// Decimal digits packed two to an octet, as in a mobile identity.
+///
+/// For an IMSI, an IMEI or an IMEISV, use the methods of [`Imsi`], [`Imei`] and
+/// [`Imeisv`], which check the number of digits.
+#[cfg(feature = "alloc")]
+#[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+pub mod digits {
+    pub use super::numbers::{decode, decode_tolerant, encode};
+}
+
+/// Checks of the username and the realm of an NAI (RFC 7542).
+///
+/// An NAI has the form `username@realm`. Every SUPI that is not an IMSI is an
+/// NAI.
+pub mod nai {
+    #[cfg(feature = "alloc")]
+    pub use super::nai_suci::home_network_domain;
+    pub use super::nai_suci::{check_realm, check_username};
+}
 
 /// A value read by a tolerant decoder, with the errors found.
 ///

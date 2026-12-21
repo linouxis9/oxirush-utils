@@ -118,12 +118,17 @@ and [oxirush-s1ap](https://github.com/linouxis9/oxirush-s1ap).
 ## Use IMEI and EPS identities
 
 ```rust
-use oxirush_utils::identity::{GutiEps, Imei, Imeisv, Imsi, Plmn, Tai5gs, TaiEps};
+use oxirush_utils::identity::{
+    GutiEps, Imei, Imeisv, Imsi, MobileIdentityTypeEps, Plmn, Tai5gs, TaiEps,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // An IMSI in a mobile identity: 1 is the type of identity
+    // An IMSI in a mobile identity of EPS
     let imsi = Imsi::new("208930000000001")?;
-    assert_eq!(imsi.to_nas_octets(1), [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10]);
+    assert_eq!(
+        imsi.to_nas_octets(MobileIdentityTypeEps::Imsi),
+        [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10],
+    );
 
     // An IMEI as a mobile sends it, and with its check digit
     assert_eq!(Imei::with_spare_digit("49015420323751")?.to_string(), "490154203237510");
@@ -180,15 +185,16 @@ Enable the `idna` feature to check internationalized realms and usernames.
 | `from_nas_octets_tolerant` | To accept some known errors of real equipment. It returns the identity and the list of errors that it found |
 
 ```rust
-use oxirush_utils::identity::Imeisv;
+use oxirush_utils::identity::{Imeisv, MobileIdentityType5gs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The simulator PacketRusher ends an IMEISV with 0 instead of 0xf. 5 means IMEISV
+    // The simulator PacketRusher ends an IMEISV with 0 instead of 0xf
+    let kind = MobileIdentityType5gs::Imeisv;
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let fault = "invalid imeisv: expected the end mark 0xf, found 0x0";
-    assert_eq!(Imeisv::from_nas_octets(5, &sent).unwrap_err().to_string(), fault);
+    assert_eq!(Imeisv::from_nas_octets(kind, &sent).unwrap_err().to_string(), fault);
 
-    let (imeisv, faults) = Imeisv::from_nas_octets_tolerant(5, &sent)?;
+    let (imeisv, faults) = Imeisv::from_nas_octets_tolerant(kind, &sent)?;
     assert_eq!(imeisv.to_string(), "1110000000000000");
     assert_eq!(faults[0].to_string(), fault);
     Ok(())
@@ -397,7 +403,8 @@ is a large one.
   [oxirush-security](https://github.com/linouxis9/oxirush-security).
 - `Supi` does not check the grammar of an NAI. Use `nai::check_realm` and
   `nai::check_username`.
-- Identities do not implement serde or `Tree`. Store their text.
+- `Suci` has no tree and no serde, because its text can be ambiguous. Use `ImsiSuci` or
+  `NaiSuci`.
 - The `tree` feature enables `float_roundtrip` in `serde_json` for your whole
   build. Your own numbers with a fraction are then read exactly, and more slowly.
 

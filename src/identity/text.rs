@@ -51,9 +51,27 @@ impl<const N: usize> Text<N> {
         self.length = end;
     }
 
-    pub(crate) fn write(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(core::str::from_utf8(&self.octets[..self.length]).unwrap_or_default())
+    pub(crate) fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.octets[..self.length]).unwrap_or_default()
     }
+
+    // Writes the whole text of an identity, with the width of the formatter.
+    pub(crate) fn write(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+// Writes a text of several parts, put together first, with the width of the
+// formatter. The text has another formatter, which `is_plain`.
+#[cfg(feature = "alloc")]
+pub(crate) fn pad(f: &mut fmt::Formatter<'_>, text: &dyn fmt::Display) -> fmt::Result {
+    f.pad(&alloc::string::ToString::to_string(text))
+}
+
+// Whether the formatter has no width and no precision.
+#[cfg(feature = "alloc")]
+pub(crate) fn is_plain(f: &fmt::Formatter<'_>) -> bool {
+    f.width().is_none() && f.precision().is_none()
 }
 
 // The number that exactly `digits` hexadecimal digits write, in either case.
@@ -70,7 +88,7 @@ pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, octets: &[u8]) -> fmt::Resul
         for octet in part {
             text.push_hex((*octet).into(), 2);
         }
-        text.write(f)?;
+        f.write_str(text.as_str())?;
     }
     Ok(())
 }

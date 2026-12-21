@@ -22,7 +22,7 @@ use super::{Error, Fault};
 macro_rules! type_of_identity {
     (
         $(#[$doc:meta])*
-        $name:ident, $member:literal, $errors:literal { $($(#[$variant_doc:meta])* $variant:ident = $bits:literal,)* }
+        $name:ident, $member:literal { $($(#[$variant_doc:meta])* $variant:ident = $bits:literal,)* }
     ) => {
         $(#[$doc])*
         #[non_exhaustive]
@@ -30,17 +30,6 @@ macro_rules! type_of_identity {
         #[repr(u8)]
         pub enum $name {
             $($(#[$variant_doc])* $variant = $bits,)*
-        }
-
-        impl $name {
-            /// Reads the type from the first octet of a mobile identity.
-            ///
-            /// # Errors
-            ///
-            #[doc = $errors]
-            pub fn of(first_octet: u8) -> Result<Self, Error> {
-                Self::try_from(first_octet & 0x07)
-            }
         }
 
         impl TryFrom<u8> for $name {
@@ -75,11 +64,10 @@ type_of_identity! {
     /// use oxirush_utils::identity::MobileIdentityType5gs;
     ///
     /// // The first octet of a 5G-GUTI
-    /// assert_eq!(MobileIdentityType5gs::of(0xf2)?, MobileIdentityType5gs::Guti);
+    /// assert_eq!(MobileIdentityType5gs::of(0xf2), MobileIdentityType5gs::Guti);
     /// assert_eq!(u8::from(MobileIdentityType5gs::Imeisv), 5);
-    /// # Ok::<(), oxirush_utils::identity::Error>(())
     /// ```
-    MobileIdentityType5gs, "the 5GS mobile identity", "None: every value of the 3 bits has a type." {
+    MobileIdentityType5gs, "the 5GS mobile identity" {
         /// No identity.
         NoIdentity = 0,
         /// SUCI.
@@ -111,7 +99,7 @@ type_of_identity! {
     /// assert!(MobileIdentityTypeEps::try_from(2).is_err());
     /// # Ok::<(), oxirush_utils::identity::Error>(())
     /// ```
-    MobileIdentityTypeEps, "the EPS mobile identity", "The type is reserved." {
+    MobileIdentityTypeEps, "the EPS mobile identity" {
         /// IMSI.
         Imsi = 1,
         /// IMEI.
@@ -133,7 +121,7 @@ type_of_identity! {
     /// assert_eq!(IdentityType::try_from(3)?, IdentityType::Imeisv);
     /// # Ok::<(), oxirush_utils::identity::Error>(())
     /// ```
-    IdentityType, "the mobile identity of TS 24.008", "The type is reserved." {
+    IdentityType, "the mobile identity of TS 24.008" {
         /// No identity.
         NoIdentity = 0,
         /// IMSI.
@@ -148,3 +136,37 @@ type_of_identity! {
         Tmgi = 5,
     }
 }
+
+impl MobileIdentityType5gs {
+    /// Reads the type from the first octet of a mobile identity.
+    ///
+    /// Each value of the 3 bits has a type.
+    pub const fn of(first_octet: u8) -> Self {
+        match first_octet & 0x07 {
+            0 => Self::NoIdentity,
+            1 => Self::Suci,
+            2 => Self::Guti,
+            3 => Self::Imei,
+            4 => Self::STmsi,
+            5 => Self::Imeisv,
+            6 => Self::MacAddress,
+            _ => Self::Eui64,
+        }
+    }
+}
+
+macro_rules! of_the_first_octet {
+    ($($name:ident),*) => {$(
+        impl $name {
+            /// Reads the type from the first octet of a mobile identity.
+            ///
+            /// # Errors
+            ///
+            /// The type is reserved.
+            pub fn of(first_octet: u8) -> Result<Self, Error> {
+                Self::try_from(first_octet & 0x07)
+            }
+        }
+    )*};
+}
+of_the_first_octet!(MobileIdentityTypeEps, IdentityType);

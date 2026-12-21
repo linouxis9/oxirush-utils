@@ -17,14 +17,14 @@
 
 //! The SUCI, its routing indicator and its protection scheme.
 
-use super::digits::decimal;
 #[cfg(feature = "alloc")]
-use super::digits::decimal_count;
+use super::nai_suci::{MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain};
+use super::numbers::decimal;
 #[cfg(feature = "alloc")]
-use super::nai::{MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain};
+use super::numbers::decimal_count;
 use super::plmn::FILLER;
 #[cfg(feature = "alloc")]
-use super::text::{Text, write_hex};
+use super::text::{Text, is_plain, pad, write_hex};
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
 use super::{Faults, Imsi, Plmn, SupiType, Tolerated, tbcd};
@@ -209,7 +209,7 @@ impl Default for RoutingIndicator {
 
 impl fmt::Display for RoutingIndicator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.pad(self.as_str())
     }
 }
 
@@ -619,8 +619,9 @@ impl fmt::Display for ImsiSuci {
                 text.push(msin);
                 text.write(f)
             }
+            None if !is_plain(f) => pad(f, self),
             None => {
-                text.write(f)?;
+                f.write_str(text.as_str())?;
                 write!(f, "{}-", self.key_id)?;
                 write_hex(f, &self.output)
             }
@@ -696,6 +697,9 @@ impl FromStr for ImsiSuci {
 /// `suci-0-208-93-0-0-0-0000000001`. It cannot be parsed: a realm and a username
 /// can both contain hyphens, so two SUCIs can have the same text. Parse an
 /// [`ImsiSuci`] or a [`NaiSuci`] instead.
+///
+/// The text of an IMSI in NAI format has the realm in the place of the MCC and
+/// the MNC. The realm does not say whether the MNC has two or three digits.
 ///
 /// ```
 /// use oxirush_utils::identity::{ImsiSuci, NaiSuci, Plmn, RoutingIndicator, Suci, SupiType};
@@ -863,10 +867,25 @@ impl Suci {
 }
 
 #[cfg(feature = "alloc")]
+impl From<ImsiSuci> for Suci {
+    fn from(suci: ImsiSuci) -> Self {
+        Self::Imsi(suci)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl From<NaiSuci> for Suci {
+    fn from(suci: NaiSuci) -> Self {
+        Self::Nai(suci)
+    }
+}
+
+#[cfg(feature = "alloc")]
 impl fmt::Display for Suci {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let suci = match self {
             Self::Imsi(suci) => return suci.fmt(f),
+            Self::Nai(_) if !is_plain(f) => return pad(f, self),
             Self::Nai(suci) => suci,
         };
         let (kind, realm) = (suci.supi_type().type_number(), suci.realm());

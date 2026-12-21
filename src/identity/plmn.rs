@@ -17,7 +17,7 @@
 
 //! The PLMN identity.
 
-use super::digits::decimal;
+use super::numbers::decimal;
 use super::text::Text;
 use super::{Error, Fault};
 use core::fmt;

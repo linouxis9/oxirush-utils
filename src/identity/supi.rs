@@ -19,7 +19,7 @@
 
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
-use {super::Imsi, super::digits::decimal, alloc::string::String, core::fmt, core::str::FromStr};
+use {super::Imsi, super::numbers::decimal, alloc::string::String, core::fmt, core::str::FromStr};
 
 /// The type of a SUPI.
 ///
@@ -140,8 +140,8 @@ const LONGEST_NAI: usize = 253 + 1 + 253;
 /// `imsi-208930000000001`, `nai-user@example.com`.
 ///
 /// Only the length, the `@` and the presence of a realm are checked. Use
-/// [`nai::check_username`](super::nai::check_username) and
-/// [`nai::check_realm`](super::nai::check_realm) to check the grammar.
+/// [`nai::check_username`](super::nai_suci::check_username) and
+/// [`nai::check_realm`](super::nai_suci::check_realm) to check the grammar.
 ///
 /// ```
 /// use oxirush_utils::identity::{Supi, SupiType};
@@ -279,7 +279,7 @@ impl From<Imsi> for Supi {
 #[cfg(feature = "alloc")]
 impl fmt::Display for Supi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text)
+        f.pad(&self.text)
     }
 }
 

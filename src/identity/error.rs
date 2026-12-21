@@ -257,6 +257,24 @@ impl core::ops::Deref for Faults {
     }
 }
 
+impl<'a> IntoIterator for &'a Faults {
+    type Item = &'a Error;
+    type IntoIter = core::slice::Iter<'a, Error>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl IntoIterator for Faults {
+    type Item = Error;
+    type IntoIter = core::iter::Take<core::array::IntoIter<Error, 4>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.faults.into_iter().take(self.length.into())
+    }
+}
+
 impl fmt::Debug for Faults {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_slice().fmt(f)

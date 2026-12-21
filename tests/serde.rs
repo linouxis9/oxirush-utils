@@ -42,7 +42,10 @@ impl Tree for Request {
     fn to_tree(&self) -> Value {
         let mut members = Members::new();
         // Not the order of the alphabet: that of the type.
-        members.put("slices", self.slices.iter().map(Tree::to_tree).collect());
+        members.put(
+            "slices",
+            self.slices.iter().map(Tree::to_tree).collect::<Value>(),
+        );
         members.put("cause", tree::text(self.cause.clone()));
         members.finish()
     }
@@ -321,5 +324,52 @@ fn a_tree_reads_the_numbers_of_128_bits_and_the_options_of_a_format() {
     assert!(
         error.to_string().ends_with("expected a JSON value"),
         "{error}"
+    );
+}
+
+/// An identity is its text in a tree and in serde, and an error has its place.
+#[test]
+fn an_identity_is_its_text() {
+    use oxirush_utils::identity::{
+        Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g,
+        STmsiEps, Supi, Tai5gs, TaiEps,
+    };
+
+    fn there_and_back<T>(text: &str)
+    where
+        T: Tree + PartialEq + std::fmt::Debug + std::str::FromStr<Err: std::fmt::Debug>,
+        T: serde_core::Serialize + serde_core::de::DeserializeOwned,
+    {
+        let value: T = text.parse().unwrap();
+        assert_eq!(value.to_tree(), tree::text(text.to_string()));
+        assert_eq!(tree::from_value::<T>(&value.to_tree()).unwrap(), value);
+        let json = serde_json::to_string(&value).unwrap();
+        assert_eq!(json, format!("\"{text}\""));
+        assert_eq!(serde_json::from_str::<T>(&json).unwrap(), value);
+    }
+    there_and_back::<Plmn>("208-93");
+    there_and_back::<Imsi>("208930000000001");
+    there_and_back::<Imei>("490154203237518");
+    there_and_back::<Imeisv>("4901542032375101");
+    there_and_back::<Supi>("imsi-208930000000001");
+    there_and_back::<RoutingIndicator>("678");
+    there_and_back::<ImsiSuci>("suci-0-208-93-0-0-0-0000000001");
+    there_and_back::<NaiSuci>("type1.rid678.schid0.useriduser17@example.com");
+    there_and_back::<Guti5g>("5g-guti-20893caff81deadbeef");
+    there_and_back::<GutiEps>("4g-guti-20893000201deadbeef");
+    there_and_back::<STmsi5g>("5g-s-tmsi-ff81deadbeef");
+    there_and_back::<STmsiEps>("s-tmsi-01deadbeef");
+    there_and_back::<Tai5gs>("208-93-000001");
+    there_and_back::<TaiEps>("208-93-0001");
+
+    let error = tree::from_value::<Plmn>(&tree::text("208-9")).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid PLMN: invalid mnc: expected 2 or 3 digits, found 1"
+    );
+    let error = tree::from_value::<Imsi>(&tree::unsigned(1)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid IMSI: expected a string, found 1"
     );
 }

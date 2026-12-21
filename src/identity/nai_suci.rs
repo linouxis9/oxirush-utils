@@ -21,9 +21,9 @@
 //! NAI.
 
 #[cfg(feature = "alloc")]
-use super::digits::decimal;
+use super::numbers::decimal;
 #[cfg(feature = "alloc")]
-use super::text::write_hex;
+use super::text::{is_plain, pad, write_hex};
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
 use super::{Faults, Plmn, ProtectionScheme, RoutingIndicator, SupiType, Tolerated};
@@ -761,6 +761,9 @@ fn octets(
 impl fmt::Display for NaiSuci {
     /// Writes the SUCI as [`parse`](NaiSuci::parse) reads it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !is_plain(f) {
+            return pad(f, self);
+        }
         let (kind, routing, scheme) = (
             self.supi_type.type_number(),
             self.routing_indicator,
