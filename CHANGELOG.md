@@ -42,6 +42,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `tree::read` takes a `&'static str` as the name of the type.
 - Error messages are shorter and have one form:
   `invalid mnc: expected 2 or 3 digits, found 1`.
+- `tree::Error` is one pointer (it was 56 octets), so a `Result` of it is smaller.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.
 
 ### Migration from 0.5

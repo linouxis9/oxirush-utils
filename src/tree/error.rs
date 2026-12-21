@@ -17,6 +17,7 @@
 
 //! The error type of the tree module.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use core::fmt;
 
@@ -58,7 +59,11 @@ pub enum ErrorKind {
 /// );
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error {
+pub struct Error(Box<Inner>);
+
+// Behind one pointer, so that a `Result` with an `Error` stays small.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Inner {
     kind: ErrorKind,
     at: String,
     reason: String,
@@ -69,24 +74,24 @@ pub struct Error {
 impl Error {
     /// Creates an error.
     pub fn new(kind: ErrorKind, at: impl Into<String>, reason: impl Into<String>) -> Self {
-        Self {
+        Self(Box::new(Inner {
             kind,
             at: at.into(),
             reason: reason.into(),
             type_name: None,
             code: None,
-        }
+        }))
     }
 
     /// Adds a code that is specific to the protocol.
     pub fn with_code(mut self, code: u16) -> Self {
-        self.code = Some(code);
+        self.0.code = Some(code);
         self
     }
 
     /// Adds the name of the type that was read, such as `S-NSSAI`.
     pub fn with_type_name(mut self, name: &'static str) -> Self {
-        self.type_name = Some(name);
+        self.0.type_name = Some(name);
         self
     }
 
@@ -94,35 +99,36 @@ impl Error {
     ///
     /// [`from_value`](super::from_value) sets it to [`Tree::NAME`](super::Tree::NAME).
     pub fn type_name(&self) -> Option<&'static str> {
-        self.type_name
+        self.0.type_name
     }
 
     /// Returns the code of the protocol, if there is one.
     pub fn code(&self) -> Option<u16> {
-        self.code
+        self.0.code
     }
 
     /// Returns the kind of the error.
     pub fn kind(&self) -> ErrorKind {
-        self.kind
+        self.0.kind
     }
 
     /// Returns the place of the error, such as `/cause/value`.
     ///
     /// This is empty for the root of the tree.
     pub fn at(&self) -> &str {
-        &self.at
+        &self.0.at
     }
 
+    #[cfg(feature = "tables")]
     pub(crate) fn moved(mut self, path: String) -> Self {
-        self.at = path;
+        self.0.at = path;
         self
     }
 
     // Does nothing if the error has a place already.
     pub(crate) fn located(mut self, path: &str) -> Self {
-        if self.at.is_empty() {
-            self.at = String::from(path);
+        if self.0.at.is_empty() {
+            self.0.at = String::from(path);
         }
         self
     }
@@ -144,21 +150,32 @@ impl Error {
     /// assert_eq!(error.at(), "/sst");
     /// ```
     pub fn reason(&self) -> &str {
-        &self.reason
+        &self.0.reason
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(name) = self.type_name {
+        if let Some(name) = self.0.type_name {
             write!(f, "invalid {name}: ")?;
         }
-        f.write_str(&self.reason)?;
-        match self.at.is_empty() {
+        f.write_str(&self.0.reason)?;
+        match self.0.at.is_empty() {
             true => Ok(()),
-            false => write!(f, " at {}", self.at),
+            false => write!(f, " at {}", self.0.at),
         }
     }
 }
 
 impl core::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_is_one_pointer() {
+        assert_eq!(size_of::<Error>(), size_of::<usize>());
+        assert_eq!(size_of::<Result<(), Error>>(), size_of::<usize>());
+    }
+}
