@@ -142,8 +142,12 @@ pub fn read<T>(
     }
 }
 
-// Shortens a long value for an error message.
+// Shortens a value for an error message. An object or a list can have a secret
+// in it, so this gives only its type.
 fn written(value: &Value) -> String {
+    if matches!(value, Value::Object(_) | Value::Array(_)) {
+        return type_of(value).to_string();
+    }
     let text = value.to_string();
     match text.char_indices().nth(40) {
         Some((end, _)) => format!("{}…", &text[..end]),
@@ -418,8 +422,8 @@ impl Reading {
 
     /// Returns the start of a value for an error message.
     ///
-    /// Inside [`secret`](Self::secret) this is only its type, such as
-    /// `a string`.
+    /// For an object or a list, and inside [`secret`](Self::secret), this is only
+    /// its type, such as `a list`.
     pub fn shown(&self, value: &Value) -> String {
         match self.secret {
             true => type_of(value).to_string(),
@@ -530,14 +534,24 @@ impl Reading {
     ///
     /// Returns the index of the name and its content. Read the content inside
     /// [`within`](Self::within), so that errors name the alternative.
+    ///
+    /// An alternative without content is written as its name alone. If the
+    /// choice has one, call [`named`](Self::named) when the value is a string.
     pub fn alternative<'v>(
         &mut self,
         value: &'v Value,
         names: &'static [&'static str],
     ) -> Result<(usize, &'v Value), Refused> {
-        let mut members = value.as_object().into_iter().flatten();
-        let (Some((written, held)), None) = (members.next(), members.next()) else {
+        let Some(members) = value.as_object() else {
             return Err(self.mismatch("an object with one member", value));
+        };
+        let mut each = members.iter();
+        let (Some((written, held)), None) = (each.next(), each.next()) else {
+            let why = format!(
+                "expected an object with one member, found {} members",
+                members.len()
+            );
+            return Err(self.refuse(ErrorKind::Value, why));
         };
         let Some(position) = named(names, written) else {
             let why = self.unknown("alternative", written, names);

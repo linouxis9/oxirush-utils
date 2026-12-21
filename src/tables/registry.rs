@@ -91,6 +91,9 @@ pub(super) fn ie_type_info<P: Registry>(ie_type: u16) -> Option<&'static IeTypeI
 /// These are the IEs with a [secret value](IeTypeInfo::secret), and those of
 /// [`Protocol::holds_secret`]. Errors and the `Debug` of a
 /// [`RawIe`](super::RawIe) do not show their content.
+///
+/// This works by IE type. If the length of an IE is wrong, a part of a secret can
+/// be read as another IE, and `Debug` shows it.
 pub fn holds_secret<P: Registry>(ie_type: u16) -> bool {
     P::holds_secret(ie_type) || ie_type_info::<P>(ie_type).is_some_and(|info| info.secret)
 }

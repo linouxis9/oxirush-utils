@@ -636,8 +636,8 @@ pub trait Codec<'a>: Sized {
     const LAYOUT: Option<&'static crate::fields::Layout> = None;
     /// Whether the value may contain a secret, such as a key.
     ///
-    /// The macros write `true` if a field or an IE of the value has one. See
-    /// [`holds_secret`].
+    /// The macros write `true` if a field or an IE of the value has one. If you
+    /// write the codec by hand, set it yourself. See [`holds_secret`].
     const SECRET: bool = false;
 
     /// Decodes the content of an IE. `M` chooses whether the value borrows it.

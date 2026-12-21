@@ -380,7 +380,7 @@ fn a_refusal_says_the_member_and_why() {
         refused(&|tree| tree["payload"] = tree!([192, 255])),
         value(
             "/payload",
-            "expected octets of two hexadecimal digits each, found [192,255]"
+            "expected octets of two hexadecimal digits each, found a list"
         )
     );
     assert_eq!(
@@ -433,7 +433,7 @@ fn a_refusal_says_the_member_and_why() {
         refused(&|tree| tree["either"] = tree!({"number": 1, "other": 2})),
         value(
             "/either",
-            "expected an object with one member, found {\"number\":1,\"other\":2}"
+            "expected an object with one member, found 2 members"
         )
     );
     // A member that the type has not, one that is missing, one that is there twice.
@@ -452,12 +452,17 @@ fn a_refusal_says_the_member_and_why() {
         value("", "duplicate member \"flag\"")
     );
     let (_, _, why) = refused(&|tree| *tree = tree!([1, 2]));
-    assert_eq!(why, "expected an object, found [1,2]");
-    // What is written is shown as far as it says which value it is.
-    let (_, _, why) = refused(&|tree| tree["name"] = tree!(["x".repeat(100)]));
+    assert_eq!(why, "expected an object, found a list");
+    let (_, _, why) = refused(&|tree| tree["either"] = tree!(7));
+    assert_eq!(why, "expected an object with one member, found 7");
+    // A long text is cut.
+    let (_, _, why) = refused(&|tree| tree["count"] = tree!("x".repeat(100)));
     assert_eq!(
         why,
-        format!("expected a string, found [\"{}…", "x".repeat(38))
+        format!(
+            "expected a number from 0 to 18446744073709551615, found \"{}…",
+            "x".repeat(39)
+        )
     );
 }
 

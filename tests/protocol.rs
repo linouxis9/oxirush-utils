@@ -18,7 +18,7 @@
 //! The trees of a small protocol: what an error and a `Debug` hide, and edits by path.
 
 use core::fmt;
-use oxirush_utils::fields::{Borrowing, FieldError, SecretTextLv8, TextLv8};
+use oxirush_utils::fields::{Borrowing, FieldError, SecretLv8, SecretTextLv8, TextLv8};
 use oxirush_utils::tables::{
     self, AnyInterface, Checking, Deviation, IeFault, Protocol, RawIe, Table, TableFinding,
 };
@@ -115,6 +115,7 @@ ies! {
     4 "Flow" grouped "Table 7.4" => Flow<'a>;
     5 "Group" grouped "Table 7.5" => Group<'a>;
     6 "Key" variable "Clause 7.6";
+    7 "Proof" variable "Clause 7.7" => Proof<'a>;
 }
 
 layout! {
@@ -127,6 +128,14 @@ layout! {
     /// A name and its password.
     pub struct Login<'a> "Clause 7.2" {
         fields { level "Level": u8, password "Password": SecretTextLv8<'a> }
+    }
+
+    /// A secret between other fields.
+    pub struct Proof<'a> "Clause 7.7" {
+        fields { method "Method": u16, user "User": TextLv8<'a>, secret "Secret": SecretLv8<'a> }
+        flags(u8) { has_port "HAS": 1 }
+        port "Port": u16 if has_port,
+        realm "Realm": TextLv8<'a>,
     }
 }
 
@@ -166,6 +175,7 @@ table! {
         session: "Session" O Session<'a>,
         flows: "Flow" O* Flow<'a>,
         groups: "Group" O* Group<'a>,
+        proof: "Proof" O Proof<'a>,
     }
 }
 
@@ -189,8 +199,8 @@ fn read(ies: &Value) -> core::result::Result<Body<'static>, tree::Error> {
 fn an_ie_with_a_secret_field_holds_a_secret() {
     let secret = |ie_type| tables::holds_secret::<Small>(ie_type);
     let held: Vec<u16> = (0..=8).filter(|ie_type| secret(*ie_type)).collect();
-    // The login, the session and the group that contain one, and the key
-    assert_eq!(held, [2, 3, 5, 6]);
+    // The login, the session and the group that contain one, the key and the proof
+    assert_eq!(held, [2, 3, 5, 6, 7]);
 }
 
 /// `{"octets": ..}` and a malformed IE hide a secret too.
@@ -283,4 +293,174 @@ fn debug_hides_the_octets_after_a_secret() {
         format!("{login:?}"),
         "Login { level: 1, password: SecretTextLv8(1 octets), extra: 5 octets }"
     );
+}
+
+/// With a wrong length, the other fields of a value have octets of its secret.
+#[test]
+fn debug_hides_the_fields_that_a_secret_can_move_to() {
+    let debug = |octets: &[u8]| {
+        let proof = <Proof as tables::Codec>::decode(octets).unwrap();
+        let mut encoded = Vec::new();
+        tables::Codec::encode(&proof, &mut encoded).unwrap();
+        assert_eq!(encoded, octets);
+        format!("{proof:?}")
+    };
+    // The secret is 0x01 to 0x06
+    let right = b"\x00\x09\x02me\x06\x01\x02\x03\x04\x05\x06\x01\x00\x50\x02io";
+    assert_eq!(
+        debug(right),
+        "Proof { method: 9, user: 3 octets, secret: SecretLv8(6 octets), has_port: true, \
+         spare: 0, port: 2 octets, realm: 3 octets, extra: 0 octets }"
+    );
+    // The length of the secret is 1: the port and the realm have the rest of it
+    let short = b"\x00\x09\x02me\x01\x01\x01\x03\x04\x02\x05\x06\x01\x00";
+    assert_eq!(
+        debug(short),
+        "Proof { method: 9, user: 3 octets, secret: SecretLv8(1 octets), has_port: true, \
+         spare: 0, port: 2 octets, realm: 3 octets, extra: 2 octets }"
+    );
+}
+
+/// The members of a tree, each as its path and its value, from the leaves up.
+fn places(value: &Value, at: &str, found: &mut Vec<(String, Value)>) {
+    match value {
+        Value::Object(members) => members
+            .iter()
+            .for_each(|(name, value)| places(value, &format!("{at}/{name}"), found)),
+        Value::Array(entries) => entries
+            .iter()
+            .enumerate()
+            .for_each(|(index, value)| places(value, &format!("{at}/{index}"), found)),
+        _ => {}
+    }
+    found.push((at.into(), value.clone()));
+}
+
+/// Each error that a tree with a secret can give, for a secret at its place or in a wrong
+/// form of the IEs around it.
+#[test]
+fn no_error_of_a_table_shows_a_secret() {
+    // As a text, as octets and as a number
+    let marks = ["s3cret", "733363726574", "987654321"];
+    let ies = tree!({
+        "Name": "n",
+        "Login": {"Level": 1, "Password": "s3cret"},
+        "Session": {
+            "Name": "n",
+            "Login": {"Level": 1, "Password": "s3cret"},
+            "Flow": [{"Name": "f"}],
+        },
+        "Flow": [{"Name": "f"}],
+        "Group": [{"Name": "g", "Session": {"Login": {"Level": 1, "Password": "s3cret"}}}],
+        "Proof": {"Method": 1, "User": "u", "Secret": "733363726574", "Realm": "r"},
+        "Key": {"octets": "733363726574"},
+    });
+    read(&ies).unwrap();
+    let shows = |text: &str| marks.iter().any(|mark| text.contains(&mark[..5]));
+    let mut found = Vec::new();
+    places(&ies, "", &mut found);
+    found.retain(|(_, value)| shows(&value.to_string()));
+    assert_eq!(found.len(), 15);
+    let mut errors = 0;
+    for (at, was) in &found {
+        let mut forms = vec![
+            tree!([was.clone()]),
+            tree!([[was.clone()]]),
+            tree!([was.clone(), was.clone()]),
+            tree!([was.clone(), 1]),
+            tree!({"octets": was.clone()}),
+            tree!([{"octets": was.clone()}]),
+            tree!({"octets": was.clone(), "length": 1}),
+            tree!({"Bogus": was.clone()}),
+            tree!({"9": was.clone()}),
+            tree!({"Name": was.clone()}),
+            tree!({"Flow": was.clone()}),
+            tree!({"Session": [was.clone()]}),
+            tree!({"unknown octets": was.clone()}),
+            tree!(was.to_string()),
+        ];
+        // The value itself, with one member more or with a member of a wrong form
+        if let Value::Object(members) = was {
+            for (name, value) in [
+                ("Bogus", tree!(1)),
+                ("Level", tree!(987_654_321)),
+                ("Method", tree!("s3cret")),
+                ("Name", tree!(1)),
+                ("Flow", tree!({"Name": "f"})),
+                ("9", tree!({"octets": "01"})),
+                ("Spare", tree!(987_654_321)),
+                ("unknown octets", tree!("s3cret")),
+            ] {
+                let mut members = members.clone();
+                members.insert(name.into(), value);
+                forms.push(Value::Object(members));
+            }
+        }
+        for mark in marks {
+            forms.push(tree!(mark));
+            forms.push(tree!([mark]));
+            forms.push(tree!({"octets": mark}));
+            forms.push(tree!({"Password": mark}));
+            // Longer than each length
+            forms.push(tree!(mark.repeat(60)));
+        }
+        forms.extend([
+            tree!(987_654_321),
+            tree!([987_654_321]),
+            tree!(-1),
+            tree!(true),
+        ]);
+        for form in forms {
+            let mut written = ies.clone();
+            match at.is_empty() {
+                true => written = form,
+                false => tree::set(&mut written, at, form).unwrap(),
+            }
+            let Err(error) = read(&written) else { continue };
+            errors += 1;
+            for text in [
+                error.to_string(),
+                format!("{error:?}"),
+                error.reason().into(),
+            ] {
+                assert!(!shows(&text), "{at} as {written}: {text}");
+            }
+        }
+    }
+    assert!(errors > 200, "{errors}");
+}
+
+/// The errors of an edit and of a selection at the places of a secret.
+#[test]
+fn no_error_of_a_path_shows_a_secret() {
+    let login = tree!({"Level": 1, "Password": "s3cret"});
+    let message = tree!({"message": "Request", "ies": {"Login": login.clone(), "Group": [{"Session": {"Login": login}}]}});
+    let mut errors = 0;
+    for place in ["/small/Login", "/small/Group/0/Session", "/small/Group"] {
+        for below in [
+            "/x",
+            "/0",
+            "/0/x",
+            "/Password/x",
+            "/Password/0",
+            "/Login/Password/x/y",
+            "/-",
+            "/*/x",
+        ] {
+            let path = format!("{place}{below}");
+            let mut edited = message.clone();
+            let results = [
+                tables::select::<Small>(&message, &path).map(|_| ()),
+                tables::set::<Small>(&mut edited, &path, "s3cret"),
+            ];
+            for error in results.into_iter().filter_map(core::result::Result::err) {
+                errors += 1;
+                assert!(
+                    !format!("{error} {error:?}").contains("s3c"),
+                    "{path}: {error}"
+                );
+            }
+        }
+    }
+    assert!(errors > 20, "{errors}");
 }

@@ -52,6 +52,9 @@ pub trait Field<'a>: Sized {
     ///
     /// Errors do not show the content of a value with such a field. The `Debug`
     /// of a [`RawIe`](crate::tables::RawIe) of its IE type does not either.
+    ///
+    /// The `Debug` of the value itself hides the secret and each field that can
+    /// have a part of it if a length is wrong: `user: 3 octets`.
     const SECRET: bool = false;
 }
 
@@ -126,6 +129,20 @@ pub fn put<'a, F: Field<'a>>(
     }
     field.write(out);
     Ok(())
+}
+
+/// Adds a field to a `Debug` output by its size, because it can have the octets
+/// of a secret.
+#[doc(hidden)]
+pub fn debug_size<'a, F: Field<'a>>(
+    shown: &mut fmt::DebugStruct<'_, '_>,
+    name: &str,
+    field: Option<&F>,
+) {
+    match field {
+        Some(field) => shown.field(name, &format_args!("{} octets", field.size())),
+        None => shown.field(name, &format_args!("None")),
+    };
 }
 
 /// The layout of a value, for a test that compares it with the specification.

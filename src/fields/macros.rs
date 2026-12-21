@@ -659,6 +659,10 @@ macro_rules! reads_itself {
 /// they disagree.
 ///
 /// A value with one field and no flags has the tree of that field.
+///
+/// If a field is a secret, such as [`SecretLv8`](crate::fields::SecretLv8),
+/// `Debug` prints only the size of each field that can have a part of it if a
+/// length is wrong.
 #[macro_export]
 #[cfg(feature = "tables")]
 macro_rules! layout {
@@ -700,13 +704,32 @@ macro_rules! layout {
         impl $(<$lt>)? core::fmt::Debug for $ty $(<$lt>)? {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 let mut shown = f.debug_struct(stringify!($ty));
-                $($( shown.field(stringify!($head), &self.$head); )*)?
+                // With a wrong length or flag, the octets of a secret can be in any field
+                // from the first one that has no fixed place and size
+                #[allow(unused_mut, unused_variables, unused_assignments)]
+                let mut moved = false;
+                $($(
+                    moved |= <$hkind as $crate::fields::Field>::OCTETS.is_none();
+                    let hidden = <Self as $crate::tables::Codec>::SECRET && !<$hkind as $crate::fields::Field>::SECRET;
+                    match moved && hidden {
+                        true => $crate::fields::debug_size(&mut shown, stringify!($head), Some(&self.$head)),
+                        false => { shown.field(stringify!($head), &self.$head); }
+                    }
+                )*)?
                 $(
                     $( shown.field(stringify!($flag), &self.$flag); )*
                     shown.field("spare", &self.spare);
-                    $( shown.field(stringify!($field), &self.$field); )*
+                    $(
+                        $( let _ = stringify!($cond); moved = true; )?
+                        moved |= <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::Field>::OCTETS.is_none();
+                        let hidden = <Self as $crate::tables::Codec>::SECRET
+                            && !<$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::Field>::SECRET;
+                        match moved && hidden {
+                            true => $crate::fields::debug_size(&mut shown, stringify!($field), $crate::__layout!(@get [$($cond)?] self.$field)),
+                            false => { shown.field(stringify!($field), &self.$field); }
+                        }
+                    )*
                 )?
-                // If the length of a secret is too small, its last octets are here
                 match <Self as $crate::tables::Codec>::SECRET {
                     true => shown.field("extra", &format_args!("{} octets", self.extra.len())),
                     false => shown.field("extra", &self.extra),

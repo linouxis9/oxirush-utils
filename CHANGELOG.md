@@ -94,11 +94,14 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - An error could show a secret that was read as a tree: as the name of a member, or
   where a value of `layout!` with a secret field had the wrong form. An error of a
   secret now gives only the type of the value, such as `found a string`.
+- An error showed the start of an object or a list that was in the wrong place, and a
+  secret can be in it. It now gives only the type: `found a list`.
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.
 - An IE with a secret field is hidden when it is kept as octets, in errors and in
   `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.
-- `Debug` of a `layout!` value with a secret field showed the octets after the last
-  field. If the length of a secret is too small, they are a part of it.
+- `Debug` of a `layout!` value with a secret field could show a part of the secret. A
+  wrong length moves it to another field, or after the last one. `Debug` now gives the
+  size of each such field: `user: 3 octets`.
 
 ### Migration from 0.5
 

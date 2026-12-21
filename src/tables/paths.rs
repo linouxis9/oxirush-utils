@@ -283,7 +283,9 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     reading: &mut Reading,
 ) -> Result<S, Refused> {
     let Some(members) = value.as_object() else {
-        return Err(reading.mismatch("an object of IEs", value));
+        return reading.secret_if(S::HOLDS_SECRET, |reading| {
+            Err(reading.mismatch("an object of IEs", value))
+        });
     };
     let table = S::TABLE;
     let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
