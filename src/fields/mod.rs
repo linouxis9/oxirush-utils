@@ -381,8 +381,7 @@ pub fn name_from_tree(
         return fqdn_of(name)
             .ok_or_else(|| reading.mismatch("a domain name such as internet.example.com", value));
     }
-    let (_, octets) = reading.alternative(value, field)?;
-    reading.within(field[0], octets, |octets, reading| reading.octets(octets))
+    octets_from_tree(value, reading, field[0])
 }
 
 /// Returns the tree of a UTF-8 string.
@@ -400,7 +399,8 @@ pub fn text_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::
 
 /// Reads the octets back from the tree of [`text_tree`].
 ///
-/// The error never contains the text, which may be secret.
+/// `member` is the name of the member that holds octets that are not UTF-8.
+/// The text can be a secret, so an error shows only the type of the value.
 #[cfg(feature = "tree")]
 #[inline]
 pub fn text_from_tree(
@@ -408,9 +408,19 @@ pub fn text_from_tree(
     reading: &mut crate::tree::Reading,
     member: &'static str,
 ) -> Result<alloc::vec::Vec<u8>, crate::tree::Refused> {
-    if let Some(text) = value.as_str() {
-        return Ok(text.as_bytes().to_vec());
-    }
+    reading.secret(|reading| match value.as_str() {
+        Some(text) => Ok(text.as_bytes().to_vec()),
+        None => octets_from_tree(value, reading, member),
+    })
+}
+
+// Reads the octets of `{"octets": ...}`, where a string was possible too.
+#[cfg(feature = "tree")]
+pub(crate) fn octets_from_tree(
+    value: &crate::tree::Value,
+    reading: &mut crate::tree::Reading,
+    member: &'static str,
+) -> Result<alloc::vec::Vec<u8>, crate::tree::Refused> {
     let octets = value
         .as_object()
         .filter(|members| members.len() == 1)

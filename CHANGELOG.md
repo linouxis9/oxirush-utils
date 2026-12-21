@@ -45,6 +45,12 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `tree::Error` is one pointer (it was 56 octets), so a `Result` of it is smaller.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.
 
+### Fixed
+
+- An error could show a secret that was read as a tree: as the name of a member, or
+  where a value of `layout!` with a secret field had the wrong form. An error of a
+  secret now gives only the type of the value, such as `found a string`.
+
 ### Migration from 0.5
 
 If you use decoded values:

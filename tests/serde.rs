@@ -242,11 +242,11 @@ fn a_refusal_of_a_secret_shows_nothing_of_what_is_written() {
     for (written, why) in [
         (
             oxirush_utils::tree!({ "key": key.clone() }),
-            "expected octets of two hexadecimal digits each, found a secret value",
+            "expected octets of two hexadecimal digits each, found an object",
         ),
         (
             Value::String(format!("{key}5").into()),
-            "expected octets of two hexadecimal digits each, found a secret value",
+            "expected octets of two hexadecimal digits each, found a string",
         ),
         (
             Value::String("5a".repeat(31).into()),

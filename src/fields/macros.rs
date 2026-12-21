@@ -593,6 +593,10 @@ macro_rules! layout {
             // The name used in errors.
             const NAMED: &'static str = $crate::layout!(@named $ie_type, [$($part)?] $ty);
             #[cfg(feature = "tree")]
+            const HOLDS_SECRET: bool = false
+                $($( || <$hkind as $crate::fields::FieldTree>::SECRET )*)?
+                $($( || <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::FieldTree>::SECRET )*)?;
+            #[cfg(feature = "tree")]
             const MEMBERS_TAKE: &'static [(&'static str, &'static $crate::tree::Takes)] = &[
                 $($( ($head_name, <$hkind as $crate::fields::FieldTree>::TAKES), )*)?
                 $(
@@ -825,7 +829,7 @@ macro_rules! layout {
                         return Ok(Self { $head, ..Self::default() });
                     }
                 )*)?
-                let read = reading.members(value, Self::MEMBERS)?;
+                let read = reading.secret_if(Self::HOLDS_SECRET, |reading| reading.members(value, Self::MEMBERS))?;
                 $($(
                     let $head = <$hkind as $crate::fields::FieldTree>::read_member(&read, $head_name, reading)?;
                 )*)?
@@ -950,6 +954,7 @@ macro_rules! layout {
         #[cfg(feature = "tree")]
         impl<'a> $crate::fields::FieldTree<'a> for $ty $(<$lt>)? {
             const TAKES: &'static $crate::tree::Takes = &$crate::tree::Takes::Members(None, Self::MEMBERS_TAKE);
+            const SECRET: bool = Self::HOLDS_SECRET;
             fn to_tree(&self) -> $crate::tree::Value {
                 $crate::tree::Tree::to_tree(self)
             }

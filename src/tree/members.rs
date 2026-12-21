@@ -151,6 +151,18 @@ fn written(value: &Value) -> String {
     }
 }
 
+// What a value is, for the error of a secret.
+fn type_of(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    }
+}
+
 fn counted(octets: usize) -> String {
     match octets {
         1 => "1 octet".to_string(),
@@ -158,8 +170,9 @@ fn counted(octets: usize) -> String {
     }
 }
 
-// Suggests the closest names if there are too many to list.
-fn some_of(names: &[&str], name: &str) -> String {
+// Suggests the names closest to `name` if there are too many to list. A name
+// from a secret is `None`.
+fn some_of(names: &[&str], name: Option<&str>) -> String {
     // The most names that an error lists.
     const ALL: usize = 12;
     let count = names.len();
@@ -168,7 +181,7 @@ fn some_of(names: &[&str], name: &str) -> String {
         _ if count <= ALL => return format!("one of {}", names.join(", ")),
         _ => {}
     }
-    match nearest(names, name, 3)[..] {
+    match name.map_or(Vec::new(), |name| nearest(names, name, 3))[..] {
         [] => format!("one of {} and {} more", names[..8].join(", "), count - 8),
         ref near => format!("one of {count}, such as {}", near.join(", ")),
     }
@@ -177,7 +190,10 @@ fn some_of(names: &[&str], name: &str) -> String {
 pub(crate) fn not_a_member(name: &str, names: &[&str]) -> String {
     match names {
         [] => format!("unknown member {name:?}, expected none"),
-        _ => format!("unknown member {name:?}, expected {}", some_of(names, name)),
+        _ => format!(
+            "unknown member {name:?}, expected {}",
+            some_of(names, Some(name))
+        ),
     }
 }
 
@@ -241,11 +257,21 @@ pub struct Reading {
 }
 
 /// The members of an object, as returned by [`Reading::members`].
-#[derive(Debug)]
+///
+/// `Debug` prints the names only, because a value can be a secret.
 pub struct Read<'v> {
     names: &'static [&'static str],
     // In the order of the names. `null` counts as absent.
     values: Vec<Option<&'v Value>>,
+}
+
+impl core::fmt::Debug for Read<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let there = self.names.iter().zip(&self.values);
+        let there = there.filter_map(|(name, value)| value.map(|_| name));
+        f.write_str("Read")?;
+        f.debug_set().entries(there).finish()
+    }
 }
 
 impl<'v> Read<'v> {
@@ -291,7 +317,41 @@ impl Reading {
         self.refuse(ErrorKind::Value, why)
     }
 
-    /// Reads a secret. Errors inside `read` do not show the value.
+    // The reason for a name that is not in `names`.
+    fn unknown(&self, what: &str, name: &str, names: &[&str]) -> String {
+        match self.secret {
+            false => format!(
+                "unknown {what} {name:?}, expected {}",
+                some_of(names, Some(name))
+            ),
+            true => format!("unknown {what}, expected {}", some_of(names, None)),
+        }
+    }
+
+    /// Same as [`secret`](Self::secret) if `secret` is `true`. Otherwise this
+    /// only calls `read`.
+    #[doc(hidden)]
+    pub fn secret_if<T>(
+        &mut self,
+        secret: bool,
+        read: impl FnOnce(&mut Self) -> Result<T, Refused>,
+    ) -> Result<T, Refused> {
+        match secret {
+            true => self.secret(read),
+            false => read(self),
+        }
+    }
+
+    // Returns `true` inside `secret`.
+    #[cfg(feature = "tables")]
+    pub(crate) fn is_secret(&self) -> bool {
+        self.secret
+    }
+
+    /// Reads a secret.
+    ///
+    /// Errors inside `read` show the type of the value and its length, but
+    /// nothing of its content.
     pub fn secret<T>(
         &mut self,
         read: impl FnOnce(&mut Self) -> Result<T, Refused>,
@@ -304,10 +364,11 @@ impl Reading {
 
     /// Returns the start of a value for an error message.
     ///
-    /// Returns nothing of the value inside [`secret`](Self::secret).
+    /// Inside [`secret`](Self::secret) this is only its type, such as
+    /// `a string`.
     pub fn shown(&self, value: &Value) -> String {
         match self.secret {
-            true => "a secret value".to_string(),
+            true => type_of(value).to_string(),
             false => written(value),
         }
     }
@@ -330,7 +391,11 @@ impl Reading {
             // Fast path: an exact match.
             let exact = names.iter().position(|name| *name == written);
             let Some(position) = exact.or_else(|| named(names, written)) else {
-                let why = not_a_member(written, names);
+                let why = match self.secret {
+                    false => not_a_member(written, names),
+                    true if names.is_empty() => "unknown member, expected none".to_string(),
+                    true => format!("unknown member, expected {}", some_of(names, None)),
+                };
                 return Err(self.refuse(ErrorKind::NoSuchMember, why));
             };
             if found[position] {
@@ -415,10 +480,7 @@ impl Reading {
             return Err(self.mismatch("an object with one member", value));
         };
         let Some(position) = named(names, written) else {
-            let why = format!(
-                "unknown alternative {written:?}, expected {}",
-                some_of(names, written)
-            );
+            let why = self.unknown("alternative", written, names);
             return Err(self.refuse(ErrorKind::NoSuchMember, why));
         };
         Ok((position, held))
@@ -475,7 +537,7 @@ impl Reading {
             },
         };
         named(names, text).ok_or_else(|| {
-            let why = format!("unknown name {text:?}, expected {}", some_of(names, text));
+            let why = self.unknown("name", text, names);
             self.refuse(ErrorKind::Value, why)
         })
     }

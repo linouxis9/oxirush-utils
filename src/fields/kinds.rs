@@ -5,9 +5,9 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::net::{Ipv4Addr, Ipv6Addr};
 
-#[cfg(feature = "tree")]
-use super::text_from_tree;
 use super::{Borrowing, Deviate, FieldError, Finding, MakeOctets, Octets, Path, together};
+#[cfg(feature = "tree")]
+use super::{octets_from_tree, text_from_tree};
 
 /// A type that a field of a value can have.
 ///
@@ -72,6 +72,10 @@ pub trait FieldTree<'a>: Field<'a> {
     ) -> Result<Self, crate::tree::Refused>;
     /// Describes the trees that the field accepts.
     const TAKES: &'static crate::tree::Takes;
+    /// Whether the field holds a secret, such as a key.
+    ///
+    /// Errors do not show the content of a value with such a field.
+    const SECRET: bool = false;
 }
 
 /// Creates the constants `FIELDS` and `MEMBERS` from the names of the fields.
@@ -930,6 +934,7 @@ impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
 
 #[cfg(feature = "tree")]
 impl<'a, T: FieldTree<'a>> FieldTree<'a> for Counted<T> {
+    const SECRET: bool = T::SECRET;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -940,11 +945,13 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Counted<T> {
         value: &crate::tree::Value,
         reading: &mut crate::tree::Reading,
     ) -> Result<Self, crate::tree::Refused> {
-        let values = reading.list(value, T::from_tree)?;
-        if values.len() > usize::from(u8::MAX) {
-            return Err(reading.mismatch("at most 255 values", value));
-        }
-        Ok(Self(values))
+        reading.secret_if(T::SECRET, |reading| {
+            let values = reading.list(value, T::from_tree)?;
+            if values.len() > usize::from(u8::MAX) {
+                return Err(reading.mismatch("at most 255 values", value));
+            }
+            Ok(Self(values))
+        })
     }
 }
 
@@ -988,6 +995,7 @@ impl<'a, T: Field<'a>> Field<'a> for Each<T> {
 
 #[cfg(feature = "tree")]
 impl<'a, T: FieldTree<'a>> FieldTree<'a> for Each<T> {
+    const SECRET: bool = T::SECRET;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -998,7 +1006,9 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Each<T> {
         value: &crate::tree::Value,
         reading: &mut crate::tree::Reading,
     ) -> Result<Self, crate::tree::Refused> {
-        reading.list(value, T::from_tree).map(Self)
+        reading
+            .secret_if(T::SECRET, |reading| reading.list(value, T::from_tree))
+            .map(Self)
     }
 }
 
@@ -1051,6 +1061,7 @@ impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
 
 #[cfg(feature = "tree")]
 impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
+    const SECRET: bool = T::SECRET;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1061,7 +1072,9 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
         value: &crate::tree::Value,
         reading: &mut crate::tree::Reading,
     ) -> Result<Self, crate::tree::Refused> {
-        reading.list(value, T::from_tree).map(Self)
+        reading
+            .secret_if(T::SECRET, |reading| reading.list(value, T::from_tree))
+            .map(Self)
     }
 }
 
@@ -1535,10 +1548,7 @@ impl<'a> FieldTree<'a> for Fqdn<'a> {
                 reading.mismatch("a domain name such as internet.example.com", value)
             });
         }
-        let (_, content) = reading.alternative(value, &["octets"])?;
-        let octets = reading.within("octets", content, |content, reading| {
-            reading.octets(content)
-        })?;
+        let octets = octets_from_tree(value, reading, "octets")?;
         Ok(Self(octets.into()))
     }
 }
@@ -1587,6 +1597,7 @@ impl<'a> Field<'a> for SecretLv8<'a> {
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretLv8<'a> {
+    const SECRET: bool = true;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1635,6 +1646,7 @@ impl<'a> Field<'a> for SecretRest<'a> {
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretRest<'a> {
+    const SECRET: bool = true;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1690,6 +1702,7 @@ impl<'a> Field<'a> for SecretTextLv8<'a> {
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
+    const SECRET: bool = true;
     const TAKES: &'static crate::tree::Takes = TextLv8::TAKES;
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1827,12 +1840,7 @@ impl<'a> FieldTree<'a> for Digits<'a> {
         let octets = match value.as_str() {
             Some(text) => crate::identity::tbcd::encode(text)
                 .map_err(|_| reading.mismatch("a string of digits, *, #, a, b or c", value))?,
-            None => {
-                let (_, content) = reading.alternative(value, &["octets"])?;
-                reading.within("octets", content, |content, reading| {
-                    reading.octets(content)
-                })?
-            }
+            None => octets_from_tree(value, reading, "octets")?,
         };
         Ok(Self(octets.into()))
     }
@@ -1916,10 +1924,7 @@ macro_rules! identity_lv8 {
                             reading.mismatch("a string of digits, *, #, a, b or c", value)
                         })?
                     }
-                    None => {
-                        let (_, content) = reading.alternative(value, &["octets"])?;
-                        reading.within("octets", content, |content, reading| reading.octets(content))?
-                    }
+                    None => octets_from_tree(value, reading, "octets")?,
                 };
                 if octets.len() > usize::from(<$length>::MAX) {
                     return Err(reading.mismatch(&$crate::__alloc::format!("at most {} octets", <$length>::MAX), value));

@@ -311,10 +311,9 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
                 return Err(reading.refuse(ErrorKind::Value, why));
             }
             // An error must not show a secret.
-            match P::holds_secret(ie_type) {
-                true => reading.secret(|reading| read_ies(&mut scope, row, ie_type, held, reading)),
-                false => read_ies(&mut scope, row, ie_type, held, reading),
-            }
+            reading.secret_if(P::holds_secret(ie_type), |reading| {
+                read_ies(&mut scope, row, ie_type, held, reading)
+            })
         })?;
         let position = match P::WIRE_ORDER {
             true => index,
@@ -359,7 +358,10 @@ fn written_ie<'w, P: TreeProtocol>(
     else {
         return Err(reading.refuse(
             ErrorKind::NoSuchMember,
-            no_such_ie::<P>(table, names, written),
+            match reading.is_secret() {
+                true => alloc::format!("unknown IE in {}", table.name),
+                false => no_such_ie::<P>(table, names, written),
+            },
         ));
     };
     match at {
