@@ -23,6 +23,8 @@ use super::digits::decimal_count;
 #[cfg(feature = "alloc")]
 use super::nai::{MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain};
 use super::plmn::FILLER;
+#[cfg(feature = "alloc")]
+use super::text::{Text, write_hex};
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
 use super::{Faults, Imsi, Plmn, SupiType, Tolerated, tbcd};
@@ -275,13 +277,21 @@ impl ImsiSuci {
         routing_indicator: RoutingIndicator,
         msin: &str,
     ) -> Result<Self, Error> {
-        decimal("msin", msin, 1, 15 - plmn.digits().len())?;
+        Self::of_msin(plmn, routing_indicator, msin.into())
+    }
+
+    fn of_msin(
+        plmn: Plmn,
+        routing_indicator: RoutingIndicator,
+        msin: String,
+    ) -> Result<Self, Error> {
+        decimal("msin", &msin, 1, 15 - plmn.digits().len())?;
         Ok(Self {
             plmn,
             routing_indicator,
             scheme: ProtectionScheme::NULL,
             key_id: 0,
-            output: msin.as_bytes().to_vec(),
+            output: msin.into_bytes(),
         })
     }
 
@@ -391,7 +401,11 @@ impl ImsiSuci {
         octets.extend_from_slice(&self.routing_indicator.to_nas_octets());
         octets.extend_from_slice(&[self.scheme.0, self.key_id]);
         match self.msin() {
-            Some(msin) => octets.extend(tbcd::encode(msin).unwrap_or_default()),
+            // Each octet holds two digits, as in `tbcd::encode`.
+            Some(msin) => octets.extend(msin.as_bytes().chunks(2).map(|pair| {
+                let high = pair.get(1).map_or(FILLER, |digit| digit - b'0');
+                high << 4 | (pair[0] - b'0')
+            })),
             None => octets.extend_from_slice(&self.output),
         }
         octets
@@ -428,19 +442,19 @@ impl ImsiSuci {
     ///
     /// `octets` is not the SUCI of an IMSI, or one of its parts is invalid.
     pub fn from_nas_octets_tolerant(octets: &[u8]) -> Result<Tolerated<Self>, Error> {
-        let (read, mut faults) = Read::of(octets)?;
+        let mut faults = Faults::new();
         let Read {
             plmn,
             routing_indicator,
             scheme,
             key_id,
             output,
-        } = read;
+        } = Read::of(octets, &mut faults)?;
         let suci = match scheme.is_null() {
             true => {
                 null_key(key_id)?;
                 let msin = tbcd::characters(output).map_err(|error| error.of("msin"))?;
-                Self::null(plmn, routing_indicator, &msin)?
+                Self::of_msin(plmn, routing_indicator, msin)?
             }
             false => {
                 let output = output.to_vec();
@@ -466,7 +480,8 @@ impl ImsiSuci {
     ///
     /// Same as [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
     pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
-        let (read, mut faults) = Read::of(octets)?;
+        let mut faults = Faults::new();
+        let read = Read::of(octets, &mut faults)?;
         match read.scheme.is_null() {
             true => {
                 null_key(read.key_id)?;
@@ -504,7 +519,7 @@ struct Read<'a> {
 
 #[cfg(feature = "alloc")]
 impl<'a> Read<'a> {
-    fn of(octets: &'a [u8]) -> Result<(Self, Faults), Error> {
+    fn of(octets: &'a [u8], faults: &mut Faults) -> Result<Self, Error> {
         let member = "suci";
         let [first, p1, p2, p3, r1, r2, scheme, key_id, output @ ..] = octets else {
             return Err(Error::length(member, "octets", octets.len(), 9, usize::MAX));
@@ -512,7 +527,6 @@ impl<'a> Read<'a> {
         if output.is_empty() {
             return Err(Error::length(member, "octets", octets.len(), 9, usize::MAX));
         }
-        let mut faults = Faults::new();
         let (format, kind) = ((first >> 4) & 0x07, first & 0x07);
         if kind != 1 || matches!(format, 1..=3) {
             let fault = Fault::Octet {
@@ -535,14 +549,13 @@ impl<'a> Read<'a> {
                 Fault::Spare { given: *scheme },
             ));
         }
-        let read = Self {
+        Ok(Self {
             plmn: Plmn::from_nas_octets([*p1, *p2, *p3])?,
             routing_indicator: RoutingIndicator::from_nas_octets([*r1, *r2])?,
             scheme: ProtectionScheme::new(scheme & 0x0f)?,
             key_id: *key_id,
             output,
-        };
-        Ok((read, faults))
+        })
     }
 }
 
@@ -592,19 +605,25 @@ impl fmt::Display for ImsiSuci {
     ///
     /// The scheme is one hexadecimal digit, and the key identifier is decimal.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (plmn, routing, scheme, key) = (
-            self.plmn,
-            self.routing_indicator,
-            self.scheme.0,
-            self.key_id,
-        );
-        write!(f, "suci-0-{plmn}-{routing}-{scheme:x}-{key}-")?;
+        let mut text = Text::<40>::new();
+        for part in ["suci-0-", self.plmn.mcc(), "-", self.plmn.mnc(), "-"] {
+            text.push(part);
+        }
+        text.push(self.routing_indicator.as_str());
+        text.push("-");
+        text.push_hex(self.scheme.0.into(), 1);
+        text.push("-");
         match self.msin() {
-            Some(msin) => f.write_str(msin),
-            None => self
-                .output
-                .iter()
-                .try_for_each(|octet| write!(f, "{octet:02x}")),
+            Some(msin) => {
+                text.push("0-");
+                text.push(msin);
+                text.write(f)
+            }
+            None => {
+                text.write(f)?;
+                write!(f, "{}-", self.key_id)?;
+                write_hex(f, &self.output)
+            }
         }
     }
 }
@@ -857,9 +876,7 @@ impl fmt::Display for Suci {
         write!(f, "suci-{kind}-{realm}-{routing}-{scheme:x}-{key}-")?;
         match (suci.clear(), suci.concealed_output()) {
             (Some(clear), _) => f.write_str(clear),
-            (None, output) => {
-                (output.unwrap_or_default().iter()).try_for_each(|octet| write!(f, "{octet:02x}"))
-            }
+            (None, output) => write_hex(f, output.unwrap_or_default()),
         }
     }
 }

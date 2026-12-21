@@ -22,6 +22,8 @@
 
 #[cfg(feature = "alloc")]
 use super::digits::decimal;
+#[cfg(feature = "alloc")]
+use super::text::write_hex;
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
 use super::{Faults, Plmn, ProtectionScheme, RoutingIndicator, SupiType, Tolerated};
@@ -756,11 +758,6 @@ fn octets(
 }
 
 #[cfg(feature = "alloc")]
-fn hexadecimal(f: &mut fmt::Formatter<'_>, octets: &[u8]) -> fmt::Result {
-    octets.iter().try_for_each(|octet| write!(f, "{octet:02x}"))
-}
-
-#[cfg(feature = "alloc")]
 impl fmt::Display for NaiSuci {
     /// Writes the SUCI as [`parse`](NaiSuci::parse) reads it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -775,14 +772,14 @@ impl fmt::Display for NaiSuci {
             write!(f, "userid{clear}")?;
         } else if let Some((public_key, ciphertext, tag)) = self.ecies() {
             write!(f, "hnkey{key}.ecckey")?;
-            hexadecimal(f, public_key)?;
+            write_hex(f, public_key)?;
             f.write_str(".cip")?;
-            hexadecimal(f, ciphertext)?;
+            write_hex(f, ciphertext)?;
             f.write_str(".mac")?;
-            hexadecimal(f, tag)?;
+            write_hex(f, tag)?;
         } else {
             write!(f, "hnkey{key}.out")?;
-            hexadecimal(f, &self.output)?;
+            write_hex(f, &self.output)?;
         }
         write!(f, "@{}", self.realm)
     }

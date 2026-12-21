@@ -17,6 +17,7 @@
 
 //! The temporary identities: 5G-GUTI, 5G-S-TMSI, EPS GUTI and S-TMSI.
 
+use super::text::Text;
 use super::{Error, Fault, Faults, Plmn, Tolerated};
 use core::fmt;
 use core::str::FromStr;
@@ -186,7 +187,10 @@ impl STmsi5g {
 impl fmt::Display for STmsi5g {
     /// Writes `5g-s-tmsi-` and 12 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "5g-s-tmsi-{:012x}", self.to_u64())
+        let mut text = Text::<22>::new();
+        text.push("5g-s-tmsi-");
+        text.push_hex(self.to_u64(), 12);
+        text.write(f)
     }
 }
 
@@ -339,7 +343,7 @@ impl Guti5g {
 impl fmt::Display for Guti5g {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let rest = u64::from(self.amf_region_id) << 48 | self.s_tmsi.to_u64();
-        write!(f, "5g-guti-{}{rest:014x}", self.plmn.digits())
+        write_guti(f, "5g-guti-", self.plmn, rest)
     }
 }
 
@@ -347,6 +351,14 @@ impl fmt::Debug for Guti5g {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Guti5g({self})")
     }
+}
+
+fn write_guti(f: &mut fmt::Formatter<'_>, prefix: &str, plmn: Plmn, rest: u64) -> fmt::Result {
+    let mut text = Text::<28>::new();
+    text.push(prefix);
+    text.push(plmn.digits());
+    text.push_hex(rest, 14);
+    text.write(f)
 }
 
 fn written(member: &'static str, prefix: &str, text: &str) -> Result<(Plmn, u64), Error> {
@@ -415,7 +427,10 @@ impl STmsiEps {
 impl fmt::Display for STmsiEps {
     /// Writes `s-tmsi-` and 10 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "s-tmsi-{:010x}", self.to_u64())
+        let mut text = Text::<17>::new();
+        text.push("s-tmsi-");
+        text.push_hex(self.to_u64(), 10);
+        text.write(f)
     }
 }
 
@@ -559,7 +574,7 @@ impl GutiEps {
 impl fmt::Display for GutiEps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let rest = u64::from(self.mme_group_id) << 40 | self.s_tmsi.to_u64();
-        write!(f, "4g-guti-{}{rest:014x}", self.plmn.digits())
+        write_guti(f, "4g-guti-", self.plmn, rest)
     }
 }
 

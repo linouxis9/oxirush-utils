@@ -19,7 +19,7 @@
 
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
-use {super::Imsi, alloc::string::String, core::fmt, core::str::FromStr};
+use {super::Imsi, super::digits::decimal, alloc::string::String, core::fmt, core::str::FromStr};
 
 /// The type of a SUPI.
 ///
@@ -159,7 +159,8 @@ const LONGEST_NAI: usize = 253 + 1 + 253;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Supi {
     kind: SupiType,
-    identity: String,
+    // With the prefix.
+    text: String,
 }
 
 #[cfg(feature = "alloc")]
@@ -170,7 +171,8 @@ impl Supi {
     ///
     /// `imsi` is not 6 to 15 decimal digits.
     pub fn imsi(imsi: &str) -> Result<Self, Error> {
-        Ok(Self::from(Imsi::new(imsi)?))
+        decimal("imsi", imsi, 6, 15)?;
+        Ok(Self::of(SupiType::Imsi, imsi))
     }
 
     /// Creates a SUPI from a network specific identifier.
@@ -200,15 +202,20 @@ impl Supi {
         Self::nai(SupiType::Gci, nai)
     }
 
+    fn of(kind: SupiType, identity: &str) -> Self {
+        let prefix = kind.prefix();
+        let mut text = String::with_capacity(prefix.len() + identity.len());
+        text.push_str(prefix);
+        text.push_str(identity);
+        Self { kind, text }
+    }
+
     fn nai(kind: SupiType, nai: &str) -> Result<Self, Error> {
         if nai.len() > LONGEST_NAI {
             return Err(Error::length("nai", "octets", nai.len(), 3, LONGEST_NAI));
         }
         match nai.rsplit_once('@') {
-            Some((_, realm)) if !realm.is_empty() => Ok(Self {
-                kind,
-                identity: String::from(nai),
-            }),
+            Some((_, realm)) if !realm.is_empty() => Ok(Self::of(kind, nai)),
             _ => {
                 let expected = "a username and a realm, such as user@example.com";
                 Err(Error::new("nai", Fault::Form { expected }))
@@ -250,7 +257,7 @@ impl Supi {
     ///
     /// This is the SUPI that the derivation of K_AMF takes.
     pub fn identity(&self) -> &str {
-        &self.identity
+        &self.text[self.kind.prefix().len()..]
     }
 
     /// Returns the IMSI, or `None` for another type of SUPI.
@@ -265,17 +272,14 @@ impl Supi {
 #[cfg(feature = "alloc")]
 impl From<Imsi> for Supi {
     fn from(imsi: Imsi) -> Self {
-        Self {
-            kind: SupiType::Imsi,
-            identity: String::from(imsi.as_str()),
-        }
+        Self::of(SupiType::Imsi, imsi.as_str())
     }
 }
 
 #[cfg(feature = "alloc")]
 impl fmt::Display for Supi {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{}", self.kind.prefix(), self.identity())
+        f.write_str(&self.text)
     }
 }
 

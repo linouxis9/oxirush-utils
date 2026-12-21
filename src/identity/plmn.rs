@@ -18,6 +18,7 @@
 //! The PLMN identity.
 
 use super::digits::decimal;
+use super::text::Text;
 use super::{Error, Fault};
 use core::fmt;
 use core::str::FromStr;
@@ -180,7 +181,11 @@ impl Plmn {
 
 impl fmt::Display for Plmn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{}", self.mcc(), self.mnc())
+        let mut text = Text::<7>::new();
+        for part in [self.mcc(), "-", self.mnc()] {
+            text.push(part);
+        }
+        text.write(f)
     }
 }
 

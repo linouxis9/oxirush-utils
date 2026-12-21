@@ -60,6 +60,11 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `invalid mnc: expected 2 or 3 digits, found 1`.
 - `tree::Error` is one pointer (it was 56 octets), so a `Result` of it is smaller.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.
+- Identities are faster. `to_string()` of a SUPI, a SUCI, a GUTI or a TAI allocates
+  once and takes 40 to 80 % fewer instructions. Decoding a SUCI allocates once, and
+  decoding an IMSI or an IMEISV does not allocate.
+- `tree::set`, `remove` and `insert` take about 30 % fewer instructions, and
+  `Map::insert` into a large object half as many.
 
 ### Fixed
 

@@ -62,6 +62,7 @@ mod plmn;
 mod suci;
 mod supi;
 mod tai;
+mod text;
 mod types;
 
 pub use algorithm::Algorithm;

@@ -186,31 +186,38 @@ pub fn decode(octets: &[u8]) -> Result<(u8, String), Error> {
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 pub fn decode_tolerant(octets: &[u8]) -> Result<Tolerated<(u8, String)>, Error> {
+    let mut digits = String::with_capacity(octets.len() * 2);
+    let mut faults = Faults::new();
+    let kind = each(octets, &mut faults, |digit| digits.push(char::from(digit)))?;
+    Ok(((kind, digits), faults))
+}
+
+// Passes each digit in ASCII to `take` and returns the type of identity.
+#[cfg(feature = "alloc")]
+fn each(octets: &[u8], faults: &mut Faults, mut take: impl FnMut(u8)) -> Result<u8, Error> {
     let member = "identity-digits";
     let Some((first, rest)) = octets.split_first() else {
         return Err(Error::length(member, "octets", 0, 1, usize::MAX));
     };
     let digit = |half: u8| match half {
-        0..=9 => Ok(char::from(b'0' + half)),
+        0..=9 => Ok(b'0' + half),
         given => Err(Error::new(member, Fault::Digit { given })),
     };
     let (odd, kind) = (first & 0x08 != 0, first & 0x07);
-    let mut digits = String::with_capacity(octets.len() * 2);
-    let mut faults = Faults::new();
-    digits.push(digit(first >> 4)?);
+    take(digit(first >> 4)?);
     if !odd && rest.is_empty() {
         return Err(Error::length(member, "octets", 1, 2, usize::MAX));
     }
     for (index, octet) in rest.iter().enumerate() {
         let (low, high) = (octet & 0x0f, octet >> 4);
-        digits.push(digit(low)?);
+        take(digit(low)?);
         if odd || index + 1 < rest.len() {
-            digits.push(digit(high)?);
+            take(digit(high)?);
         } else if high != FILLER {
             faults.push(Error::new(member, Fault::EndMark { given: high }));
         }
     }
-    Ok(((kind, digits), faults))
+    Ok(kind)
 }
 
 // Rejects a character that is not a digit before it counts the digits.
@@ -220,7 +227,10 @@ pub(crate) fn decimal(
     min: usize,
     max: usize,
 ) -> Result<(), Error> {
-    let other = text.chars().find(|character| !character.is_ascii_digit());
+    let other = match text.bytes().all(|octet| octet.is_ascii_digit()) {
+        true => None,
+        false => text.chars().find(|character| !character.is_ascii_digit()),
+    };
     decimal_count(member, other, text.len(), min, max)
 }
 
@@ -264,13 +274,21 @@ impl<const N: usize> Decimal<N> {
 }
 
 #[cfg(feature = "alloc")]
-fn read<T>(
+fn read<const N: usize>(
     member: &'static str,
     type_of_identity: u8,
     octets: &[u8],
-    new: impl FnOnce(&str) -> Result<T, Error>,
-) -> Result<Tolerated<T>, Error> {
-    let ((kind, digits), faults) = decode_tolerant(octets).map_err(|error| error.of(member))?;
+    min: usize,
+    faults: &mut Faults,
+) -> Result<Decimal<N>, Error> {
+    let (mut digits, mut length) = ([b'0'; N], 0);
+    let kind = each(octets, faults, |digit| {
+        if let Some(place) = digits.get_mut(length) {
+            *place = digit;
+        }
+        length += 1;
+    })
+    .map_err(|error| error.of(member))?;
     if kind != type_of_identity & 0x07 {
         let fault = Fault::Octet {
             given: octets[0],
@@ -278,21 +296,14 @@ fn read<T>(
         };
         return Err(Error::new(member, fault));
     }
-    Ok((new(&digits)?, faults.of(member)))
-}
-
-// Turns the first deviation into an error.
-#[cfg(feature = "alloc")]
-fn strict<T>(read: Tolerated<T>) -> Result<T, Error> {
-    match read.1.first() {
-        Some(fault) => Err(*fault),
-        None => Ok(read.0),
-    }
+    decimal_count(member, None, length, min, N)?;
+    let length = length as u8;
+    Ok(Decimal { digits, length })
 }
 
 // An identity that can have an even number of digits, and so an end mark.
 macro_rules! tolerant_identity {
-    ($name:ident, $member:literal, $what:literal) => {
+    ($name:ident, $member:literal, $what:literal, $min:literal) => {
         impl $name {
             /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but
             /// accepts any end mark.
@@ -307,14 +318,16 @@ macro_rules! tolerant_identity {
                 type_of_identity: u8,
                 octets: &[u8],
             ) -> Result<Tolerated<Self>, Error> {
-                read($member, type_of_identity, octets, Self::new)
+                let mut faults = Faults::new();
+                let digits = read($member, type_of_identity, octets, $min, &mut faults)?;
+                Ok((Self(digits), faults.of($member)))
             }
         }
     };
 }
 
 macro_rules! digits_identity {
-    ($name:ident, $member:literal, $what:literal) => {
+    ($name:ident, $member:literal, $what:literal, $min:literal) => {
         impl $name {
             #[doc = concat!("Returns the digits of the ", $what, ".")]
             pub fn as_str(&self) -> &str {
@@ -343,7 +356,12 @@ macro_rules! digits_identity {
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
             pub fn from_nas_octets(type_of_identity: u8, octets: &[u8]) -> Result<Self, Error> {
-                strict(read($member, type_of_identity, octets, Self::new)?)
+                let mut faults = Faults::new();
+                let digits = read($member, type_of_identity, octets, $min, &mut faults)?;
+                match faults.first() {
+                    Some(fault) => Err(fault.of($member)),
+                    None => Ok(Self(digits)),
+                }
             }
         }
 
@@ -423,8 +441,8 @@ impl Imsi {
     }
 }
 
-digits_identity!(Imsi, "imsi", "IMSI");
-tolerant_identity!(Imsi, "imsi", "IMSI");
+digits_identity!(Imsi, "imsi", "IMSI", 6);
+tolerant_identity!(Imsi, "imsi", "IMSI", 6);
 
 /// An IMEI of 15 digits: the type allocation code (8), the serial number (6)
 /// and a last digit.
@@ -512,7 +530,7 @@ fn check_digit(tac_snr: &[u8]) -> u8 {
     (10 - sum % 10) % 10
 }
 
-digits_identity!(Imei, "imei", "IMEI");
+digits_identity!(Imei, "imei", "IMEI", 15);
 
 /// An IMEISV of 16 digits: the type allocation code (8), the serial number (6)
 /// and the software version number (2).
@@ -559,5 +577,5 @@ impl Imeisv {
     }
 }
 
-digits_identity!(Imeisv, "imeisv", "IMEISV");
-tolerant_identity!(Imeisv, "imeisv", "IMEISV");
+digits_identity!(Imeisv, "imeisv", "IMEISV", 16);
+tolerant_identity!(Imeisv, "imeisv", "IMEISV", 16);

@@ -17,8 +17,19 @@
 
 //! The tracking area identities of 5GS and EPS.
 
+use super::text::Text;
 use super::{Error, Fault, Plmn};
 use core::fmt;
+
+// The PLMN, a hyphen and the TAC.
+fn write_tai(f: &mut fmt::Formatter<'_>, plmn: Plmn, tac: u32, digits: usize) -> fmt::Result {
+    let mut text = Text::<14>::new();
+    for part in [plmn.mcc(), "-", plmn.mnc(), "-"] {
+        text.push(part);
+    }
+    text.push_hex(tac.into(), digits);
+    text.write(f)
+}
 
 /// A 5GS tracking area identity: a PLMN and a 24-bit tracking area code.
 ///
@@ -103,7 +114,7 @@ impl Tai5gs {
 impl fmt::Display for Tai5gs {
     /// Writes the PLMN, a hyphen and 6 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{:06x}", self.plmn, self.tac)
+        write_tai(f, self.plmn, self.tac, 6)
     }
 }
 
@@ -167,7 +178,7 @@ impl TaiEps {
 impl fmt::Display for TaiEps {
     /// Writes the PLMN, a hyphen and 4 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}-{:04x}", self.plmn, self.tac)
+        write_tai(f, self.plmn, self.tac.into(), 4)
     }
 }
 
