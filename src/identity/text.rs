@@ -56,6 +56,12 @@ impl<const N: usize> Text<N> {
     }
 }
 
+// The number that exactly `digits` hexadecimal digits write, in either case.
+pub(crate) fn hexadecimal(text: &str, digits: usize) -> Option<u64> {
+    let plain = text.len() == digits && text.bytes().all(|digit| digit.is_ascii_hexdigit());
+    u64::from_str_radix(text, 16).ok().filter(|_| plain)
+}
+
 /// Writes octets as lower-case hexadecimal digits.
 #[cfg(feature = "alloc")]
 pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, octets: &[u8]) -> fmt::Result {

@@ -682,14 +682,101 @@ fn any_guti_is_read_from_what_it_writes() {
         assert_eq!(Guti5g::from_nas_octets(&guti.to_nas_octets()), Ok(guti));
         assert_eq!(guti.to_string().parse(), Ok(guti));
         assert_eq!(STmsi5g::from_u64(guti.s_tmsi().to_u64()), Ok(guti.s_tmsi()));
+        assert_eq!(guti.s_tmsi().to_string().parse(), Ok(guti.s_tmsi()));
         let eps = GutiEps::new(plmn, next as u16, (next >> 16) as u8, (next >> 32) as u32);
         assert_eq!(GutiEps::from_nas_octets(&eps.to_nas_octets()), Ok(eps));
         assert_eq!(eps.to_string().parse(), Ok(eps));
+        assert_eq!(eps.s_tmsi().to_string().parse(), Ok(eps.s_tmsi()));
         let tai = Tai5gs::new(plmn, next as u32 & 0xff_ffff).unwrap();
         assert_eq!(Tai5gs::from_nas_octets(tai.to_nas_octets()), Ok(tai));
+        assert_eq!(tai.to_string().parse(), Ok(tai));
         let tai = TaiEps::new(plmn, next as u16);
         assert_eq!(TaiEps::from_nas_octets(tai.to_nas_octets()), Ok(tai));
+        assert_eq!(tai.to_string().parse(), Ok(tai));
     }
+}
+
+/// The text of an S-TMSI and of a TAI has one form, with digits in either case.
+#[test]
+fn an_s_tmsi_and_a_tai_are_parsed_from_their_text() {
+    fn refused<T: core::str::FromStr<Err = Error> + core::fmt::Debug>(text: &str) -> String {
+        text.parse::<T>().unwrap_err().to_string()
+    }
+    assert_eq!(
+        "5g-s-tmsi-FF81deadBEEF".parse(),
+        STmsi5g::new(0x3fe, 0x01, 0xdead_beef)
+    );
+    assert_eq!(
+        "s-tmsi-01DEADbeef".parse(),
+        Ok(STmsiEps::new(0x01, 0xdead_beef))
+    );
+    assert_eq!(
+        "310-410-00abCD".parse(),
+        Tai5gs::new(plmn("310-410"), 0xabcd)
+    );
+    assert_eq!(
+        "208-93-aBcD".parse(),
+        Ok(TaiEps::new(plmn("208-93"), 0xabcd))
+    );
+    for text in [
+        "",
+        "ff81deadbeef",
+        "s-tmsi-ff81deadbeef",
+        "5g-s-tmsi-ff81deadbee",
+        "5g-s-tmsi-ff81deadbeef0",
+        "5g-s-tmsi-+f81deadbeef",
+        "5g-s-tmsi-ff81deadbeé",
+    ] {
+        assert_eq!(
+            refused::<STmsi5g>(text),
+            "invalid 5g-s-tmsi: expected the form of 5g-s-tmsi-ff81deadbeef"
+        );
+    }
+    for text in [
+        "5g-s-tmsi-01deadbeef",
+        "s-tmsi-1deadbeef",
+        "s-tmsi-01deadbeeg",
+    ] {
+        assert_eq!(
+            refused::<STmsiEps>(text),
+            "invalid s-tmsi: expected the form of s-tmsi-01deadbeef"
+        );
+    }
+    // The TAC of a TAI has 6 digits in 5GS and 4 in EPS.
+    for text in ["", "208-93", "208-93-0001", "208-93-+00001", "20893000001"] {
+        assert_eq!(
+            refused::<Tai5gs>(text),
+            "invalid tai: expected the form of 208-93-000001"
+        );
+    }
+    for text in ["208-93-000001", "208-93-", "208-93-000g"] {
+        assert_eq!(
+            refused::<TaiEps>(text),
+            "invalid tai: expected the form of 208-93-0001"
+        );
+    }
+    assert_eq!(
+        refused::<Tai5gs>("208-9-000001"),
+        "invalid mnc: expected 2 or 3 digits, found 1"
+    );
+}
+
+/// Two SUCIs can have the same text, because a realm and a username can both hold hyphens:
+/// so `Suci` has no `FromStr`.
+#[test]
+fn two_sucis_can_have_the_same_text() {
+    let suci = |routing: &str, username: &str, realm: &str| {
+        let routing = RoutingIndicator::new(routing).unwrap();
+        let suci = NaiSuci::null(SupiType::NetworkSpecific, routing, username, realm);
+        Suci::Nai(suci.unwrap())
+    };
+    let (one, other) = (
+        suci("1", "2-0-0-user", "example.com"),
+        suci("2", "user", "example.com-1-0-0"),
+    );
+    assert_ne!(one, other);
+    assert_eq!(one.to_string(), "suci-1-example.com-1-0-0-2-0-0-user");
+    assert_eq!(one.to_string(), other.to_string());
 }
 
 // ── TAI, and the types of identity ──────────────────────────────────────────

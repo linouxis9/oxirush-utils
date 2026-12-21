@@ -22,8 +22,8 @@
 //! - [`forms`] reads any JSON as plain values.
 
 use oxirush_utils::identity::{
-    Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g, Supi,
-    Tai5gs, TaiEps, digits, nai, tbcd,
+    Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g,
+    STmsiEps, Supi, Tai5gs, TaiEps, digits, nai, tbcd,
 };
 use oxirush_utils::tree::Value;
 use oxirush_utils::tree::{self, Family, Next, Place, Root, Step};
@@ -89,6 +89,7 @@ pub fn identity(octets: &[u8]) {
         Ok((s_tmsi, faults)) => {
             assert_eq!(strict.is_ok(), faults.is_empty());
             assert_eq!(STmsi5g::from_u64(s_tmsi.to_u64()), Ok(s_tmsi));
+            assert_eq!(s_tmsi.to_string().parse(), Ok(s_tmsi));
             assert_eq!(faults.is_empty(), s_tmsi.to_nas_octets() == octets);
         }
         Err(_) => assert!(strict.is_err()),
@@ -96,6 +97,7 @@ pub fn identity(octets: &[u8]) {
     if let Ok(guti) = GutiEps::from_nas_octets(octets) {
         assert_eq!(guti.to_nas_octets(), octets);
         assert_eq!(guti.to_string().parse(), Ok(guti));
+        assert_eq!(guti.s_tmsi().to_string().parse(), Ok(guti.s_tmsi()));
     }
     // The tolerant reader keeps a scheme output of the wrong length, and
     // reports it.
@@ -146,11 +148,13 @@ pub fn identity(octets: &[u8]) {
         && let Ok(tai) = Tai5gs::from_nas_octets(six)
     {
         assert_eq!(tai.to_nas_octets(), six);
+        assert_eq!(tai.to_string().parse(), Ok(tai));
     }
     if let Ok(five) = <[u8; 5]>::try_from(octets)
         && let Ok(tai) = TaiEps::from_nas_octets(five)
     {
         assert_eq!(tai.to_nas_octets(), five);
+        assert_eq!(tai.to_string().parse(), Ok(tai));
     }
     // Text prints as it was written, except for the case of hexadecimal digits.
     let Ok(text) = core::str::from_utf8(octets) else {
@@ -164,6 +168,16 @@ pub fn identity(octets: &[u8]) {
     }
     if let Ok(guti) = text.parse::<GutiEps>() {
         assert_eq!(guti.to_string(), text.to_ascii_lowercase());
+    }
+    for printed in [
+        text.parse::<STmsi5g>().map(|s_tmsi| s_tmsi.to_string()),
+        text.parse::<STmsiEps>().map(|s_tmsi| s_tmsi.to_string()),
+        text.parse::<Tai5gs>().map(|tai| tai.to_string()),
+        text.parse::<TaiEps>().map(|tai| tai.to_string()),
+    ] {
+        if let Ok(printed) = printed {
+            assert_eq!(printed, text.to_ascii_lowercase());
+        }
     }
     for digits in [
         Imsi::new(text).map(|imsi| imsi.to_string()),

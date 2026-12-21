@@ -17,7 +17,7 @@
 
 //! The temporary identities: 5G-GUTI, 5G-S-TMSI, EPS GUTI and S-TMSI.
 
-use super::text::Text;
+use super::text::{Text, hexadecimal};
 use super::{Error, Fault, Faults, Plmn, Tolerated};
 use core::fmt;
 use core::str::FromStr;
@@ -66,12 +66,15 @@ fn strict<T>(read: Tolerated<T>) -> Result<T, Error> {
 /// | AMF Pointer | 6 |
 /// | 5G-TMSI | 32 |
 ///
+/// The text form is `5g-s-tmsi-` and 12 hexadecimal digits.
+///
 /// ```
 /// use oxirush_utils::identity::STmsi5g;
 ///
 /// let s_tmsi = STmsi5g::new(0x3fe, 0x01, 0xdead_beef)?;
 /// assert_eq!(s_tmsi.to_nas_octets(), [0xf4, 0xff, 0x81, 0xde, 0xad, 0xbe, 0xef]);
 /// assert_eq!(s_tmsi.to_string(), "5g-s-tmsi-ff81deadbeef");
+/// assert_eq!("5g-s-tmsi-ff81deadbeef".parse::<STmsi5g>()?, s_tmsi);
 /// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -185,7 +188,6 @@ impl STmsi5g {
 }
 
 impl fmt::Display for STmsi5g {
-    /// Writes `5g-s-tmsi-` and 12 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut text = Text::<22>::new();
         text.push("5g-s-tmsi-");
@@ -197,6 +199,18 @@ impl fmt::Display for STmsi5g {
 impl fmt::Debug for STmsi5g {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "STmsi5g({self})")
+    }
+}
+
+impl FromStr for STmsi5g {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        let expected = "the form of 5g-s-tmsi-ff81deadbeef";
+        text.strip_prefix("5g-s-tmsi-")
+            .and_then(|digits| hexadecimal(digits, 12))
+            .ok_or(Error::new("5g-s-tmsi", Fault::Form { expected }))
+            .and_then(Self::from_u64)
     }
 }
 
@@ -373,9 +387,7 @@ fn written(member: &'static str, prefix: &str, text: &str) -> Result<(Plmn, u64)
     }
     let (plmn, bits) = rest.split_at(rest.len() - 14);
     let plmn = Plmn::new(&plmn[..3], &plmn[3..])?;
-    let plain = bits.bytes().all(|digit| digit.is_ascii_hexdigit());
-    let bits = u64::from_str_radix(bits, 16).ok().filter(|_| plain);
-    Ok((plmn, bits.ok_or(form)?))
+    Ok((plmn, hexadecimal(bits, 14).ok_or(form)?))
 }
 
 impl FromStr for Guti5g {
@@ -390,12 +402,15 @@ impl FromStr for Guti5g {
 
 /// An EPS S-TMSI: the MME Code and the M-TMSI (TS 23.003 clause 2.8.1).
 ///
+/// The text form is `s-tmsi-` and 10 hexadecimal digits.
+///
 /// ```
 /// use oxirush_utils::identity::STmsiEps;
 ///
 /// let s_tmsi = STmsiEps::new(0x01, 0xdead_beef);
 /// assert_eq!((s_tmsi.mme_code(), s_tmsi.m_tmsi()), (0x01, 0xdead_beef));
 /// assert_eq!(s_tmsi.to_string(), "s-tmsi-01deadbeef");
+/// assert_eq!("s-tmsi-01deadbeef".parse(), Ok(s_tmsi));
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct STmsiEps {
@@ -425,7 +440,6 @@ impl STmsiEps {
 }
 
 impl fmt::Display for STmsiEps {
-    /// Writes `s-tmsi-` and 10 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut text = Text::<17>::new();
         text.push("s-tmsi-");
@@ -437,6 +451,18 @@ impl fmt::Display for STmsiEps {
 impl fmt::Debug for STmsiEps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "STmsiEps({self})")
+    }
+}
+
+impl FromStr for STmsiEps {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        let expected = "the form of s-tmsi-01deadbeef";
+        text.strip_prefix("s-tmsi-")
+            .and_then(|digits| hexadecimal(digits, 10))
+            .map(|bits| Self::new((bits >> 32) as u8, bits as u32))
+            .ok_or(Error::new("s-tmsi", Fault::Form { expected }))
     }
 }
 

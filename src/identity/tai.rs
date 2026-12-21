@@ -17,9 +17,10 @@
 
 //! The tracking area identities of 5GS and EPS.
 
-use super::text::Text;
+use super::text::{Text, hexadecimal};
 use super::{Error, Fault, Plmn};
 use core::fmt;
+use core::str::FromStr;
 
 // The PLMN, a hyphen and the TAC.
 fn write_tai(f: &mut fmt::Formatter<'_>, plmn: Plmn, tac: u32, digits: usize) -> fmt::Result {
@@ -31,7 +32,16 @@ fn write_tai(f: &mut fmt::Formatter<'_>, plmn: Plmn, tac: u32, digits: usize) ->
     text.write(f)
 }
 
+fn read_tai(text: &str, digits: usize, expected: &'static str) -> Result<(Plmn, u64), Error> {
+    let form = Error::new("tai", Fault::Form { expected });
+    let (plmn, tac) = text.rsplit_once('-').ok_or(form)?;
+    let tac = hexadecimal(tac, digits).ok_or(form)?;
+    Ok((plmn.parse()?, tac))
+}
+
 /// A 5GS tracking area identity: a PLMN and a 24-bit tracking area code.
+///
+/// The text form is the PLMN, a hyphen and 6 hexadecimal digits.
 ///
 /// ```
 /// use oxirush_utils::identity::{Plmn, Tai5gs};
@@ -39,6 +49,7 @@ fn write_tai(f: &mut fmt::Formatter<'_>, plmn: Plmn, tac: u32, digits: usize) ->
 /// let tai = Tai5gs::new(Plmn::new("208", "93")?, 1)?;
 /// assert_eq!(tai.to_nas_octets(), [0x02, 0xf8, 0x39, 0x00, 0x00, 0x01]);
 /// assert_eq!(tai.to_string(), "208-93-000001");
+/// assert_eq!("208-93-000001".parse::<Tai5gs>()?, tai);
 /// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -112,7 +123,6 @@ impl Tai5gs {
 }
 
 impl fmt::Display for Tai5gs {
-    /// Writes the PLMN, a hyphen and 6 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_tai(f, self.plmn, self.tac, 6)
     }
@@ -124,7 +134,18 @@ impl fmt::Debug for Tai5gs {
     }
 }
 
+impl FromStr for Tai5gs {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        let (plmn, tac) = read_tai(text, 6, "the form of 208-93-000001")?;
+        Self::new(plmn, tac as u32)
+    }
+}
+
 /// An EPS tracking area identity: a PLMN and a 16-bit tracking area code.
+///
+/// The text form is the PLMN, a hyphen and 4 hexadecimal digits.
 ///
 /// ```
 /// use oxirush_utils::identity::{Plmn, TaiEps};
@@ -132,6 +153,7 @@ impl fmt::Debug for Tai5gs {
 /// let tai = TaiEps::new(Plmn::new("208", "93")?, 1);
 /// assert_eq!(tai.to_nas_octets(), [0x02, 0xf8, 0x39, 0x00, 0x01]);
 /// assert_eq!(tai.to_string(), "208-93-0001");
+/// assert_eq!("208-93-0001".parse::<TaiEps>()?, tai);
 /// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -176,7 +198,6 @@ impl TaiEps {
 }
 
 impl fmt::Display for TaiEps {
-    /// Writes the PLMN, a hyphen and 4 hexadecimal digits.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_tai(f, self.plmn, self.tac.into(), 4)
     }
@@ -185,5 +206,14 @@ impl fmt::Display for TaiEps {
 impl fmt::Debug for TaiEps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "TaiEps({self})")
+    }
+}
+
+impl FromStr for TaiEps {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        let (plmn, tac) = read_tai(text, 4, "the form of 208-93-0001")?;
+        Ok(Self::new(plmn, tac as u16))
     }
 }

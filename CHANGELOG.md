@@ -18,6 +18,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   accepts a `Path` or text.
 - `check_nas_octets_tolerant` of `Suci` and `ImsiSuci`: checks a SUCI without
   creating it.
+- `Tai5gs`, `TaiEps`, `STmsi5g` and `STmsiEps` can be parsed from their text.
 - `fields::MakeOctets`: lets one decoder either borrow or copy its octets.
 - `bits!` accepts a type that borrows its octets: `impl Type<'_> (field)`.
 - `tables` has the code that each protocol had to write: `Codec`, `IeType`,

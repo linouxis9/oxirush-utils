@@ -693,7 +693,9 @@ impl FromStr for ImsiSuci {
 /// A SUCI of any type of SUPI.
 ///
 /// The text form is that of the service-based interfaces, such as
-/// `suci-0-208-93-0-0-0-0000000001`.
+/// `suci-0-208-93-0-0-0-0000000001`. It cannot be parsed: a realm and a username
+/// can both contain hyphens, so two SUCIs can have the same text. Parse an
+/// [`ImsiSuci`] or a [`NaiSuci`] instead.
 ///
 /// ```
 /// use oxirush_utils::identity::{ImsiSuci, NaiSuci, Plmn, RoutingIndicator, Suci, SupiType};
