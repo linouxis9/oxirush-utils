@@ -123,6 +123,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   secret now gives only the type of the value, such as `found a string`.
 - An error showed the start of an object or a list that was in the wrong place, and a
   secret can be in it. It now gives only the type: `found a list`.
+- `check()` took time in the square of the number of unknown IEs in a message.
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.
 - An IE with a secret field is hidden when it is kept as octets, in errors and in
   `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.

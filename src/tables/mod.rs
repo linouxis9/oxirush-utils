@@ -375,7 +375,7 @@ pub trait Protocol: Debug + Sized + 'static {
 /// Identifies an IE in its scope.
 ///
 /// This is `u16` for a type, and `(u16, u8)` for a type and an instance.
-pub trait Key: Copy + Eq + Debug + 'static {
+pub trait Key: Copy + Ord + Debug + 'static {
     /// Whether the type alone identifies an IE.
     const BY_TYPE: bool;
     /// Returns the type of the IE.
@@ -1514,13 +1514,29 @@ pub fn value_positions<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>) -> Vec<usiz
 
 /// Returns the index in the tree of each IE kept as octets.
 ///
-/// This is `None` for an unknown IE, and for the only entry of a row that is not a
-/// list.
+/// This is `None` for the only IE of an unknown type, and for the only entry of a row
+/// that is not a list.
 pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     let raws = scope.raw();
     let mut positions = alloc::vec![None; raws.len()];
-    let kept = |row: &&Row<S::P>| raws.iter().any(|ie| ie.key() == row.ie_type);
-    for row in S::TABLE.rows.iter().filter(kept) {
+    // One pass for all rows, and one for all unknown types: a message has room for
+    // thousands of empty IEs.
+    let (mut of_rows, mut unknown) = ([false; MAX_ROWS], Vec::new());
+    for (at, ie) in raws.iter().enumerate() {
+        match S::position(ie.key()) {
+            Some(row) => of_rows[row] = true,
+            None => unknown.push(at),
+        }
+    }
+    unknown.sort_by_key(|&at| raws[at].key());
+    let same_type = |one: &usize, other: &usize| raws[*one].key() == raws[*other].key();
+    for of_type in unknown.chunk_by(same_type).filter(|ies| ies.len() > 1) {
+        for (nth, &at) in of_type.iter().enumerate() {
+            positions[at] = Some(nth);
+        }
+    }
+    let rows = S::TABLE.rows.iter().zip(of_rows);
+    for (row, _) in rows.filter(|(_, kept)| *kept) {
         let mut of_row = Vec::new();
         let entries = positions_of(scope, row, |entry, position| {
             if let Entry::Kept(at) = entry {

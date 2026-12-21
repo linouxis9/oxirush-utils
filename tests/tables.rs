@@ -42,6 +42,11 @@ pub struct ToyRaw<'a> {
     octets: Octets<'a>,
 }
 
+std::thread_local! {
+    /// How many times this thread has read the key of an IE kept as octets.
+    static KEYS_READ: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
 fn raw(key: u16, length: usize, octets: &[u8]) -> ToyRaw<'static> {
     ToyRaw {
         key,
@@ -75,6 +80,7 @@ impl<'a> Raw<'a> for ToyRaw<'a> {
     }
 
     fn key(&self) -> u16 {
+        KEYS_READ.set(KEYS_READ.get() + 1);
         self.key
     }
 
@@ -381,6 +387,31 @@ fn the_ies_of_no_row_that_a_scope_keeps_are_checked() {
         ]
     );
     assert_eq!(found(Bare::default()), [""; 0]);
+}
+
+/// The paths of repeated unknown IEs have their index among those of their type. The time
+/// that this takes does not grow with the square of their number.
+#[test]
+fn many_unknown_ies_have_paths_in_linear_time() {
+    let paths = |octets: &[u8]| -> Vec<String> {
+        let found = deviations(octets, Interfaces::A).into_iter();
+        found.map(|(path, _)| path).collect()
+    };
+    assert_eq!(
+        paths(&[0x11, 0, 0x42, 0x11, 0, 0x90, 0x80, 0x91, 1, 0x70, 0x90]),
+        ["/toy/9/0", "/toy/8", "/toy/9/1", "/toy/7", "/toy/9/2"]
+    );
+
+    let keys_read = |ies: usize| {
+        let before = KEYS_READ.get();
+        assert!(paths(&vec![0x90; ies]).contains(&format!("/toy/9/{}", ies - 1)));
+        KEYS_READ.get() - before
+    };
+    let (some, twice) = (keys_read(500), keys_read(1000));
+    assert!(
+        twice < 3 * some,
+        "{some} keys for 500 IEs, {twice} for 1000"
+    );
 }
 
 /// A value has its own checks, without a message.

@@ -639,14 +639,15 @@ fn unframed<'a, S: Scope<'a>>(
 }
 
 /// Returns the path of an IE kept as octets.
+///
+/// `positions` is the result of [`kept_positions`].
 pub fn kept_path<'a, S: Scope<'a>>(
     scope: &S,
     positions: &[Option<usize>],
     at: usize,
     path: &Path<'_>,
 ) -> String {
-    let (table, raws) = (S::TABLE, scope.raw());
-    let ie = &raws[at];
+    let (table, ie) = (S::TABLE, &scope.raw()[at]);
     if let Some(row) = table.row_of(ie.key()) {
         let here = Path::Row {
             parent: path,
@@ -656,11 +657,10 @@ pub fn kept_path<'a, S: Scope<'a>>(
         return format!("{here}");
     }
     let name = <S::P as Checking>::ie_name(ie.key(), Some(table));
-    let same = |other: &&<S::P as Protocol>::Raw<'a>| other.key() == ie.key();
     let name = Segment(&name);
-    match raws.iter().filter(same).count() {
-        1 => format!("{path}/{name}"),
-        _ => format!("{path}/{name}/{}", raws[..at].iter().filter(same).count()),
+    match positions[at] {
+        None => format!("{path}/{name}"),
+        Some(nth) => format!("{path}/{name}/{nth}"),
     }
 }
 
