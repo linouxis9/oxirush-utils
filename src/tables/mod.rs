@@ -229,6 +229,17 @@
 //! [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) is a large
 //! protocol written this way.
 //!
+//! # Unexpected IEs
+//!
+//! Decoding accepts messages that break their table, and encoding gives the
+//! same octets back:
+//!
+//! - The order of the IEs is kept.
+//! - An IE that is unknown, malformed or repeated too often is kept as octets.
+//! - If a mandatory IE is absent, its accessor returns [`Missing`].
+//!
+//! `check` reports all of these except the order.
+//!
 //! # Without trees
 //!
 //! Write `tree: false`, leave out `TreeProtocol`, and turn off the feature
