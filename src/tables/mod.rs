@@ -1211,7 +1211,7 @@ pub trait Scope<'a>: Default {
     fn heap_size(&self) -> usize;
     /// Returns the number of values of a field.
     fn count(&self, key: <Self::P as Protocol>::Key) -> usize;
-    /// Removes the values of a field.
+    /// Removes the values of a field, but not the IEs kept as octets.
     fn clear(&mut self, key: <Self::P as Protocol>::Key);
     /// Returns `true` if `octets` decode as a value of the field.
     fn decodes(&self, key: <Self::P as Protocol>::Key, octets: &[u8]) -> bool;
@@ -1452,6 +1452,48 @@ pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S
     } else {
         order
     };
+}
+
+/// Removes the IEs of a type that are kept as octets, and their places in the order.
+///
+/// `cleared` says that the field is empty now, so its places go too.
+#[doc(hidden)]
+#[inline]
+pub fn remove_kept<'a, S: Scope<'a>>(scope: &mut S, ie_type: KeyOf<'a, S>, cleared: bool) {
+    if !scope.raw().is_empty() || cleared && !scope.order().is_empty() {
+        remove_kept_ies(scope, ie_type, cleared);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn remove_kept_ies<'a, S: Scope<'a>>(scope: &mut S, ie_type: KeyOf<'a, S>, cleared: bool) {
+    let mut order = core::mem::take(scope.order_mut());
+    let mut raws = scope.raw().iter();
+    order.retain(|placed| match *placed {
+        Placed::Field(of) => !cleared || of != ie_type,
+        Placed::Raw => raws.next().is_none_or(|ie| ie.key() != ie_type),
+    });
+    scope.raw_mut().retain(|ie| ie.key() != ie_type);
+    keep_order(scope, order);
+}
+
+/// Adds an IE of length 0, in place of the IE of its type unless that can repeat.
+#[doc(hidden)]
+pub fn push_null<'a, S: Scope<'a>>(scope: &mut S, ie_type: KeyOf<'a, S>) {
+    if once::<S>(ie_type) {
+        scope.clear(ie_type);
+        remove_kept(scope, ie_type, true);
+    }
+    let null = <S::P as Protocol>::Raw::new_with::<crate::fields::Copying>(ie_type, &[]);
+    scope.raw_mut().push(null);
+}
+
+/// Whether an IE of a type has length 0.
+#[doc(hidden)]
+pub fn has_null<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>) -> bool {
+    let mut raws = scope.raw().iter();
+    raws.any(|ie| ie.key() == ie_type && ie.content().is_empty())
 }
 
 /// An entry of a row in the tree of a scope.

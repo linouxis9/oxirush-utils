@@ -38,6 +38,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `SecretTextLv8::text()`.
 - `bits!` accepts an array: `struct Flags([u8; 2])`.
 - `tree::insert` and `tree::set` both take `-` and the length of a list as its end.
+- `push_null(type)` and `has_null(type)` on the structs of `table!`: they write and find
+  an IE of length 0, which removes a parameter in some protocols.
 - `tree::Error::type_name()`: the type that was read, such as `S-NSSAI`.
 - `tree::Read::values()`: the members in the order of the names, without a search
   for each one.
@@ -123,6 +125,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   secret now gives only the type of the value, such as `found a string`.
 - An error showed the start of an object or a list that was in the wrong place, and a
   secret can be in it. It now gives only the type: `found a list`.
+- `set_<ie>()`, `with_<ie>()` and `clear_<ie>()` left the IEs of the same type that a
+  received message keeps as octets, such as a second one. The next receiver could read
+  that IE in place of the new value, or although the IE was removed.
 - `check()` took time in the square of the number of unknown IEs in a message.
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.
 - An IE with a secret field is hidden when it is kept as octets, in errors and in

@@ -69,7 +69,8 @@
 /// | `with_name(value)` | Sets an IE, or appends to a list, and returns the struct |
 /// | `set_name(value)`, `push_flow(value)` | Sets an IE, or appends to a list |
 /// | `name()` | Returns the IE, or a [`Missing`](crate::tables::Missing) error |
-/// | `clear_name()` | Removes the IE |
+/// | `clear_name()` | Removes the IE, also if it is kept as octets |
+/// | `push_null(type)`, `has_null(type)` | Adds an IE with length 0, or finds one. Some protocols remove a parameter with it |
 /// | `table()` | Returns the [`Table`](crate::tables::Table) |
 /// | `into_owned()`, `OwnedSessionRequest` | The struct without borrowed octets |
 ///
@@ -213,19 +214,38 @@ macro_rules! __table {
                 #[doc = concat!("Adds the ", $row, " IE and returns `self`.")]
                 pub fn [<with_ $field>](mut self, value: $vty $(<$vlt>)?) -> Self {
                     $crate::tables::FieldValues::<$vty $(<$vlt>)?>::add(&mut self.$field, value);
+                    $crate::__table!(@replaced [$(* $($max)?)?] self, $crate::__table!(@key $vty $($instance)?));
                     self
                 }
 
-                $crate::__table!(@setter [$(* $($max)?)?] ($vty $(<$vlt>)?) $row [<set_ $field>] [<push_ $field>] $field);
+                $crate::__table!(@setter [$(* $($max)?)?] ($vty $(<$vlt>)?) [$vty $($instance)?] $row [<set_ $field>] [<push_ $field>] $field);
 
                 $crate::__table!(@required $p [$(* $($max)?)?] ($vty $(<$vlt>)?) $row $field);
 
-                #[doc = concat!("Removes the ", $row, " IE, or all of them if it is a list.")]
+                #[doc = concat!("Removes every ", $row, " IE, also those kept as octets.")]
                 pub fn [<clear_ $field>](&mut self) -> &mut Self {
                     self.$field = Default::default();
+                    $crate::tables::remove_kept(self, $crate::__table!(@key $vty $($instance)?), true);
                     self
                 }
             )*
+
+            /// Adds an IE of this type with length 0.
+            ///
+            /// Some protocols remove a parameter with it. It replaces the IE of this
+            /// type, unless the IE can repeat.
+            pub fn push_null(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key) -> &mut Self {
+                $crate::tables::push_null(self, ie_type);
+                self
+            }
+
+            /// Returns `true` if there is an IE of this type with length 0.
+            ///
+            /// Some protocols remove a parameter with it. The accessor of the IE does
+            /// not return it.
+            pub fn has_null(&self, ie_type: <$proto as $crate::tables::Protocol>::Key) -> bool {
+                $crate::tables::has_null(self, ie_type)
+            }
         }
 
         $crate::__table!(@ctors [$($by)*] $ty { $( $field : $row $p $(* $($max)?)? $vty $(<$vlt>)? [$([$($interface)*])?] , )* });
@@ -684,7 +704,7 @@ macro_rules! __table {
     };
 
     (@required $p:ident [] ($vty:ty) $row:literal $field:ident) => {
-        #[doc = concat!("Returns the ", $row, " IE, or its value (see [`Read`](", "https://docs.rs/oxirush-utils/latest/oxirush_utils/fields/trait.Read.html", ")). Fails if it is missing.")]
+        #[doc = concat!("Returns the ", $row, " IE, or its value (see [`Read`](", "https://docs.rs/oxirush-utils/latest/oxirush_utils/fields/trait.Read.html", ")). Fails if it is missing or has length 0 (see [`has_null`](Self::has_null)).")]
         #[inline]
         pub fn $field(&self) -> core::result::Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
             match $crate::tables::FieldValues::<$vty>::first(&self.$field) {
@@ -694,7 +714,7 @@ macro_rules! __table {
         }
     };
     (@required $p:ident [* $($max:literal)?] ($vty:ty) $row:literal $field:ident) => {
-        #[doc = concat!("Returns the ", $row, " IEs. Fails if there is none.")]
+        #[doc = concat!("Returns the ", $row, " IEs, without those of length 0 (see [`has_null`](Self::has_null)). Fails if there is none.")]
         #[inline]
         pub fn $field(&self) -> core::result::Result<&[$vty], $crate::tables::Missing> {
             match $crate::tables::FieldValues::<$vty>::values(&self.$field) {
@@ -717,14 +737,19 @@ macro_rules! __table {
             mandatory: $mandatory,
         }
     };
-    (@setter [] ($vty:ty) $row:literal $set:ident $push:ident $field:ident) => {
+    // A new value replaces the IEs of its type that are kept as octets, because a
+    // receiver reads the first IE.
+    (@replaced [] $scope:expr, $key:expr) => { $crate::tables::remove_kept(&mut $scope, $key, false); };
+    (@replaced [* $($max:literal)?] $scope:expr, $key:expr) => {};
+    (@setter [] ($vty:ty) [$($key:tt)*] $row:literal $set:ident $push:ident $field:ident) => {
         #[doc = concat!("Sets the ", $row, " IE.")]
         pub fn $set(&mut self, value: $vty) -> &mut Self {
             $crate::tables::FieldValues::<$vty>::add(&mut self.$field, value);
+            $crate::tables::remove_kept(self, $crate::__table!(@key $($key)*), false);
             self
         }
     };
-    (@setter [* $($max:literal)?] ($vty:ty) $row:literal $set:ident $push:ident $field:ident) => {
+    (@setter [* $($max:literal)?] ($vty:ty) $key:tt $row:literal $set:ident $push:ident $field:ident) => {
         #[doc = concat!("Appends a ", $row, " IE.")]
         pub fn $push(&mut self, value: $vty) -> &mut Self {
             $crate::tables::FieldValues::<$vty>::add(&mut self.$field, value);

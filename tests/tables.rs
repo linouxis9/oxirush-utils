@@ -414,6 +414,93 @@ fn many_unknown_ies_have_paths_in_linear_time() {
     );
 }
 
+fn encoded(request: &Request) -> Vec<u8> {
+    let mut octets = Vec::new();
+    Body::from(request.clone()).encode(&mut octets).unwrap();
+    octets
+}
+
+fn request(octets: &[u8]) -> Request<'_> {
+    tables::decode_scope::<Borrowing, _>(octets).unwrap()
+}
+
+/// `clear_` leaves no IE of its type: a receiver would read a second one, which it ignored
+/// before.
+#[test]
+fn clear_removes_the_ies_kept_as_octets() {
+    // Flags twice, then an empty one, around a Text
+    let mut twice = request(&[0x11, 0x71, 0x31, b'a', 0x11, 0x01, 0x90, 0x10]);
+    assert_eq!(twice.raw.len(), 3);
+    twice.clear_flags();
+    assert_eq!(encoded(&twice), [0x31, b'a', 0x90]);
+    assert_eq!(twice, request(&[0x31, b'a', 0x90]));
+
+    // A malformed Pair between two others, in the order of the table and out of it
+    for text in [&[][..], &[0x31, b'a']] {
+        let pairs = [0x42, 0x11, 0x00, 0x41, 0x15, 0x42, 0x11, 0x01];
+        let octets = [text, &pairs[..], &[0x11, 0x71]].concat();
+        let mut request = request(&octets);
+        assert_eq!((request.pairs.len(), request.raw.len()), (2, 1));
+        request.clear_pairs();
+        assert_eq!(encoded(&request), [text, &[0x11, 0x71]].concat());
+        assert_eq!(request, self::request(&encoded(&request)));
+    }
+}
+
+/// `set_` and `with_` replace the IEs of their type that are kept as octets: a receiver
+/// reads the first one.
+#[test]
+fn set_replaces_the_ies_kept_as_octets() {
+    let limits = || Limits {
+        has_down: true,
+        down: Some(7),
+        ..Default::default()
+    };
+    // An empty Limits, or a malformed one, before IEs that are not in the order of the table
+    for first in [&[0x20][..], &[0x21, 1]] {
+        let octets = [first, &[0x31, b'a', 0x90, 0x11, 0x71]].concat();
+        let mut set = request(&octets);
+        assert!(set.limits().is_err());
+        set.set_limits(limits());
+        let sent = encoded(&set);
+        assert_eq!(request(&sent).limits(), Ok(&limits()));
+        assert_eq!(request(&sent).raw, [raw(9, 0, &[])]);
+        assert_eq!(encoded(&request(&octets).with_limits(limits())), sent);
+    }
+    // A list keeps its malformed IE: only `clear_` removes it
+    let mut list = request(&[0x11, 0, 0x41, 0x15]);
+    list.push_pairs(Pair::new(Flags {
+        level: 2,
+        ..Default::default()
+    }));
+    assert_eq!(encoded(&list), [0x11, 0, 0x42, 0x11, 0x20, 0x41, 0x15]);
+}
+
+/// An IE of length 0 is written, and found when it is received.
+#[test]
+fn an_ie_of_length_0_can_be_written_and_found() {
+    let octets = [0x11, 0x71, 0x31, b'a'];
+    let mut request = request(&octets);
+    assert!(!request.has_null(1) && !request.has_null(2));
+    request.push_null(2);
+    assert_eq!(encoded(&request), [0x11, 0x71, 0x20, 0x31, b'a']);
+    assert!(request.has_null(2) && request.limits().is_err());
+
+    // It replaces a value, and a value replaces it
+    request.push_null(1).push_null(1);
+    assert_eq!(encoded(&request), [0x10, 0x20, 0x31, b'a']);
+    request.set_flags(Flags::default());
+    assert_eq!(encoded(&request), [0x11, 0, 0x20, 0x31, b'a']);
+    assert!(!request.has_null(1));
+
+    // An IE that can repeat keeps its values
+    request.push_null(3);
+    assert_eq!(encoded(&request), [0x11, 0, 0x20, 0x31, b'a', 0x30]);
+    let received = encoded(&request);
+    assert!(self::request(&received).has_null(3));
+    assert_eq!(self::request(&received).text().unwrap().len(), 1);
+}
+
 /// A value has its own checks, without a message.
 #[test]
 fn a_value_has_its_own_checks() {
