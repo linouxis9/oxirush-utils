@@ -18,6 +18,7 @@
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 use core::fmt;
@@ -52,18 +53,41 @@ const INLINE: usize = 22;
 /// let kept: Octets<'static> = borrowed.into_owned();
 /// assert_eq!(format!("{kept:?}"), "08696e");
 /// ```
-#[derive(Clone)]
 pub struct Octets<'a>(Repr<'a>);
 
-#[derive(Clone)]
 enum Repr<'a> {
     Borrowed(&'a [u8]),
-    Inline { length: u8, octets: [u8; INLINE] },
-    Heap(Box<[u8]>),
+    Inline {
+        length: u8,
+        octets: [u8; INLINE],
+    },
+    /// The first `octets.len() - spare` of `octets`: the others are room for what is
+    /// added, and none while nothing is.
+    Heap {
+        spare: u32,
+        octets: Box<[u8]>,
+    },
+}
+
+/// Octets on the heap, at their exact length.
+fn heap(octets: Box<[u8]>) -> Octets<'static> {
+    Octets(Repr::Heap { spare: 0, octets })
 }
 
 /// [`Octets`] that borrow nothing, to keep in a struct.
 pub type OwnedOctets = Octets<'static>;
+
+/// Owned octets are copied without the room that is kept for more.
+impl Clone for Octets<'_> {
+    #[inline]
+    fn clone(&self) -> Self {
+        match &self.0 {
+            Repr::Borrowed(octets) => Self(Repr::Borrowed(octets)),
+            &Repr::Inline { length, octets } => Self(Repr::Inline { length, octets }),
+            Repr::Heap { .. } => heap(self.as_slice().into()),
+        }
+    }
+}
 
 impl Default for Octets<'_> {
     fn default() -> Self {
@@ -88,7 +112,7 @@ impl<'a> Octets<'a> {
         if octets.len() <= INLINE {
             return copied(&octets);
         }
-        Octets(Repr::Heap(octets.into_boxed_slice()))
+        heap(octets.into_boxed_slice())
     }
 
     /// The octets.
@@ -97,7 +121,7 @@ impl<'a> Octets<'a> {
         match &self.0 {
             Repr::Borrowed(octets) => octets,
             Repr::Inline { length, octets } => &octets[..usize::from(*length)],
-            Repr::Heap(octets) => octets,
+            Repr::Heap { spare, octets } => &octets[..octets.len() - *spare as usize],
         }
     }
 
@@ -124,14 +148,18 @@ impl<'a> Octets<'a> {
         match self.0 {
             Repr::Borrowed(octets) => copied(octets),
             Repr::Inline { length, octets } => Octets(Repr::Inline { length, octets }),
-            Repr::Heap(octets) => Octets(Repr::Heap(octets)),
+            Repr::Heap { spare, octets } => Octets(Repr::Heap { spare, octets }),
         }
     }
 
     /// The octets as a vector: they are copied unless they are on the heap.
     pub fn into_vec(self) -> Vec<u8> {
         match self.0 {
-            Repr::Heap(octets) => octets.into_vec(),
+            Repr::Heap { spare, octets } => {
+                let mut octets = octets.into_vec();
+                octets.truncate(octets.len() - spare as usize);
+                octets
+            }
             _ => self.as_slice().to_vec(),
         }
     }
@@ -145,69 +173,89 @@ impl<'a> Octets<'a> {
         match &mut self.0 {
             Repr::Borrowed(_) => &mut [],
             Repr::Inline { length, octets } => &mut octets[..usize::from(*length)],
-            Repr::Heap(octets) => octets,
+            Repr::Heap { spare, octets } => {
+                let length = octets.len() - *spare as usize;
+                &mut octets[..length]
+            }
         }
     }
 
-    /// Change the octets as those of a vector, which `change` gets: they are owned
-    /// after.
-    fn as_vec<T>(&mut self, change: impl FnOnce(&mut Vec<u8>) -> T) -> T {
-        let mut octets = core::mem::take(self).into_vec();
-        let result = change(&mut octets);
-        *self = Octets::owned(octets);
-        result
+    /// Make the value `length` octets long, which is no less than it is, and give the
+    /// octets that are added, for the caller to write. Octets on the heap that are too
+    /// many for their room get twice their room, as those of a vector.
+    fn lengthen(&mut self, length: usize) -> &mut [u8] {
+        let current = self.len();
+        let in_place = match &self.0 {
+            Repr::Borrowed(_) => false,
+            Repr::Inline { .. } => length <= INLINE,
+            Repr::Heap { octets, .. } => length <= octets.len(),
+        };
+        if !in_place {
+            self.0 = match length <= INLINE {
+                true => copied(self).0,
+                false => {
+                    let room = match self.is_borrowed() {
+                        true => length,
+                        false => length.max(current.saturating_mul(2)),
+                    };
+                    let mut octets = vec![0; room.min(length.saturating_add(u32::MAX as usize))];
+                    octets[..current].copy_from_slice(self);
+                    Repr::Heap {
+                        spare: 0,
+                        octets: octets.into_boxed_slice(),
+                    }
+                }
+            };
+        }
+        match &mut self.0 {
+            Repr::Borrowed(_) => &mut [],
+            Repr::Inline {
+                length: held,
+                octets,
+            } => {
+                *held = length as u8;
+                &mut octets[current..length]
+            }
+            Repr::Heap { spare, octets } => {
+                *spare = (octets.len() - length) as u32;
+                &mut octets[current..length]
+            }
+        }
     }
 
     /// Add an octet at the end. Borrowed octets are copied first, as for each method
     /// that writes.
     pub fn push(&mut self, octet: u8) {
-        self.extend_from_slice(&[octet]);
+        self.lengthen(self.len() + 1).fill(octet);
     }
 
     /// Add octets at the end.
     pub fn extend_from_slice(&mut self, more: &[u8]) {
-        if let Repr::Borrowed(octets) = self.0 {
-            *self = copied(octets);
-        }
-        if let Repr::Inline { length, octets } = &mut self.0
-            && let Some(end) = usize::from(*length).checked_add(more.len())
-            && end <= INLINE
-        {
-            octets[usize::from(*length)..end].copy_from_slice(more);
-            *length = end as u8;
-            return;
-        }
-        self.as_vec(|octets| octets.extend_from_slice(more));
+        self.lengthen(self.len() + more.len()).copy_from_slice(more);
     }
 
-    /// Make the value `length` octets long: octets beyond are taken off, and `octet`
-    /// fills what is missing.
+    /// Make the value `length` octets long: octets beyond are taken off, as
+    /// [`truncate`](Self::truncate) does, and `octet` fills what is missing.
     pub fn resize(&mut self, length: usize, octet: u8) {
-        if let Repr::Borrowed(octets) = self.0 {
-            *self = copied(octets);
+        match length < self.len() {
+            true => self.truncate(length),
+            false => self.lengthen(length).fill(octet),
         }
-        if let Repr::Inline {
-            length: current,
-            octets,
-        } = &mut self.0
-            && length <= INLINE
-        {
-            if let Some(added) = octets.get_mut(usize::from(*current)..length) {
-                added.fill(octet);
-            }
-            *current = length as u8;
-            return;
-        }
-        self.as_vec(|octets| octets.resize(length, octet));
     }
 
     /// Keep the first `length` octets: a value that is shorter is left as it is. A
     /// borrowed value stays borrowed.
     pub fn truncate(&mut self, length: usize) {
-        if let Repr::Borrowed(octets) = &mut self.0 {
-            *octets = &octets[..length.min(octets.len())];
-        } else if length < self.len() {
-            self.resize(length, 0);
+        if self.len() <= length {
+            return;
+        }
+        match &mut self.0 {
+            Repr::Borrowed(octets) => *octets = &octets[..length],
+            Repr::Inline { length: held, .. } => *held = length as u8,
+            Repr::Heap { spare, octets } => match u32::try_from(octets.len() - length) {
+                Ok(room) if length > INLINE => *spare = room,
+                _ => *self = copied(&octets[..length]),
+            },
         }
     }
 
@@ -254,7 +302,7 @@ impl<'i> MakeOctets<'i, 'static> for Copying {
 fn copied(slice: &[u8]) -> Octets<'static> {
     let length = slice.len();
     if length > INLINE {
-        return Octets(Repr::Heap(slice.into()));
+        return heap(slice.into());
     }
     // A few octets are copied as one or two groups of a constant length, which
     // overlap: a copy of a length that is not known when this is compiled is a call,
@@ -370,7 +418,7 @@ impl From<Box<[u8]>> for Octets<'_> {
     fn from(octets: Box<[u8]>) -> Self {
         match octets.len() <= INLINE {
             true => copied(&octets),
-            false => Octets(Repr::Heap(octets)),
+            false => heap(octets),
         }
     }
 }
@@ -501,14 +549,20 @@ impl super::IntoOwned for Octets<'_> {
     }
 }
 
-/// The octets in hexadecimal, in lower case.
+/// The octets in hexadecimal, in lower case, and `[]` for none.
 impl fmt::Debug for Octets<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for octet in self.as_slice() {
-            write!(formatter, "{octet:02x}")?;
-        }
-        Ok(())
+        hexadecimal(self, formatter)
     }
+}
+
+/// `octets` in hexadecimal, in lower case, and `[]` when there is none, so that a
+/// struct never shows a field without a value.
+fn hexadecimal(octets: &[u8], formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    if octets.is_empty() {
+        return formatter.write_str("[]");
+    }
+    (octets.iter()).try_for_each(|octet| write!(formatter, "{octet:02x}"))
 }
 
 /// The octets after the fields of a value, which a later release adds and a receiver
@@ -646,13 +700,10 @@ impl<const N: usize> PartialEq<[u8; N]> for Extra {
 
 crate::owned_as_itself!(Extra);
 
-/// The octets in hexadecimal, in lower case.
+/// The octets in hexadecimal, in lower case, and `[]` for none.
 impl fmt::Debug for Extra {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for octet in self.as_slice() {
-            write!(formatter, "{octet:02x}")?;
-        }
-        Ok(())
+        hexadecimal(self, formatter)
     }
 }
 
@@ -667,7 +718,6 @@ pub const fn together(high: u8, low: u8) -> u8 {
 mod tests {
     use super::*;
     use alloc::format;
-    use alloc::vec;
 
     #[test]
     fn octets_are_borrowed_or_owned_and_compare_by_what_they_hold() {
@@ -743,7 +793,10 @@ mod tests {
             Octets::owned(vec![1; 22]).0,
             Repr::Inline { length: 22, .. }
         ));
-        assert!(matches!(Octets::owned(vec![1; 23]).0, Repr::Heap(_)));
+        assert!(matches!(
+            Octets::owned(vec![1; 23]).0,
+            Repr::Heap { spare: 0, .. }
+        ));
         let received = [1u8, 2, 3];
         let kept = Octets::from(&received).into_owned();
         assert!(matches!(kept.0, Repr::Inline { length: 3, .. }));
@@ -760,7 +813,7 @@ mod tests {
         octets.extend_from_slice(&[5; 18]);
         assert!(matches!(octets.0, Repr::Inline { length: 22, .. }));
         octets.push(6);
-        assert!(matches!(octets.0, Repr::Heap(_)));
+        assert!(matches!(octets.0, Repr::Heap { .. }));
         assert_eq!(octets.len(), 23);
         octets.resize(2, 0);
         assert_eq!(octets, [1, 2]);
@@ -774,6 +827,7 @@ mod tests {
         assert_eq!(octets, [1]);
         octets.clear();
         assert_eq!(octets, Octets::EMPTY);
+        assert_eq!(format!("{octets:?} {:?}", Extra::default()), "[] []");
         assert_eq!(received, [1, 2, 3]);
 
         // Truncated, a borrowed value stays borrowed
@@ -797,6 +851,40 @@ mod tests {
                 collected
             );
         }
+    }
+
+    #[test]
+    fn octets_that_grow_on_the_heap_have_room_for_more() {
+        let mut octets = Octets::EMPTY;
+        let mut moves = 0;
+        for at in 0..64_000usize {
+            let before = octets.as_ptr();
+            octets.push(at as u8);
+            moves += usize::from(at >= INLINE && octets.as_ptr() != before);
+        }
+        // 22 octets doubled up to 64,000, where a `Vec` moves as often
+        assert!(moves <= 12, "{moves}");
+        let expected: Vec<u8> = (0..64_000usize).map(|at| at as u8).collect();
+        assert_eq!(octets, expected);
+        // A copy and a vector have the octets alone
+        assert!(matches!(octets.clone().0, Repr::Heap { spare: 0, .. }));
+        assert_eq!(octets.clone(), octets);
+        assert_eq!(octets.clone().into_owned().into_vec(), expected);
+        assert_eq!(octets.as_mut_slice().len(), 64_000);
+        octets.truncate(30);
+        assert_eq!(octets, expected[..30]);
+        // The room holds nothing that was there before
+        octets.extend_from_slice(&[1; 40]);
+        octets.resize(80, 9);
+        assert_eq!(octets[30..70], [1; 40]);
+        assert_eq!(octets[70..], [9; 10]);
+        // Fewer octets on the heap stay where they are
+        let before = octets.as_ptr();
+        octets.truncate(23);
+        assert_eq!(octets.as_ptr(), before);
+        assert_eq!(octets, expected[..23]);
+        octets.truncate(22);
+        assert!(matches!(octets.0, Repr::Inline { length: 22, .. }));
     }
 
     #[test]

@@ -29,7 +29,8 @@ All notable changes to `oxirush-utils` are recorded here.
 - `fields::Octets` is written as a `Vec<u8>` is: `push`, `extend_from_slice`, `resize`,
   `truncate`, `clear`, `DerefMut`, and `FromIterator<u8>`, with `Borrow<[u8]>` and
   `From<Box<[u8]>>`. A method that writes copies borrowed octets first, in place up to
-  22 octets; `truncate` of borrowed octets borrows fewer.
+  22 octets; `truncate` of borrowed octets borrows fewer. Octets that grow on the heap
+  get twice their room, as those of a `Vec` do: 64,000 pushes move them 12 times.
 - `bits!` with `over` writes the accessors of a type that borrows its octets, as
   `impl Type<'_> (field)`.
 - `fields::List`: a list that holds its first value in place, and the others on the
@@ -40,13 +41,14 @@ All notable changes to `oxirush-utils` are recorded here.
 
 - Breaking: `fields::Octets<'a>` is borrowed from the octets that a value is decoded
   from, or owned as in 0.5: in place up to 22 octets, and on the heap above, at their
-  exact length. `into_owned()` copies borrowed octets in place up to 22, so keeping a
+  exact length until some are added. `into_owned()` copies borrowed octets in place up to 22, so keeping a
   decoded value allocates only for its longer octet strings. `Octets::copied` is gone:
   `Octets::from(slice)` borrows, and `Octets::from(slice.to_vec())` or
   `Octets::from([..])` owns. `OwnedOctets` names `Octets<'static>`. `Octets::EMPTY` and
   the default are owned, and `is_borrowed()` is false for them. In oxirush-pfcp, a
   Session Establishment Request with 16 PDRs, decoded then made owned, takes 23
   allocations, against 57 with the octets on the heap and 70 in its 0.1.
+- `Debug` of `fields::Octets` without octets writes `[]`, where it wrote nothing.
 - Breaking: a value decodes from `&'a [u8]` and borrows its octets: `Field<'a>`,
   `FieldTree<'a>`, and the octet kinds (`Lv8<'a>`, `Lv16<'a>`, `Rest<'a>`, `Fqdn<'a>`,
   `TextLv8<'a>`, `DigitsLv8<'a>` and the others) have a lifetime. The codec trait that a
