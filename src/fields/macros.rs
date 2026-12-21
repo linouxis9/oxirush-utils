@@ -777,6 +777,9 @@ macro_rules! layout {
 
         impl<'a> $crate::tables::Codec<'a> for $ty $(<$lt>)? {
             type P = $proto;
+            const SECRET: bool = false
+                $($( || <$hkind as $crate::fields::Field>::SECRET )*)?
+                $($( || <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::Field>::SECRET )*)?;
 
             #[allow(unused_variables)]
             fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
@@ -869,9 +872,6 @@ macro_rules! layout {
         $crate::__if_tree! { $tree {
             #[allow(dead_code)]
             impl $(<$lt>)? $ty $(<$lt>)? {
-                const HOLDS_SECRET: bool = false
-                    $($( || <$hkind as $crate::fields::FieldTree>::SECRET )*)?
-                    $($( || <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::FieldTree>::SECRET )*)?;
                 const MEMBERS_TAKE: &'static [(&'static str, &'static $crate::tree::Takes)] = &[
                     $($( ($head_name, <$hkind as $crate::fields::FieldTree>::TAKES), )*)?
                     $(
@@ -919,13 +919,14 @@ macro_rules! layout {
                     value: &$crate::tree::Value,
                     reading: &mut $crate::tree::Reading,
                 ) -> core::result::Result<Self, $crate::tree::Refused> {
+                    reading.secret_if(<Self as $crate::tables::Codec>::SECRET, |reading| {
                     $($(
                         if Self::FIELDS.len() == 1 && !value.is_object() {
                             let $head = <$hkind as $crate::fields::FieldTree>::from_tree(value, reading)?;
                             return Ok(Self { $head, ..Self::default() });
                         }
                     )*)?
-                    let read = reading.secret_if(Self::HOLDS_SECRET, |reading| reading.members(value, Self::MEMBERS))?;
+                    let read = reading.members(value, Self::MEMBERS)?;
                     $($(
                         let $head = <$hkind as $crate::fields::FieldTree>::read_member(&read, $head_name, reading)?;
                     )*)?
@@ -964,6 +965,7 @@ macro_rules! layout {
                             ),
                         )),
                     }
+                    })
                 }
             }
         } }
@@ -1030,6 +1032,7 @@ macro_rules! __layout {
     };
     (@part $tree:tt, $ty:ident [$($lt:lifetime)?] $part:literal) => {
         impl<'a> $crate::fields::Field<'a> for $ty $(<$lt>)? {
+            const SECRET: bool = <Self as $crate::tables::Codec>::SECRET;
             fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
                 let length = usize::from(<u16 as $crate::fields::Field>::read_with::<M>(octets)?);
                 let (within, rest) = octets.split_at_checked(length)?;
@@ -1057,7 +1060,6 @@ macro_rules! __layout {
         $crate::__if_tree! { $tree {
             impl<'a> $crate::fields::FieldTree<'a> for $ty $(<$lt>)? {
                 const TAKES: &'static $crate::tree::Takes = &$crate::tree::Takes::Members(None, Self::MEMBERS_TAKE);
-                const SECRET: bool = Self::HOLDS_SECRET;
                 fn to_tree(&self) -> $crate::tree::Value {
                     $crate::tree::Tree::to_tree(self)
                 }

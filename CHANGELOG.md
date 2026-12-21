@@ -21,6 +21,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `Tai5gs`, `TaiEps`, `STmsi5g` and `STmsiEps` can be parsed from their text.
 - `FieldError`, `Finding`, `TableFinding`, `Problem` and `tables::Deviation` can be
   printed: `missing mandatory IE type 1 at /demo/Name`.
+- `tables::holds_secret` and `IeTypeInfo::secret` say which IEs may contain a secret.
 - `fields::MakeOctets`: lets one decoder either borrow or copy its octets.
 - `bits!` accepts a type that borrows its octets: `impl Type<'_> (field)`.
 - `tables` has the code that each protocol had to write: `Codec`, `IeType`,
@@ -82,6 +83,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - An error could show a secret that was read as a tree: as the name of a member, or
   where a value of `layout!` with a secret field had the wrong form. An error of a
   secret now gives only the type of the value, such as `found a string`.
+- An IE with a secret field is hidden when it is kept as octets, in errors and in
+  `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.
 
 ### Migration from 0.5
 

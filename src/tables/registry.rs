@@ -45,6 +45,9 @@ pub struct IeTypeInfo<P: Protocol> {
     pub fixed: Option<u16>,
     /// The clause or table that defines the IE.
     pub clause: &'static str,
+    /// Whether the value has a [secret field](crate::fields::Field::SECRET), such
+    /// as a [`SecretLv8`](crate::fields::SecretLv8), or an IE that has one.
+    pub secret: bool,
     /// The members that the tree of a value can have.
     ///
     /// Empty for a grouped IE, and for a value whose tree is its octets.
@@ -81,6 +84,15 @@ pub(super) fn ie_type_info<P: Registry>(ie_type: u16) -> Option<&'static IeTypeI
     let types = P::ie_types();
     let at = types.binary_search_by_key(&ie_type, |info| info.ie_type);
     at.ok().map(|at| &types[at])
+}
+
+/// Returns `true` if IEs of this type may contain a secret, such as a key.
+///
+/// These are the IEs with a [secret value](IeTypeInfo::secret), and those of
+/// [`Protocol::holds_secret`]. Errors and the `Debug` of a
+/// [`RawIe`](super::RawIe) do not show their content.
+pub fn holds_secret<P: Registry>(ie_type: u16) -> bool {
+    P::holds_secret(ie_type) || ie_type_info::<P>(ie_type).is_some_and(|info| info.secret)
 }
 
 /// The trees of the IE types. [`ies!`](crate::ies) implements it.

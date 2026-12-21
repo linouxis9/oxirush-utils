@@ -269,7 +269,7 @@ pub use check::{
 };
 #[cfg(feature = "tree")]
 pub use registry::RegistryTree;
-pub use registry::{Form, IeTypeInfo, MessageTypeInfo, Messages, Registry};
+pub use registry::{Form, IeTypeInfo, MessageTypeInfo, Messages, Registry, holds_secret};
 
 /// The framing of a protocol, and the types that its tables use.
 ///
@@ -317,9 +317,16 @@ pub trait Protocol: Debug + Sized + 'static {
         !content.is_empty()
     }
 
-    /// Returns `true` if IEs of this type may contain a secret, such as a key.
+    /// Returns `true` if IEs of this type contain a secret, such as a key,
+    /// although they have no value in [`ies!`](crate::ies).
     ///
-    /// Errors and `Debug` do not show their content. By default, no IE does.
+    /// Errors and the `Debug` of a [`RawIe`] do not show their content. For an
+    /// IE with a value, use a secret field instead, such as a
+    /// [`SecretLv8`](crate::fields::SecretLv8). The `Debug` of the value then
+    /// hides it too.
+    ///
+    /// By default, this is `false`. [`holds_secret`](holds_secret()) has the
+    /// answer for every IE.
     fn holds_secret(ie_type: u16) -> bool {
         let _ = ie_type;
         false
@@ -479,8 +486,8 @@ pub trait Raw<'a>: Sized {
 /// An IE kept as octets, because its scope does not know it or cannot decode
 /// it.
 ///
-/// `Debug` hides the content of an IE that
-/// [may contain a secret](Protocol::holds_secret).
+/// `Debug` hides the content of an IE that [may contain a
+/// secret](holds_secret()).
 pub struct RawIe<'a, P: Protocol> {
     /// The key of the IE.
     pub key: P::Key,
@@ -505,11 +512,11 @@ impl<P: Protocol> PartialEq for RawIe<'_, P> {
 
 impl<P: Protocol> Eq for RawIe<'_, P> {}
 
-impl<P: Protocol> Debug for RawIe<'_, P> {
+impl<P: Registry> Debug for RawIe<'_, P> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mut debug = f.debug_struct("RawIe");
         debug.field("key", &self.key);
-        match P::holds_secret(self.key.ie_type()) {
+        match holds_secret::<P>(self.key.ie_type()) {
             true => debug.field("octets", &format_args!("{} octets", self.octets.len())),
             false => debug.field("octets", &self.octets),
         };
@@ -584,6 +591,11 @@ pub trait Codec<'a>: Sized {
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[doc(hidden)]
     const LAYOUT: Option<&'static crate::fields::Layout> = None;
+    /// Whether the value may contain a secret, such as a key.
+    ///
+    /// The macros write `true` if a field or an IE of the value has one. See
+    /// [`holds_secret`].
+    const SECRET: bool = false;
 
     /// Decodes the content of an IE. `M` chooses whether the value borrows it.
     ///
@@ -1094,6 +1106,8 @@ pub trait Scope<'a>: Default {
     const TABLE: &'static Table<Self::P>;
     /// Returns the index of the row for a key.
     fn position(key: <Self::P as Protocol>::Key) -> Option<usize>;
+    /// Whether an IE of the scope has a [secret value](Codec::SECRET).
+    const HOLDS_SECRET: bool;
     /// Whether decoding reserves the lists before it fills them.
     const PRESIZE: bool;
     /// Reserves the lists for the IEs in `octets`.

@@ -35,7 +35,7 @@ use crate::tree::{
     self, Absent, Edit, ErrorKind, Map, Next, Place, Reading, Refused, Root, Step, Takes, Value,
 };
 
-use super::registry::ie_type_info;
+use super::registry::{holds_secret, ie_type_info};
 use super::{
     Checking, Entry, FieldValues, Form, IeTypeInfo, Key as _, MessageTypeInfo, Messages, Placed,
     Protocol, Raw, RegistryTree, Row, Scope, Table, each_entry, keep_order,
@@ -209,6 +209,16 @@ fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: M
     ordered
 }
 
+// Whether this is a grouped IE with members, whose IEs are read one by one.
+fn read_by_ie<P: TreeProtocol>(ie_type: u16, held: &Value) -> bool {
+    let members = |value: &Value| value.is_object() && !is_octets(value);
+    ie_type_info::<P>(ie_type).is_some_and(|info| info.form == Form::Grouped)
+        && match held {
+            Value::Array(entries) => entries.iter().all(members),
+            held => members(held),
+        }
+}
+
 fn is_octets(value: &Value) -> bool {
     value
         .as_object()
@@ -298,7 +308,9 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
                 return Err(reading.refuse(ErrorKind::Value, why));
             }
             // An error must not show a secret.
-            reading.secret_if(P::holds_secret(ie_type), |reading| {
+            let secret = P::holds_secret(ie_type)
+                || !read_by_ie::<P>(ie_type, held) && holds_secret::<P>(ie_type);
+            reading.secret_if(secret, |reading| {
                 read_ies(&mut scope, row, ie_type, held, reading)
             })
         })?;

@@ -259,6 +259,7 @@ macro_rules! __table {
                 }
             }
 
+            const HOLDS_SECRET: bool = false $( || <$vty as $crate::tables::Codec>::SECRET )*;
             const PRESIZE: bool = false $( || $crate::__table!(@large [$(* $($max)?)?] ($vty $(<$vlt>)?)) )*;
 
             // An empty or malformed IE is kept as octets, so do not count it.
@@ -539,6 +540,7 @@ macro_rules! __table {
         impl<'a> $crate::tables::Codec<'a> for $ty<'a> {
             type P = $proto;
             const TABLE: Option<&'static $crate::tables::Table<$proto>> = Some(<Self as $crate::tables::Scope>::TABLE);
+            const SECRET: bool = <Self as $crate::tables::Scope>::HOLDS_SECRET;
 
             fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
                 $crate::tables::decode_scope::<M, Self>(octets).ok()
@@ -883,6 +885,7 @@ macro_rules! ies {
                     form: $crate::__ies!(@form $form),
                     fixed: $crate::__ies!(@fixed $($fixed)?),
                     clause: $clause,
+                    secret: $crate::__ies!(@secret $form $($($ty),+)?),
                     members: $crate::__ies!(@members $form $($($ty),+)?),
                     scalar: $crate::fields::one($crate::__ies!(@fields $form $($($ty),+)?)),
                     tables: $crate::__ies!(@tables $form $($($ty),+)?),
@@ -987,6 +990,8 @@ macro_rules! __ies {
             None => <$ty as $crate::tables::Codec>::decode($octets).map(|value| $crate::tree::Tree::to_tree(&value)),
         }
     };
+    (@secret $form:ident) => { false };
+    (@secret $form:ident $($ty:ident),+) => { false $(|| <$ty as $crate::tables::Codec>::SECRET)+ };
     (@members $form:ident) => { &[] };
     (@members grouped $($ty:ident),+) => { &[] };
     (@members $form:ident $ty:ident) => { $ty::MEMBERS };

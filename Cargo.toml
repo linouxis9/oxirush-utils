@@ -81,6 +81,10 @@ name = "paths"
 required-features = ["tree"]
 
 [[test]]
+name = "protocol"
+required-features = ["tables", "tree"]
+
+[[test]]
 name = "forms"
 required-features = ["tree"]
 

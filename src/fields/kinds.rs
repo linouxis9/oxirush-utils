@@ -44,6 +44,11 @@ pub trait Field<'a>: Sized {
     }
     /// Whether the field takes all the octets up to the end of the IE.
     const TO_THE_END: bool = false;
+    /// Whether the field holds a secret, such as a key.
+    ///
+    /// Errors do not show the content of a value with such a field. The `Debug`
+    /// of a [`RawIe`](crate::tables::RawIe) of its IE type does not either.
+    const SECRET: bool = false;
 }
 
 /// A field that has a tree.
@@ -72,10 +77,6 @@ pub trait FieldTree<'a>: Field<'a> {
     ) -> Result<Self, crate::tree::Refused>;
     /// Describes the trees that the field accepts.
     const TAKES: &'static crate::tree::Takes;
-    /// Whether the field holds a secret, such as a key.
-    ///
-    /// Errors do not show the content of a value with such a field.
-    const SECRET: bool = false;
 }
 
 /// Creates the constants `FIELDS` and `MEMBERS` from the names of the fields.
@@ -892,6 +893,7 @@ impl<'a> FieldTree<'a> for Spare {
 pub struct Counted<T>(pub Vec<T>);
 
 impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
+    const SECRET: bool = T::SECRET;
     #[inline]
     fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         let count = u8::read_with::<M>(octets)?;
@@ -934,7 +936,6 @@ impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
 
 #[cfg(feature = "tree")]
 impl<'a, T: FieldTree<'a>> FieldTree<'a> for Counted<T> {
-    const SECRET: bool = T::SECRET;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -960,6 +961,7 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Counted<T> {
 pub struct Each<T>(pub Vec<T>);
 
 impl<'a, T: Field<'a>> Field<'a> for Each<T> {
+    const SECRET: bool = T::SECRET;
     const TO_THE_END: bool = true;
     const CELLS: &'static [NarrowCell] = T::CELLS;
 
@@ -995,7 +997,6 @@ impl<'a, T: Field<'a>> Field<'a> for Each<T> {
 
 #[cfg(feature = "tree")]
 impl<'a, T: FieldTree<'a>> FieldTree<'a> for Each<T> {
-    const SECRET: bool = T::SECRET;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1019,6 +1020,7 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Each<T> {
 pub struct Entries16<T>(pub Vec<T>);
 
 impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
+    const SECRET: bool = T::SECRET;
     #[inline]
     fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         let length = usize::from(u16::read_with::<M>(octets)?);
@@ -1061,7 +1063,6 @@ impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
 
 #[cfg(feature = "tree")]
 impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
-    const SECRET: bool = T::SECRET;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::List(T::TAKES);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1567,6 +1568,7 @@ impl fmt::Debug for SecretLv8<'_> {
 }
 
 impl<'a> Field<'a> for SecretLv8<'a> {
+    const SECRET: bool = true;
     #[inline]
     fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         Lv8::read_with::<M>(octets).map(|value| Self(value.0))
@@ -1597,7 +1599,6 @@ impl<'a> Field<'a> for SecretLv8<'a> {
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretLv8<'a> {
-    const SECRET: bool = true;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1628,6 +1629,7 @@ impl fmt::Debug for SecretRest<'_> {
 }
 
 impl<'a> Field<'a> for SecretRest<'a> {
+    const SECRET: bool = true;
     const TO_THE_END: bool = true;
 
     #[inline]
@@ -1646,7 +1648,6 @@ impl<'a> Field<'a> for SecretRest<'a> {
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretRest<'a> {
-    const SECRET: bool = true;
     const TAKES: &'static crate::tree::Takes = &crate::tree::Takes::Octets(None);
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
@@ -1678,6 +1679,7 @@ impl fmt::Debug for SecretTextLv8<'_> {
 }
 
 impl<'a> Field<'a> for SecretTextLv8<'a> {
+    const SECRET: bool = true;
     #[inline]
     fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
         Lv8::read_with::<M>(octets).map(|value| Self(value.0))
@@ -1702,7 +1704,6 @@ impl<'a> Field<'a> for SecretTextLv8<'a> {
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
-    const SECRET: bool = true;
     const TAKES: &'static crate::tree::Takes = TextLv8::TAKES;
     #[inline]
     fn to_tree(&self) -> crate::tree::Value {
