@@ -156,7 +156,7 @@ fn normalized(_: &'static str, _: &str) -> Result<(), Error> {
 /// Checks the username of an NAI.
 ///
 /// A username is one or more words separated by dots. A word may hold letters,
-/// digits, characters above ASCII and ``!#$%&'*+-/=?^_`{|}~``.
+/// digits, printable characters above ASCII and ``!#$%&'*+-/=?^_`{|}~``.
 ///
 /// With the `idna` feature, the username must also be in Unicode normalization
 /// form C.
@@ -355,9 +355,12 @@ pub struct NaiSuci {
 impl NaiSuci {
     /// Creates a SUCI with the null scheme, which leaves the identity in clear.
     ///
-    /// `clear` is the username of the NAI, or the MSIN of an IMSI. An empty
-    /// username makes an anonymous SUCI. The username of a GLI is base64 text of at
-    /// most 150 octets.
+    /// `clear` is the username of the NAI, or the MSIN of an IMSI:
+    ///
+    /// - A network specific identifier with an empty username makes an anonymous
+    ///   SUCI.
+    /// - The username of a GLI is the base64 text of at most 150 octets, so at
+    ///   most 200 characters.
     ///
     /// The realm of an IMSI is a home network domain, such as
     /// `5gc.mnc093.mcc208.3gppnetwork.org`.

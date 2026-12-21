@@ -994,13 +994,17 @@ fn list<F: Family>(
 ///
 /// - A missing member is added at the end of its object.
 /// - An index equal to the length of a list appends an entry.
-/// - Missing objects and lists on the way are created.
+/// - A missing object on the way is an error. Set it as a whole.
 /// - `*` edits every entry.
 /// - Setting `null` removes the value.
 ///
 /// # Errors
 ///
-/// Same as [`select_in`], and `NothingSelected` if the path selects nothing.
+/// Same as [`select_in`], and:
+///
+/// - `Path`: the path is empty. The root cannot be edited.
+/// - `NothingSelected`: the path selects nothing.
+///
 /// The tree is then unchanged.
 pub fn set_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
@@ -1033,8 +1037,7 @@ fn null_is_value_at<F: Family>(family: &F, tree: &Value, path: &Path) -> bool {
 ///
 /// # Errors
 ///
-/// Same as [`select_in`], and `NothingSelected` if the value is absent. The
-/// tree is then unchanged.
+/// Same as [`set_in`]. The tree is then unchanged.
 pub fn remove_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
@@ -1045,8 +1048,8 @@ pub fn remove_in<F: Family, P: AsPath + ?Sized>(
 
 /// Inserts an entry into a list, with the rules of a family.
 ///
-/// The new entry goes before the index at the end of `path`, or to the end of
-/// the list for `-`.
+/// The new entry goes before the index at the end of `path`, which must exist.
+/// Use `-` for the end of the list, also if the list is empty.
 ///
 /// # Errors
 ///
@@ -1069,8 +1072,12 @@ pub fn insert_in<F: Family, P: AsPath + ?Sized>(
 
 /// Sets the value at `path`.
 ///
-/// Missing members and lists on the way are created. An index equal to the
-/// length of a list appends an entry. Setting `null` removes the value.
+/// Only the last segment of `path` can be new: a member, or an index equal to
+/// the length of a list. Set a missing object or list as a whole. Setting `null`
+/// removes the value.
+///
+/// A misspelled last name adds a new member.
+/// [`from_value`](crate::tree::from_value) then reports it.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -1120,8 +1127,8 @@ pub fn remove<P: AsPath + ?Sized>(tree: &mut Value, path: &P) -> Result<(), Erro
 
 /// Inserts an entry into a list.
 ///
-/// The new entry goes before the index at the end of `path`, or to the end of
-/// the list for `-`.
+/// The new entry goes before the index at the end of `path`, which must exist.
+/// Use `-` for the end of the list, also if the list is empty.
 ///
 /// ```
 /// use oxirush_utils::tree;

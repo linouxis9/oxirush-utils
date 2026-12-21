@@ -40,10 +40,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 |------|---------|
 | PLMN | A mobile network: a country code (MCC) and a network code (MNC) |
 | IMSI, SUPI | The permanent identity of a subscriber. In 5G, the SUPI is an IMSI or an NAI such as `user@example.com` |
-| SUCI | A SUPI as sent over the radio in 5G. The home network can encrypt it |
+| SUCI | A SUPI as a phone sends it over the radio in 5G. The phone can encrypt it for its home network |
 | GUTI | A temporary identity that the network gives to a phone |
 | IMEI, IMEISV | The identity of the phone itself |
-| TAI | A tracking area: the zone where a phone registered |
+| TAI | A tracking area: a group of cells that the network searches to reach a phone |
 | NAS | The protocol between a phone and the core network |
 | NGAP, S1AP | The protocols between a base station and the core network, in 5G and 4G |
 | IE | An information element: one field of a message |
@@ -62,7 +62,7 @@ serde_norway = "0.9"
 | Feature | Adds | Needs |
 |---------|------|-------|
 | none | PLMN, IMSI, IMEI, GUTI, TAI | Nothing |
-| `alloc` | SUPI, SUCI and TBCD strings | An allocator |
+| `alloc` | SUPI, SUCI, TBCD strings, and the NAS octets of an IMSI, IMEI and IMEISV | An allocator |
 | `tree` | JSON trees, paths, and serde support | `alloc` |
 | `fields` | Macros for bit fields and named values | `alloc` |
 | `tables` | Macros for messages and grouped IEs | `fields` |
@@ -181,7 +181,7 @@ Enable the `idna` feature to check internationalized realms and usernames.
 use oxirush_utils::identity::Imeisv;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // PacketRusher sends an IMEISV that ends with 0 instead of 0xf
+    // PacketRusher sends an IMEISV that ends with 0 instead of 0xf. 5 means IMEISV
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let fault = "invalid imeisv: expected the end mark 0xf, found 0x0";
     assert_eq!(Imeisv::from_nas_octets(5, &sent).unwrap_err().to_string(), fault);
@@ -246,7 +246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "invalid S-NSSAI: expected a number from 0 to 255, found 256 at /sst",
     );
 
-    // Any serde format works
+    // Any self-describing serde format works, such as JSON or YAML
     assert_eq!(serde_norway::to_string(&slice)?, "sst: 1\nsd: 0000ff\n");
     assert_eq!(serde_json::from_str::<Slice>(r#"{"SST": 1, "sd": "0000ff"}"#)?, slice);
     Ok(())
@@ -322,18 +322,12 @@ named_values! {
     }
 }
 
-// `bits!` calls this macro for each field to fill `FIELDS`. Here, it keeps the name
-struct Field(&'static str);
-macro_rules! field {
-    ($field:ident, $name:literal, $($rest:tt)*) => { Field($name) };
-}
-
 /// The 5GS registration type IE, one octet
 #[derive(Debug)]
 struct Registration(u8);
 
+// `(0)` is the member that holds the octets. `"9.11.3.7"` is the clause
 bits! {
-    over [Field, field]
     impl Registration (0) "9.11.3.7" octets 1 {
         // Octet 0, from bit 4 (bit 1 is the lowest), 1 bit wide
         follow_on "Follow-on request bit": 0 4 1,
@@ -361,19 +355,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         refused.to_string(),
         "invalid 5GS registration type value: expected at most 7, found 8",
     );
-
-    let names: Vec<_> = Registration::FIELDS.iter().map(|field| field.0).collect();
-    assert_eq!(names, ["Follow-on request bit", "5GS registration type value"]);
     Ok(())
 }
 ```
 
 ## Write a TLV codec
 
-The `tables` feature has macros that write the messages of a protocol from
-their tables of IEs. [oxirush-nas](https://github.com/linouxis9/oxirush-nas) and
-[oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) use them. Start with
-[the module documentation](https://docs.rs/oxirush-utils/latest/oxirush_utils/tables/).
+The `tables` feature has macros that write the messages of a protocol from their
+tables of IEs. You describe the header of an IE, the fields of each value, and
+one table for each message:
+
+```rust,ignore
+table! {
+    protocol: Demo, tree: true;
+    /// Asks for flows.
+    message FlowRequest = 1, "Flow Request", "Table 6.1" {
+        name: "Name" M Name<'a>,
+        flows: "Flow" O*8 Flow<'a>,
+    }
+}
+```
+
+The macro writes the struct, its decoder and encoder, a check against the table
+and the JSON tree. The
+[module documentation](https://docs.rs/oxirush-utils/latest/oxirush_utils/tables/)
+has a complete protocol. [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp)
+is a large one.
 
 ## Limits
 

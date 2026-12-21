@@ -22,7 +22,7 @@ use super::{Error, Fault};
 macro_rules! type_of_identity {
     (
         $(#[$doc:meta])*
-        $name:ident, $member:literal { $($(#[$variant_doc:meta])* $variant:ident = $bits:literal,)* }
+        $name:ident, $member:literal, $errors:literal { $($(#[$variant_doc:meta])* $variant:ident = $bits:literal,)* }
     ) => {
         $(#[$doc])*
         #[non_exhaustive]
@@ -37,7 +37,7 @@ macro_rules! type_of_identity {
             ///
             /// # Errors
             ///
-            /// The type is reserved.
+            #[doc = $errors]
             pub fn of(first_octet: u8) -> Result<Self, Error> {
                 Self::try_from(first_octet & 0x07)
             }
@@ -79,7 +79,7 @@ type_of_identity! {
     /// assert_eq!(u8::from(MobileIdentityType5gs::Imeisv), 5);
     /// # Ok::<(), oxirush_utils::identity::Error>(())
     /// ```
-    MobileIdentityType5gs, "the 5GS mobile identity" {
+    MobileIdentityType5gs, "the 5GS mobile identity", "None: every value of the 3 bits has a type." {
         /// No identity.
         NoIdentity = 0,
         /// SUCI.
@@ -111,7 +111,7 @@ type_of_identity! {
     /// assert!(MobileIdentityTypeEps::try_from(2).is_err());
     /// # Ok::<(), oxirush_utils::identity::Error>(())
     /// ```
-    MobileIdentityTypeEps, "the EPS mobile identity" {
+    MobileIdentityTypeEps, "the EPS mobile identity", "The type is reserved." {
         /// IMSI.
         Imsi = 1,
         /// IMEI.
@@ -133,7 +133,7 @@ type_of_identity! {
     /// assert_eq!(IdentityType::try_from(3)?, IdentityType::Imeisv);
     /// # Ok::<(), oxirush_utils::identity::Error>(())
     /// ```
-    IdentityType, "the mobile identity of TS 24.008" {
+    IdentityType, "the mobile identity of TS 24.008", "The type is reserved." {
         /// No identity.
         NoIdentity = 0,
         /// IMSI.

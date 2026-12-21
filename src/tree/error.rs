@@ -114,7 +114,8 @@ impl Error {
 
     /// Returns the place of the error, such as `/cause/value`.
     ///
-    /// This is empty for the root of the tree.
+    /// This is empty for the root of the tree. For a path function, it is the
+    /// path that was given.
     pub fn at(&self) -> &str {
         &self.0.at
     }

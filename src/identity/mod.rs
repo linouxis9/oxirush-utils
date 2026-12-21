@@ -21,7 +21,8 @@
 //! `Display` prints the whole identity. Nothing is masked.
 //!
 //! The types that hold text or a list need the `alloc` feature: [`Supi`],
-//! [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`].
+//! [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`]. So do the NAS octets of
+//! [`Imsi`], [`Imei`] and [`Imeisv`].
 //!
 //! ```
 //! use oxirush_utils::identity::{Guti5g, Imsi, Plmn};
@@ -40,14 +41,15 @@
 //! # Strict and tolerant decoding
 //!
 //! `from_nas_octets` accepts only octets that follow the specification.
-//! Encoding the result gives the same octets back.
+//! Encoding the result gives the same octets back. The one exception is a SUCI in
+//! NAI format, whose hexadecimal digits are written in lower case.
 //!
 //! `from_nas_octets_tolerant` also accepts some deviations of real equipment.
 //! It returns the value with a list of the deviations found:
 //!
 //! | Type | Also accepted |
 //! |------|---------------|
-//! | [`Imsi`], [`Imei`], [`Imeisv`] | A wrong end mark after an even number of digits |
+//! | [`Imsi`], [`Imeisv`] | A wrong end mark after an even number of digits |
 //! | [`Guti5g`], [`STmsi5g`], [`NaiSuci`] | A spare bit set in the first octet |
 //! | [`ImsiSuci`] | A spare bit set, a reserved SUPI format (4 to 7), or a scheme output of an unexpected length |
 

@@ -55,7 +55,8 @@
 //! No feature is enabled by default. Besides the modules above, there are:
 //!
 //! - `alloc`: [`Supi`](identity::Supi), [`Suci`](identity::Suci) and the other
-//!   identities that hold text.
+//!   identities that hold text, and the NAS octets of an IMSI, IMEI and
+//!   IMEISV.
 //! - `idna`: checks of internationalized realms and usernames. See
 //!   [`check_realm`](identity::nai::check_realm).
 //!
