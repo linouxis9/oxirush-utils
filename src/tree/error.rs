@@ -18,6 +18,7 @@
 //! The error type of the tree module.
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use core::fmt;
 
@@ -58,11 +59,11 @@ pub enum ErrorKind {
 ///     "unknown member \"valeu\", expected value at /cause/valeu"
 /// );
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Error(Box<Inner>);
 
 // Behind one pointer, so that a `Result` with an `Error` stays small.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Inner {
     kind: ErrorKind,
     at: String,
@@ -168,11 +169,27 @@ impl fmt::Display for Error {
     }
 }
 
+/// Shows the message, for a `main` that returns the error.
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Error({:?})", format!("{self}"))
+    }
+}
+
 impl core::error::Error for Error {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_shows_the_message() {
+        let error = Error::new(ErrorKind::Value, "/sst", "expected a number, found \"x\"");
+        assert_eq!(
+            format!("{:?}", error.with_type_name("S-NSSAI")),
+            r#"Error("invalid S-NSSAI: expected a number, found \"x\" at /sst")"#
+        );
+    }
 
     #[test]
     fn an_error_is_one_pointer() {
