@@ -34,6 +34,8 @@ use super::{Error, Fault};
 /// assert_eq!(error.to_string(), "invalid algorithm: expected at most 3, found 4");
 /// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
+// Not `#[non_exhaustive]`: a `match` without a case for a new algorithm must not
+// compile, because an arm `_` would choose a protection for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Algorithm {
     /// 0: no protection (NEA0, NIA0, EEA0, EIA0).

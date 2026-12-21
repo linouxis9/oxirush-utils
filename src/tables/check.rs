@@ -255,6 +255,9 @@ pub struct Deviation<K> {
 }
 
 /// What is wrong at the [`path`](Deviation::path) of a [`Deviation`].
+///
+/// A protocol translates each variant into its own error, so a new one is a
+/// breaking change of this crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Problem<K> {
     /// An IE does not follow the table.
