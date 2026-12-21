@@ -65,6 +65,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   decoding an IMSI or an IMEISV does not allocate.
 - `tree::set`, `remove` and `insert` take about 30 % fewer instructions, and
   `Map::insert` into a large object half as many.
+- Reading an object of up to 8 members with `Reading::members` does not allocate.
 
 ### Fixed
 

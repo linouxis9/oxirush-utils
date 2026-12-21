@@ -262,7 +262,36 @@ pub struct Reading {
 pub struct Read<'v> {
     names: &'static [&'static str],
     // In the order of the names. A member may be `null`.
-    values: Vec<Option<&'v Value>>,
+    values: Values<'v>,
+}
+
+// Most types have few members, whose values need no allocation.
+enum Values<'v> {
+    Few([Option<&'v Value>; 8], usize),
+    Many(Vec<Option<&'v Value>>),
+}
+
+impl<'v> Values<'v> {
+    fn absent(count: usize) -> Self {
+        match count {
+            0..=8 => Self::Few([None; 8], count),
+            _ => Self::Many(alloc::vec![None; count]),
+        }
+    }
+
+    fn as_slice(&self) -> &[Option<&'v Value>] {
+        match self {
+            Self::Few(values, count) => &values[..*count],
+            Self::Many(values) => values,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [Option<&'v Value>] {
+        match self {
+            Self::Few(values, count) => &mut values[..*count],
+            Self::Many(values) => values,
+        }
+    }
 }
 
 impl core::fmt::Debug for Read<'_> {
@@ -294,14 +323,14 @@ impl<'v> Read<'v> {
     /// # Ok::<(), tree::Error>(())
     /// ```
     pub fn values(&self) -> impl ExactSizeIterator<Item = Option<&'v Value>> + '_ {
-        let values = self.values.iter();
+        let values = self.values.as_slice().iter();
         values.map(|value| value.filter(|value| !value.is_null()))
     }
 
     // Returns `None` for `null`, which counts as absent.
     fn value(&self, name: &str) -> Option<&'v Value> {
         let position = self.names.iter().position(|known| *known == name);
-        self.values[position.expect("a member that its type lists")]
+        self.values.as_slice()[position.expect("a member that its type lists")]
             .filter(|value| !value.is_null())
     }
 }
@@ -410,7 +439,11 @@ impl Reading {
         let Some(members) = value.as_object() else {
             return Err(self.mismatch("an object", value));
         };
-        let mut values = alloc::vec![None; names.len()];
+        let mut read = Read {
+            names,
+            values: Values::absent(names.len()),
+        };
+        let values = read.values.as_mut_slice();
         let mut next = 0;
         for (written, held) in members {
             // Fast path: the members are in the order of the names.
@@ -432,7 +465,7 @@ impl Reading {
             }
             next = position + 1;
         }
-        Ok(Read { names, values })
+        Ok(read)
     }
 
     /// Reads a required member with `read`.
