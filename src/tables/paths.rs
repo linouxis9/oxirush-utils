@@ -825,7 +825,7 @@ fn room<P: TreeProtocol>(
 ///
 /// # Errors
 ///
-/// A name is not valid at its place.
+/// Same as [`tree::select_in`].
 pub fn select<'v, P: TreeProtocol>(
     tree: &'v Value,
     path: &str,

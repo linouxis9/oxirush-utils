@@ -48,7 +48,7 @@
 /// | `urgent "Urgent": 0 8 1` | `bool` | In octet 0 (the first), from bit 8 (bit 1 is the lowest), 1 bit wide |
 /// | `level "Level": 0 1 3` | `u8` | 3 bits wide, from bit 1 to bit 3 |
 /// | `level "Level": 0 1 3 as Level` | `Level` | An enum written by [`named_values!`](crate::named_values) |
-/// | `rate "Rate": 0 1 4 + 1 1 8` | `u16` | In two parts, the high bits first |
+/// | `rate "Rate": 0 1 4 + 1 1 8` | `u16` | In two parts, the high bits first. Cannot be combined with `as` |
 ///
 /// # A list of the fields
 ///
@@ -110,7 +110,8 @@
 /// | `present` | The number of octets that the value has |
 /// | `extra` | The octets after the last field |
 ///
-/// If the value has a single field that is not a flag, `new(value)` creates it.
+/// Create it with `Actions { forward: true, ..Default::default() }`. If the
+/// value has a single field that is not a flag, `new(value)` creates it too.
 #[macro_export]
 macro_rules! bits {
     (
@@ -612,9 +613,9 @@ macro_rules! reads_itself {
 /// |------|---------|
 /// | `"7.5"` | The clause that defines the value |
 /// | `part "Name"` | Optional: the value is not an IE, but a field of another value. It has a length of 2 octets before it |
-/// | `read teid: u32` | Optional: the accessor of the IE returns this field, not the struct |
+/// | `read teid: u32` | Optional: the accessor of the IE returns this field, not the struct. Its type is `Copy` |
 /// | `fields { ... }` | The fields before the flags. All are present |
-/// | `flags(u8) { ... }` | The flags, in an integer of this type |
+/// | `flags(u8) { ... }` | The flags, in a `u8`, `u16`, `u32` or `u64` |
 /// | `ipv4 "IPv4 address": Ipv4Addr if v4,` | The fields after the flags |
 /// | `check(this, path, found) { ... }` | Optional, after the struct: code that adds deviations to `found` |
 /// | `placed(this, table, path, found) { ... }` | Optional, last: the same, with the number of the table that has the IE |
@@ -632,17 +633,30 @@ macro_rules! reads_itself {
 ///
 /// # Fields
 ///
-/// The type of a field implements [`Field`](crate::fields::Field), such as
-/// `u16`, [`U24`](crate::fields::U24), `Ipv4Addr`,
-/// [`TextLv8`](crate::fields::TextLv8) or [`Rest`](crate::fields::Rest).
+/// The type of a field implements [`Field`](crate::fields::Field) and `Default`,
+/// such as `u16`, [`U24`](crate::fields::U24),
+/// [`Ipv4Address`](crate::fields::Ipv4Address),
+/// [`TextLv8`](crate::fields::TextLv8) or [`Rest`](crate::fields::Rest). An
+/// optional field (`if`) needs no `Default`: use `Ipv4Addr` or `Ipv6Addr`.
+///
+/// After the flags, the type is one name. Import it, and use a `type` alias for
+/// a path or for `[u8; 4]`.
 ///
 /// | Option | Meaning |
 /// |--------|---------|
-/// | `[length]` | The field ends after this many octets. An expression of type `usize` |
+/// | `[length]` | The field ends after this many octets: a `usize`, which can depend on the flags but not on another field |
 /// | `if v4 && !v6` | The field is present if the condition on the flags is true. Its type is an `Option` |
+///
+/// If a length stands before the field, use a type that reads it, such as
+/// [`Lv8`](crate::fields::Lv8), [`Lv16`](crate::fields::Lv16) or
+/// [`TextLv8`](crate::fields::TextLv8).
 ///
 /// Octets after the last field are kept in the member `extra`, and spare flags
 /// in `spare`.
+///
+/// All members are public. Create a value with `Address { teid: 3,
+/// ..Default::default() }`. Set a flag and its field together: encoding fails if
+/// they disagree.
 ///
 /// A value with one field and no flags has the tree of that field.
 #[macro_export]
@@ -1122,10 +1136,10 @@ macro_rules! __layout {
 /// | Option | Meaning |
 /// |--------|---------|
 /// | `bits 2` | The width of the field (required) |
-/// | `reserved [4, 5]` | A receiver rejects these values |
+/// | `reserved [4, 5]` | A check reports these values as [`Finding::ReservedValue`](crate::fields::Finding::ReservedValue). They still decode |
 /// | `rejected [6 ..= 7]` | The same for one range. Use `reserved` or `rejected`, not both |
-/// | `read [2 ..= 3 as 1]` | A receiver reads 2 and 3 as 1. Takes several ranges, separated by commas |
-/// | `others as 1` | A receiver reads every other unknown value as 1 |
+/// | `read [2 ..= 3 as 1]` | A receiver reads 2 and 3 as 1: a check reports them as [`Finding::ReadAs`](crate::fields::Finding::ReadAs), and `effective()` returns 1. Takes several ranges, separated by commas |
+/// | `others as 1` | The same for every other unknown value |
 ///
 /// `tree "name"` after a row sets another name for the tree. The enum has a tree
 /// if oxirush-utils has the feature `tree`.

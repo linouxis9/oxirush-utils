@@ -430,9 +430,9 @@ impl ImsiSuci {
     }
 
     /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but accepts
-    /// some deviations.
+    /// some known errors.
     ///
-    /// These are reported in the list of deviations:
+    /// These are reported in the list of errors:
     ///
     /// - a spare bit set in the first octet or in the octet of the scheme
     /// - a reserved SUPI format (4 to 7), read as an IMSI
@@ -790,7 +790,7 @@ impl Suci {
     }
 
     /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but accepts
-    /// some deviations.
+    /// some known errors.
     ///
     /// See [`ImsiSuci::from_nas_octets_tolerant`] and
     /// [`NaiSuci::from_nas_octets_tolerant`] for what is accepted.

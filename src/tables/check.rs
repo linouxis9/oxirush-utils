@@ -148,8 +148,8 @@ pub trait Checking: Registry {
         row.on(Self::interfaces(context)).map_or(0, |on| on.needed)
     }
 
-    /// Returns `true` if the message rejects a request, and may therefore not
-    /// have `count` IEs of this row.
+    /// Returns `true` if a message that rejects a request must not have these
+    /// `count` IEs of a row.
     ///
     /// By default, this is `false`.
     #[inline]
@@ -301,8 +301,8 @@ type KeyOf<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 type Context<'a, S> = <<S as Scope<'a>>::P as Checking>::Context;
 type Found<'a, S> = Vec<<<S as Scope<'a>>::P as Checking>::Deviation>;
 
-/// Returns the presence of a row, which is optional if one of the interfaces
-/// lacks the row.
+/// Returns the presence of a row. It is `Optional` if one of the interfaces does
+/// not have the row.
 pub fn presence<P: Checking>(row: &Row<P>, context: P::Context) -> Presence {
     row.on(P::interfaces(context))
         .and_then(|on| on.presence)

@@ -46,11 +46,13 @@
 /// | `if \|scope\| scope.name.is_some()` | A check reports the IE if it is missing although the condition holds |
 ///
 /// `roles` is for rows of the specification that have the same IE type: they
-/// share one field. Two rows of a table cannot have the same IE type and
-/// instance.
+/// share one field, because two rows of a table cannot have the same IE type and
+/// instance. The `M`, `C` or `O` before the type of the value decides whether
+/// `new` takes the IE.
 ///
 /// The type of a value implements [`Codec`](crate::tables::Codec), and
-/// [`ies!`](crate::ies) gives it its number. A table can have up to
+/// [`ies!`](crate::ies) gives it its number. Import it: a path such as
+/// `values::Name` is not accepted. A table can have up to
 /// [`MAX_ROWS`](crate::tables::MAX_ROWS) rows. If the compiler reports the
 /// recursion limit for a long one, add `#![recursion_limit = "512"]` to your
 /// crate.
@@ -64,7 +66,7 @@
 /// | `name` | A field: an `Option`, or a list if the IE can repeat |
 /// | `raw`, `order` | The IEs kept as octets, and the original order |
 /// | `new(...)` | Creates the struct from its mandatory IEs |
-/// | `with_name(value)` | Adds an IE and returns the struct |
+/// | `with_name(value)` | Sets an IE, or appends to a list, and returns the struct |
 /// | `set_name(value)`, `push_flow(value)` | Sets an IE, or appends to a list |
 /// | `name()` | Returns the IE, or a [`Missing`](crate::tables::Missing) error |
 /// | `clear_name()` | Removes the IE |
@@ -1034,8 +1036,8 @@ macro_rules! __ies {
 ///
 /// | Item | Use |
 /// |------|-----|
-/// | `Body<'a>` | An enum with a variant for each message, and `Other` for an unknown type |
-/// | `as_session_request()`, `as_session_request_mut()` | Methods of `Message` and `Body` that return the message, if it has this type |
+/// | `Body<'a>` | An enum with a variant for each message, which holds a `Box`, and `Other` for an unknown type. `SessionRequest` converts into it |
+/// | `as_session_request()`, `as_session_request_mut()` | Return the message if it has this type. The methods of `Message` return a `Result` with [`WrongMessage`](crate::tables::WrongMessage), those of `Body` an `Option` |
 /// | `message_type()`, `name()`, `table()` | Methods of `Body` that describe its type |
 /// | `MESSAGE_TYPES` | The [`MessageTypeInfo`](crate::tables::MessageTypeInfo) of each message |
 ///
@@ -1046,7 +1048,8 @@ macro_rules! __ies {
 /// | `decode::<M>(message_type, octets)` | Decodes the IEs. `M` is [`Borrowing`](crate::fields::Borrowing) or [`Copying`](crate::fields::Copying) |
 /// | `encode(&mut out)`, `encoded_len()` | Encode the IEs, and return their size |
 /// | `check(context)` | Returns everything that is wrong with the IEs |
-/// | `ies_tree()`, `from_ies_tree(kind, value, reading)` | Convert the IEs to a tree and back |
+/// | `ies_tree()` | Returns the tree of the IEs |
+/// | `from_ies_tree(kind, value, reading)` | Reads the IEs from a tree. `kind` is `Ok(index)` in `MESSAGE_TYPES`, or `Err(number)` for an unknown type |
 /// | `heap_size()` | Returns the memory that the IEs use |
 #[macro_export]
 macro_rules! messages {

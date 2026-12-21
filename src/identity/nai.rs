@@ -650,7 +650,7 @@ impl NaiSuci {
     /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but accepts a
     /// set spare bit in the first octet.
     ///
-    /// The bit is reported in the list of deviations.
+    /// The bit is reported in the list of errors.
     ///
     /// # Errors
     ///

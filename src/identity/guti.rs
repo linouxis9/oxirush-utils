@@ -33,7 +33,7 @@ fn sized<const N: usize>(member: &'static str, octets: &[u8]) -> Result<[u8; N],
     <[u8; N]>::try_from(octets).map_err(|_| Error::length(member, "octets", octets.len(), N, N))
 }
 
-// A set spare bit (bit 4) is a deviation; any other wrong bit is an error.
+// A set spare bit (bit 4) is tolerated; any other wrong bit is not.
 fn first_octet(
     member: &'static str,
     given: u8,
@@ -50,7 +50,7 @@ fn first_octet(
     }
 }
 
-// Turns the first deviation into an error.
+// Fails with the first tolerated error.
 fn strict<T>(read: Tolerated<T>) -> Result<T, Error> {
     match read.1.first() {
         Some(fault) => Err(*fault),
@@ -173,7 +173,7 @@ impl STmsi5g {
     /// set spare bit.
     ///
     /// The spare bit is bit 4 of the first octet. If it is set, it is reported
-    /// in the list of deviations.
+    /// in the list of errors.
     ///
     /// # Errors
     ///
@@ -317,7 +317,7 @@ impl Guti5g {
     /// set spare bit.
     ///
     /// The spare bit is bit 4 of the first octet. If it is set, it is reported
-    /// in the list of deviations.
+    /// in the list of errors.
     ///
     /// # Errors
     ///

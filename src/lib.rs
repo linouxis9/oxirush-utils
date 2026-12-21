@@ -59,18 +59,6 @@
 //!   IMEISV.
 //! - `idna`: checks of internationalized realms and usernames. See
 //!   [`check_realm`](identity::nai::check_realm).
-//!
-//! # The OxiRush family
-//!
-//! - [oxirush-utils](https://docs.rs/oxirush-utils): 3GPP identities and JSON trees.
-//! - [oxirush-aper](https://docs.rs/oxirush-aper): the aligned PER codec of NGAP and S1AP.
-//! - [oxirush-nas](https://docs.rs/oxirush-nas): the NAS messages of 5G and 4G.
-//! - [oxirush-security](https://docs.rs/oxirush-security): NAS security, AKA and key derivation.
-//! - [oxirush-ngap](https://docs.rs/oxirush-ngap): NGAP, between a gNB and an AMF.
-//! - [oxirush-s1ap](https://docs.rs/oxirush-s1ap): S1AP, between an eNB and an MME.
-//! - [oxirush-gtp-u](https://docs.rs/oxirush-gtp-u): GTP-U tunnels and a test UPF.
-//! - [oxirush-pfcp](https://docs.rs/oxirush-pfcp): PFCP, between an SMF and a UPF.
-//! - [oxirush-sctp](https://docs.rs/oxirush-sctp): SCTP sockets for NGAP and S1AP.
 
 #![no_std]
 // Links to a disabled module are plain text. docs.rs builds with every feature.

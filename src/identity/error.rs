@@ -193,7 +193,7 @@ impl fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
-/// The deviations that a tolerant decoder found, in the order of the octets.
+/// The errors that a tolerant decoder found, in the order of the octets.
 ///
 /// Dereferences to a slice of [`Error`]. The strict decoder returns the first
 /// of these errors. Holding the list needs no allocation.
@@ -216,7 +216,7 @@ pub struct Faults {
 }
 
 impl Faults {
-    // No decoder tolerates more deviations than this.
+    // No decoder tolerates more errors than this.
     const MOST: usize = 4;
 
     pub(crate) const fn new() -> Self {
@@ -243,7 +243,7 @@ impl Faults {
         self
     }
 
-    /// Returns the deviations as a slice.
+    /// Returns the errors as a slice.
     pub fn as_slice(&self) -> &[Error] {
         &self.faults[..usize::from(self.length)]
     }

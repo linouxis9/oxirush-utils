@@ -28,7 +28,7 @@ pub use serde_json::Number;
 /// A JSON value whose objects keep the order of their members.
 ///
 /// It works like `serde_json::Value` and converts to and from it. `Display`
-/// writes compact JSON, and `{:#}` writes indented JSON.
+/// writes compact JSON, `{:#}` writes indented JSON, and `parse` reads JSON.
 ///
 /// Two objects are equal if they have the same members, in any order.
 ///
@@ -42,8 +42,10 @@ pub use serde_json::Number;
 /// let tree = Value::Object(slice);
 /// assert_eq!(tree.to_string(), r#"{"sst":1,"sd":"0000ff"}"#);
 /// assert_eq!(tree, tree!({"sd": "0000ff", "sst": 1}));
+/// assert_eq!(tree, r#"{"sd": "0000ff", "sst": 1}"#.parse::<Value>()?);
 /// assert_eq!(tree["sst"].as_u64(), Some(1));
 /// assert!(tree["sd"]["what"].is_null());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Default)]
 pub enum Value {

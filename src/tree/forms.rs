@@ -234,7 +234,9 @@ pub fn octets(octets: &[u8]) -> Value {
     Value::String(hex(octets).into())
 }
 
-/// Returns the tree of text. A `&'static str` is not copied.
+/// Returns the tree of text.
+///
+/// Pass a `String`, or a `&'static str`, which is not copied.
 pub fn text(text: impl Into<Cow<'static, str>>) -> Value {
     Value::String(text.into())
 }

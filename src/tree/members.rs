@@ -307,8 +307,8 @@ impl<'v> Read<'v> {
     /// Returns the values in the order of the names passed to
     /// [`members`](Reading::members).
     ///
-    /// An absent member is `None`, and so is one that is `null`. This finds the
-    /// members of a type that a table describes without a search for each name.
+    /// An absent member is `None`, and so is one that is `null`. Use it for a
+    /// type with many members: it does not search for each name.
     ///
     /// ```
     /// use oxirush_utils::{tree, tree::Value};

@@ -12,6 +12,10 @@ use super::{octets_from_tree, text_from_tree};
 /// A type that a field of a value can have.
 ///
 /// Numbers are in network byte order.
+///
+/// A type of your own for [`layout!`](crate::layout) also implements `Clone`,
+/// `Debug`, `Default`, `PartialEq`, `Eq`, [`IntoOwned`](super::IntoOwned) and,
+/// for trees, [`FieldTree`].
 pub trait Field<'a>: Sized {
     /// The size in octets, if it is fixed.
     const OCTETS: Option<usize> = None;
@@ -92,10 +96,8 @@ macro_rules! field_names {
 
 /// Finds a missing optional field at the end of a value.
 ///
-/// `fields` has the name of each field and whether it is present. Trailing
-/// fields are only optional from the right, so a field must be present if a
-/// later one is, or if `extra` is not empty. Returns the first field that
-/// breaks this.
+/// `fields` has the name of each field and whether it is present. Returns the
+/// first absent field that has something after it: a later field, or `extra`.
 #[inline]
 pub fn trailing(fields: &[(&'static str, bool)], extra: &[u8]) -> Option<&'static str> {
     let last = fields.iter().rposition(|(_, there)| *there);

@@ -28,8 +28,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- **Identities**: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI, converted between
-  NAS octets, NGAP/S1AP octets and text.
+- **Identities**: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI, as NAS octets and as
+  text. A PLMN also as NGAP/S1AP octets.
 - **Trees**: messages as JSON, with paths to select and edit values.
 - **Codecs**: macros that write the codec of a message from its table of fields.
 - `no_std`, no `unsafe`, and no dependency unless you enable a feature.
@@ -38,12 +38,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 | Term | Meaning |
 |------|---------|
+| 5GS, EPS | The 5G system and the 4G system |
 | PLMN | A mobile network: a country code (MCC) and a network code (MNC) |
-| IMSI, SUPI | The permanent identity of a subscriber. In 5G, the SUPI is an IMSI or an NAI such as `user@example.com` |
+| IMSI, SUPI | The permanent identity of a subscriber. The IMSI is the PLMN and the number of the subscriber (MSIN). In 5G, the SUPI is an IMSI or an NAI such as `user@example.com` |
 | SUCI | A SUPI as a phone sends it over the radio in 5G. The phone can encrypt it for its home network |
 | GUTI | A temporary identity that the network gives to a phone |
 | IMEI, IMEISV | The identity of the phone itself |
 | TAI | A tracking area: a group of cells that the network searches to reach a phone |
+| S-NSSAI | A network slice: a type (SST) and an optional number (SD) |
 | NAS | The protocol between a phone and the core network |
 | NGAP, S1AP | The protocols between a base station and the core network, in 5G and 4G |
 | IE | An information element: one field of a message |
@@ -175,13 +177,13 @@ Enable the `idna` feature to check internationalized realms and usernames.
 | Function | Use it |
 |----------|--------|
 | `from_nas_octets` | To reject everything that the specification does not allow |
-| `from_nas_octets_tolerant` | To read what real equipment sends. It returns the identity and the list of errors that it found |
+| `from_nas_octets_tolerant` | To accept some known errors of real equipment. It returns the identity and the list of errors that it found |
 
 ```rust
 use oxirush_utils::identity::Imeisv;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // PacketRusher sends an IMEISV that ends with 0 instead of 0xf. 5 means IMEISV
+    // The simulator PacketRusher ends an IMEISV with 0 instead of 0xf. 5 means IMEISV
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let fault = "invalid imeisv: expected the end mark 0xf, found 0x0";
     assert_eq!(Imeisv::from_nas_octets(5, &sent).unwrap_err().to_string(), fault);
@@ -259,9 +261,11 @@ A path is a JSON pointer, such as `/slices/0/sst`. Use `*` for every entry of a
 list, and `-` to insert at the end of a list.
 
 ```rust
+// Imports the module `tree` and the macro `tree!`
 use oxirush_utils::tree;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // To read JSON text: `let mut message: tree::Value = text.parse()?`
     let mut message = tree!({
         "message-type": "registration-request",
         "requested-nssai": [{"sst": 1}, {"sst": 2, "sd": "0000ff"}],
@@ -294,7 +298,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     );
 
-    // Edit. If an edit fails, the message is unchanged
+    // Edit. A new last name adds a member. If an edit fails, the message is unchanged
     tree::set(&mut message, "/requested-nssai/0/sd", tree!("000001"))?;
     tree::insert(&mut message, "/requested-nssai/-", tree!({"sst": 3}))?;
     tree::remove(&mut message, "/requested-nssai/1")?;
@@ -319,6 +323,9 @@ named_values! {
         2 Mobility "mobility registration updating",
         3 Periodic "periodic registration updating",
         4 Emergency "emergency registration",
+        5 SnpnOnboarding "SNPN onboarding registration",
+        6 DisasterMobility "disaster roaming mobility registration updating",
+        7 DisasterInitial "disaster roaming initial registration",
     }
 }
 
@@ -344,9 +351,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     value.set_follow_on(false).set_kind(RegistrationType::Periodic)?;
     assert_eq!(value.0, 0x03);
 
-    // 7 has no name. A receiver reads it as an initial registration (`others as 1`)
-    value.set_kind_raw(7);
-    assert_eq!(value.kind(), RegistrationType::Other(7));
+    // 0 is unused. A receiver reads it as an initial registration (`others as 1`)
+    value.set_kind_raw(0);
+    assert_eq!(value.kind(), RegistrationType::Other(0));
     assert_eq!(value.kind().effective(), RegistrationType::Initial);
 
     // 8 does not fit in 3 bits
@@ -370,6 +377,7 @@ table! {
     protocol: Demo, tree: true;
     /// Asks for flows.
     message FlowRequest = 1, "Flow Request", "Table 6.1" {
+        // M: mandatory. O*8: optional, up to 8 times
         name: "Name" M Name<'a>,
         flows: "Flow" O*8 Flow<'a>,
     }
@@ -389,8 +397,9 @@ is a large one.
   [oxirush-security](https://github.com/linouxis9/oxirush-security).
 - `Supi` does not check the grammar of an NAI. Use `nai::check_realm` and
   `nai::check_username`.
+- Identities do not implement serde or `Tree`. Store their text.
 - The `tree` feature enables `float_roundtrip` in `serde_json` for your whole
-  build.
+  build. Your own numbers with a fraction are then read exactly, and more slowly.
 
 ## Performance
 

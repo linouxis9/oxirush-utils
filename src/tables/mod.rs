@@ -27,7 +27,7 @@
 //! | [`layout!`](crate::layout), [`bits!`](crate::bits) | The value of an IE |
 //! | [`table!`](crate::table) | A message or a grouped IE |
 //! | [`messages!`](crate::messages) | The list of messages |
-//! | [`interfaces!`](crate::interfaces) | The interfaces, if the tables depend on them |
+//! | [`interfaces!`](crate::interfaces) | The links that the protocol runs on, such as N4, if a table differs between them |
 //!
 //! You implement [`Protocol`] and [`Checking`] for a type of your own. A
 //! *scope* is a message or a grouped IE: something that contains IEs.
@@ -43,7 +43,7 @@
 #![cfg_attr(not(feature = "tree"), doc = "```ignore")]
 //! use std::fmt;
 //!
-//! use oxirush_utils::fields::{Borrowing, FieldError, Rest, TextLv8};
+//! use oxirush_utils::fields::{Borrowing, FieldError, Text, TextLv8};
 //! use oxirush_utils::tables::{
 //!     self, AnyInterface, Checking, Deviation, IeFault, Protocol, RawIe, Table, TableFinding,
 //! };
@@ -134,7 +134,7 @@
 //!     protocol: Demo, tree: true;
 //!     /// The name of a client.
 //!     pub struct Name<'a> "Clause 7.1" {
-//!         fields { name "Name": TextLv8<'a>, comment "Comment": Rest<'a> }
+//!         fields { name "Name": TextLv8<'a>, comment "Comment": Text<'a> }
 //!     }
 //! }
 //!
@@ -205,29 +205,65 @@
 //!             "ies": self.body.ies_tree(),
 //!         })
 //!     }
+//!
+//!     pub fn from_tree(tree: &Value) -> Result<Message<'static>, tree::Error> {
+//!         tree::read(tree, "message", |value, reading| {
+//!             let members = reading.members(value, &["message", "header", "ies"])?;
+//!
+//!             // `kind` is an index in `MESSAGE_TYPES`
+//!             let names: Vec<&str> = MESSAGE_TYPES.iter().map(|message| message.name()).collect();
+//!             let kind = reading.member(&members, "message", |value, reading| {
+//!                 reading.named(value, &names)
+//!             })?;
+//!
+//!             let sequence = reading.member(&members, "header", |value, reading| {
+//!                 let header = reading.members(value, &["sequence"])?;
+//!                 reading.member(&header, "sequence", |value, reading| reading.unsigned(value, 0, 255))
+//!             })?;
+//!
+//!             let body = reading.member(&members, "ies", |value, reading| {
+//!                 Body::from_ies_tree(Ok(kind), value, reading)
+//!             })?;
+//!             Ok(Message { sequence: sequence as u8, body })
+//!         })
+//!     }
 //! }
 //!
 //! impl tables::TreeProtocol for Demo {}
 //!
-//! // Name "ue", and a flow with urgent priority but no name.
-//! let octets = [1, 42, 1, 3, 2, b'u', b'e', 3, 3, 2, 1, 0x83];
-//! let message = Message::decode(&octets).unwrap();
-//! let request = message.as_flow_request().unwrap();
-//! assert_eq!(request.name().unwrap().name.0.as_ref(), b"ue");
-//! assert_eq!(request.flows[0].priority().unwrap().level, 3);
-//! assert_eq!(message.encode().unwrap(), octets);
+//! fn main() {
+//!     // Create a message and encode it
+//!     let flow = Flow::new(Priority { level: 3, ..Default::default() });
+//!     let name = Name { name: "ue".into(), ..Default::default() };
+//!     let request = FlowRequest::new(name).with_flows(flow);
+//!     let octets = Message { sequence: 42, body: request.into() }.encode().unwrap();
+//!     assert_eq!(octets, [1, 42, 1, 3, 2, b'u', b'e', 3, 3, 2, 1, 0x03]);
 //!
-//! let found = message.check();
-//! assert_eq!(found[0].path, "/demo/Flow/0/Name");
-//! assert_eq!(found[0].problem, tables::Problem::Table(TableFinding::ConditionalMissing(1)));
+//!     // Decode it and check it against its table
+//!     let message = Message::decode(&octets).unwrap();
+//!     let request = message.as_flow_request().unwrap();
+//!     assert_eq!(request.name().unwrap().name.text(), Some("ue"));
+//!     assert_eq!(request.flows[0].priority().unwrap().level, 3);
+//!     assert!(message.check().is_empty());
 //!
-//! let mut tree = message.to_tree();
-//! let level = tables::select::<Demo>(&tree, "/demo/Flow/0/Priority/Level").unwrap();
-//! assert_eq!(level, [&tree!(3)]);
+//!     // Read and edit its tree
+//!     let mut tree = message.to_tree();
+//!     let level = tables::select::<Demo>(&tree, "/demo/Flow/0/Priority/Level").unwrap();
+//!     assert_eq!(level, [&tree!(3)]);
+//!     tables::set::<Demo>(&mut tree, "/demo/Flow/0/Priority/Urgent", true).unwrap();
+//!
+//!     // Read the message back. An urgent flow needs a name
+//!     let edited = Message::from_tree(&tree).unwrap();
+//!     let found = edited.check();
+//!     assert_eq!(found[0].to_string(), "missing conditional IE type 1 at /demo/Flow/0/Name");
+//! }
 //! ```
 //!
 //! [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) is a large
 //! protocol written this way.
+//!
+//! Most users need only the macros, [`Protocol`], [`Checking`], [`TreeProtocol`],
+//! [`select`], [`set`] and [`located`].
 //!
 //! # Unexpected IEs
 //!
@@ -235,10 +271,13 @@
 //! same octets back:
 //!
 //! - The order of the IEs is kept.
-//! - An IE that is unknown, malformed or repeated too often is kept as octets.
-//! - If a mandatory IE is absent, its accessor returns [`Missing`].
+//! - An IE that is empty, unknown, malformed or repeated too often is kept as
+//!   octets.
+//! - If an IE is absent, its accessor returns [`Missing`].
 //!
-//! `check` reports all of these except the order.
+//! `check` reports a missing IE that is mandatory or whose condition holds, and
+//! every IE kept as octets except an empty optional one. It does not report the
+//! order.
 //!
 //! # Without trees
 //!
@@ -310,7 +349,7 @@ pub trait Protocol: Debug + Sized + 'static {
     /// Returns `false` if an IE must be kept as octets, even if its scope has a
     /// row for it.
     ///
-    /// By default, this is an empty IE.
+    /// By default, only an empty IE is kept.
     #[inline]
     fn placeable(key: Self::Key, content: &[u8]) -> bool {
         let _ = key;
@@ -577,7 +616,11 @@ pub trait IeType {
 ///
 /// [`layout!`](crate::layout) and [`bits!`](crate::bits) implement it for a
 /// value, and [`table!`](crate::table) for a grouped IE. Implement it yourself
-/// for a value that they cannot describe.
+/// for a value that they cannot describe, together with `Clone`, `Debug`,
+/// `PartialEq`, `Eq`, [`IntoOwned`](crate::fields::IntoOwned),
+/// [`Read`](crate::fields::Read) with [`reads_itself!`](crate::reads_itself) and,
+/// for trees, [`Tree`](crate::tree::Tree). If its tree is an object, write the
+/// names of its members in [`MEMBERS`](Self::MEMBERS).
 pub trait Codec<'a>: Sized {
     /// The protocol.
     type P: Checking;
@@ -1123,7 +1166,7 @@ pub enum Placing {
     Repeated,
     /// It does not decode as the type of its row.
     Malformed,
-    /// The table has no row for it.
+    /// The table has no row for it, or it is empty.
     Unexpected,
 }
 
@@ -1196,7 +1239,7 @@ pub trait Scope<'a>: Default {
     );
 }
 
-/// The error of an accessor when a mandatory IE is missing.
+/// The error of an accessor when the message does not have the IE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Missing {
     /// The name of the message or grouped IE.

@@ -18,7 +18,8 @@
 //! JSON trees of messages, with paths to select and edit values.
 //!
 //! A tree is a [`Value`]: JSON whose objects keep the order of their members.
-//! The [`tree!`](crate::tree!) macro writes one in code.
+//! The [`tree!`](crate::tree!) macro writes one in code, and `parse` reads JSON
+//! text. `use oxirush_utils::tree;` imports the macro and this module.
 //!
 //! ```
 //! use oxirush_utils::tree;

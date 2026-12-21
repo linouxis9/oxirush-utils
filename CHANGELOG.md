@@ -46,7 +46,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `extra` is an `Extra`, not an `Octets`. Write `Extra::default()` or
   `Extra::from(vec)`.
 - **Breaking:** the traits `Field`, `FieldTree`, `Scope`, `TreeScope` and the
-  `Raw` type of `Protocol` have a lifetime. The table below shows each change.
+  `Raw` type of `Protocol` have a lifetime. See [Migration from
+  0.5](#migration-from-05).
 - **Breaking:** the macros of `tables`, `layout!` and `bits!` start with
   `protocol: Type, tree: true;`, not with the modules of your crate. The traits
   `Protocol`, `Checking` and `TreeProtocol` have defaults for most items.
@@ -62,8 +63,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `Imei::from_nas_octets_tolerant` is gone. It accepted the same octets
   as `from_nas_octets`.
 - `over [...]` is optional in `bits!`. Without it, there is no `FIELDS`.
- `tree::from_value` is a path: `/slices/0/sst`,
-  not `slices/0/sst`. You can pass it to `tree::select`.
+- **Breaking:** `at()` of an error of `tree::from_value` is a path: `/slices/0/sst`,
+  not `slices/0/sst`. Do not add a `/` before you pass it to `tree::select`.
 - **Breaking:** `tree::Error::reason()` no longer starts with the name of the type.
   Use `type_name()`, or `to_string()` for the whole message.
 - **Breaking:** `tree::read` takes a `&'static str` as the name of the type.
@@ -72,9 +73,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `Debug` of a `tree::Error` shows the message: `Error("expected ... at /sst")`.
 - `tree::Error` is one pointer (it was 56 octets), so a `Result` of it is smaller.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.
-- Identities are faster. `to_string()` of a SUPI, a SUCI, a GUTI or a TAI allocates
-  once and takes 40 to 80 % fewer instructions. Decoding a SUCI allocates once, and
-  decoding an IMSI or an IMEISV does not allocate.
+- Identities are faster. `to_string()` of a SUPI, a GUTI, a TAI or the SUCI of an IMSI
+  with the null scheme allocates once and takes 40 to 80 % fewer instructions.
+  Decoding the SUCI of an IMSI allocates once, and decoding an IMSI or an IMEISV does
+  not allocate.
 - `tree::set`, `remove` and `insert` take about 30 % fewer instructions, and
   `Map::insert` into a large object half as many.
 - Reading an object of up to 8 members with `Reading::members` does not allocate.
@@ -94,6 +96,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.
 
 ### Migration from 0.5
+
+The examples use types of [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp).
 
 If you use decoded values:
 
@@ -130,11 +134,20 @@ If you implement the traits yourself:
 | `impl Rules for X` | The methods `check` and `check_placed` of `Codec` |
 | `impl Field for X { fn read(octets: &mut &[u8]) -> Option<Self> }` | `impl<'a> Field<'a> for X { fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> }`. Read inner fields with `read_with::<M>` |
 | `type Raw = RawIe;`, `fn raw(key, content: &[u8]) -> RawIe` | `type Raw<'a> = RawIe<'a>;`, with `impl<'a> tables::Raw<'a> for RawIe<'a>`, or `tables::RawIe<'a, Pfcp>` |
+| `type Key = u8` | `u16`, or `(u16, u8)` for a type and an instance |
+| `type Error` of `Protocol`, any type | Add `impl From<FieldError>` |
+| `type Deviation` of `Checking`, any type | Add `impl Deviate`, or use `tables::Deviation` |
+| `ROOT` and `holds_secret` of `TreeProtocol` | The same names in `Protocol` |
+| `ie_types`, `message_types`, `BY_TYPE`, `ie_type` and `key_of` of `TreeProtocol` | Nothing: `ies!`, `messages!` and `Key` have them |
+| `tree_name` of `TreeProtocol` | `Checking::ie_name` |
+| No `Checking::context`, no `Interfaces::ALL` | Write both |
 | `Protocol::ies(octets)` | `Protocol::next_ie(&mut octets)`, `HEADER` and `write_header` |
 | `Presence`, `Fault` and `Body` as types of the protocol | `tables::Presence` and `tables::IeFault` |
 | `check_scope(scope, path, context, found, more)` | `Checking::check_value_more` instead of `more` |
 | `Checking::of_no_row`, `name_of`, `is_null`, `frames`, `clear_length` | `Checking::unexpected`, `Checking::ie_name`, and `has_true_length` and `correct_length` of `Raw` |
-| `Scope::table()`, `Scope::plain()` | `Scope::TABLE`, `Scope::is_plain()` |
+| `Checking::unframed_within` | Nothing |
+| `Scope::table()`, `Scope::plain()`, `Scope::held()` | `Scope::TABLE`, `Scope::is_plain()`, `Scope::heap_size()` |
+| `tables::check_values` | `tables::check_field` |
 | `fn decode_push(list: &mut Vec<Self>, octets: &[u8]) -> bool` | `fn decode_push<'i, M: MakeOctets<'i, 'a>>(list: &mut impl Entries<Self>, octets: &'i [u8]) -> bool` |
 | `tables::decode_scope(octets)` | `decode_scope::<Borrowing, _>(octets)`, or `Copying` for a scope that borrows nothing |
 | `tables::decode_scope_into(&mut scope, octets)` | `decode_scope_sized::<M, _>(&mut scope, octets, false)` |

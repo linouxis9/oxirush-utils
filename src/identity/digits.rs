@@ -178,7 +178,7 @@ pub fn decode(octets: &[u8]) -> Result<(u8, String), Error> {
 
 /// Decodes like [`decode`], but accepts any end mark.
 ///
-/// A wrong end mark is reported in the list of deviations.
+/// A wrong end mark is reported in the list of errors.
 ///
 /// # Errors
 ///
@@ -308,7 +308,7 @@ macro_rules! tolerant_identity {
             /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but
             /// accepts any end mark.
             ///
-            /// A wrong end mark is reported in the list of deviations.
+            /// A wrong end mark is reported in the list of errors.
             ///
             /// # Errors
             #[doc = concat!("`octets` is not an ", $what, ".")]

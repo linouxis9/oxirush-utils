@@ -17,8 +17,9 @@
 
 //! 3GPP identities: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI.
 //!
-//! A value is checked when you create it, so encoding never fails later.
-//! `Display` prints the whole identity. Nothing is masked.
+//! A value is checked when you create it. Encoding does not fail, except for the
+//! NAI form of an IMSI: see [`NaiSuci::to_nas_octets`]. `Display` prints the
+//! whole identity. Nothing is masked.
 //!
 //! The types that hold text or a list need the `alloc` feature: [`Supi`],
 //! [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`]. So do the NAS octets of
@@ -44,8 +45,8 @@
 //! Encoding the result gives the same octets back. The one exception is a SUCI in
 //! NAI format, whose hexadecimal digits are written in lower case.
 //!
-//! `from_nas_octets_tolerant` also accepts some deviations of real equipment.
-//! It returns the value with a list of the deviations found:
+//! `from_nas_octets_tolerant` also accepts some known errors of real equipment.
+//! It returns the value with a list of the errors found:
 //!
 //! | Type | Also accepted |
 //! |------|---------------|
@@ -67,11 +68,14 @@ mod types;
 
 pub use algorithm::Algorithm;
 #[cfg(feature = "alloc")]
+#[doc(inline)]
 pub use digits::tbcd;
+#[doc(inline)]
 pub use digits::{Imei, Imeisv, Imsi};
 pub use error::{Error, Fault, Faults};
 pub use guti::{Guti5g, GutiEps, STmsi5g, STmsiEps};
 #[cfg(feature = "alloc")]
+#[doc(inline)]
 pub use nai::NaiSuci;
 pub use plmn::Plmn;
 #[cfg(feature = "alloc")]
@@ -83,7 +87,7 @@ pub use supi::SupiType;
 pub use tai::{Tai5gs, TaiEps};
 pub use types::{IdentityType, MobileIdentityType5gs, MobileIdentityTypeEps};
 
-/// A value read by a tolerant decoder, with the deviations found.
+/// A value read by a tolerant decoder, with the errors found.
 ///
 /// The list is empty if the octets follow the specification.
 pub type Tolerated<T> = (T, Faults);
