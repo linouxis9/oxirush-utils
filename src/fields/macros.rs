@@ -28,7 +28,7 @@
 /// | Part | Meaning |
 /// |------|---------|
 /// | `Flags`, or `Flags<'_>` | Your type |
-/// | `(0)` | The member that holds the octets: a `u8` or [`Octets`](crate::fields::Octets) |
+/// | `(0)` | The member that holds the octets: a `u8`, a `[u8; 2]` or [`Octets`](crate::fields::Octets) |
 /// | `"1.2.3"` | The clause that defines the value |
 /// | `octets 1` | The number of octets |
 ///
@@ -406,10 +406,12 @@ macro_rules! __bits {
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal 1] []) => { $crate::fields::__pastey::paste! {
         #[doc = concat!("Returns the ", $name, " flag.")]
         pub fn $field(&self) -> bool {
+            $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::get_bits(&self.$storage, $octet, $low, 1) == 1
         }
         #[doc = concat!("Sets the ", $name, " flag.")]
         pub fn [<set_ $field>](&mut self, value: bool) -> &mut Self {
+            $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, 1, u8::from(value));
             self
         }
@@ -422,6 +424,7 @@ macro_rules! __bits {
         }
         #[doc = concat!("Returns the ", $name, " field as plain bits.")]
         pub fn [<$field _raw>](&self) -> u8 {
+            $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::get_bits(&self.$storage, $octet, $low, $width)
         }
         #[doc = concat!("Sets the ", $name, " field. Fails if the value does not fit.")]
@@ -435,6 +438,7 @@ macro_rules! __bits {
         }
         #[doc = concat!("Sets the ", $name, " field from plain bits. Bits that do not fit are ignored.")]
         pub fn [<set_ $field _raw>](&mut self, value: u8) -> &mut Self {
+            $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, $width, value);
             self
         }
@@ -447,6 +451,8 @@ macro_rules! __bits {
         }
         #[doc = concat!("Returns the ", $name, " field as plain bits.")]
         pub fn [<$field _raw>](&self) -> u16 {
+            $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
+            $crate::fields::storage_holds::<_, { $octet2 + 1 }>(&self.$storage);
             (u16::from($crate::fields::get_bits(&self.$storage, $octet, $low, $width)) << $width2)
                 | u16::from($crate::fields::get_bits(&self.$storage, $octet2, $low2, $width2))
         }
@@ -460,6 +466,8 @@ macro_rules! __bits {
         }
         #[doc = concat!("Sets the ", $name, " field from plain bits. Bits that do not fit are ignored.")]
         pub fn [<set_ $field _raw>](&mut self, value: u16) -> &mut Self {
+            $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
+            $crate::fields::storage_holds::<_, { $octet2 + 1 }>(&self.$storage);
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, $width, (value >> $width2) as u8);
             $crate::fields::set_bits(&mut self.$storage, $octet2, $low2, $width2, (value & ((1u16 << $width2) - 1)) as u8);
             self
@@ -525,7 +533,7 @@ macro_rules! __bits {
         $crate::__bits!(@mask $masks, $octet2, $low2, $width2 []);
     };
     (@mask $masks:ident, $octet:literal, $low:literal, $width:tt [$($kind:ident)?]) => {
-        $masks[$octet] |= ($crate::__bits!(@ones $width [] $low) & 0xff) as u8;
+        $masks[$octet] = $crate::fields::mask_with($masks[$octet] as u64, $low, $width, 8) as u8;
     };
     (@read $width:tt [+ $octet2:literal $low2:literal $width2:tt] $at:ident($octet:literal), $low:literal) => {
         (u16::from($crate::__bits!(@read $width [] $at($octet), $low)) << $width2) | u16::from($crate::__bits!(@read $width2 [] $at($octet2), $low2))
@@ -539,7 +547,6 @@ macro_rules! __bits {
     };
     // The same rules for the flags of `layout!`, over an integer.
     (@width $width:tt [$($kind:ident)?]) => { $width };
-    (@ones $width:tt [$($kind:ident)?] $low:expr) => { ((1u32 << $width) - 1) << ($low - 1) };
     (@read 1 [] $integer:expr, $low:expr) => { $integer >> ($low - 1) & 1 == 1 };
     (@read $width:tt [] $integer:expr, $low:expr) => { (u32::from($integer >> ($low - 1)) & ((1u32 << $width) - 1)) as u8 };
     (@read $width:tt [$kind:ident] $integer:expr, $low:expr) => { $kind::from_value($crate::__bits!(@read $width [] $integer, $low)) };
@@ -746,7 +753,12 @@ macro_rules! layout {
             // The name used in errors.
             const NAMED: &'static str = $crate::__layout!(@named [$($part)?] $ty);
             $(
-                const FLAGS: $fk = 0 $( | $crate::__layout!(@bits ones [$($width $(as $fkind)?)?] $bit) as $fk )*;
+                const FLAGS: $fk = {
+                    #[allow(unused_mut)]
+                    let mut mask = 0;
+                    $( mask = $crate::fields::mask_with(mask, $bit, $crate::__layout!(@bits width [$($width $(as $fkind)?)?]), <$fk>::BITS); )*
+                    mask as $fk
+                };
             )?
             #[allow(dead_code)]
             pub(crate) const FIELDS: &'static [&'static str] = &[$($($head_name,)*)? $($($flag_name,)* $($field_name,)*)?];
@@ -1235,6 +1247,11 @@ macro_rules! named_values {
                 self.value()
             }
         }
+
+        const _: () = {
+            let max = ((1u32 << $bits) - 1) as u8;
+            $( assert!($value <= max, "a number of the enum does not fit in its bits"); )*
+        };
 
         impl $ty {
             /// The table that defines the values.

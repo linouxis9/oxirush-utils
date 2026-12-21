@@ -181,10 +181,10 @@ fn accessors_over_octets() {
         OutOfRange {
             field: "Count",
             value: 8,
-            most: 7
+            max: 7
         }
     );
-    assert_eq!(value.set_split(0x100).unwrap_err().most, 0xff);
+    assert_eq!(value.set_split(0x100).unwrap_err().max, 0xff);
     value.set_split(0xff).unwrap();
     assert_eq!(&*value.0, [0x0f, 0xf0, 0x05]);
     value.set_split(0x3c).unwrap();
@@ -350,6 +350,54 @@ fn every_value_fits_in_32_bits() {
         assert_eq!(OutOfRange::check("Field", u32::MAX, width), Ok(()));
     }
     let error = OutOfRange::check("Field", u32::MAX, 31).unwrap_err();
-    assert_eq!(error.most, u32::MAX >> 1);
+    assert_eq!(error.max, u32::MAX >> 1);
     assert!(OutOfRange::check("Field", 1, 0).is_err());
+}
+
+/// The storage of `bits!` can be an array. A field reads and writes its octet.
+#[test]
+fn an_array_of_octets_holds_bit_fields() {
+    #[derive(Debug, Default, PartialEq, Eq)]
+    struct Pair([u8; 2]);
+    bits! {
+        impl Pair (0) "1.2.3" octets 2 { first "First": 0 8 1, last "Last": 1 1 7 }
+    }
+    let mut pair = Pair::default();
+    pair.set_first(true).set_last(0x7f).unwrap();
+    assert_eq!(pair, Pair([0x80, 0x7f]));
+    assert!(pair.first() && pair.last() == 0x7f && pair.spare_bits_are_zero());
+}
+
+/// A value of octets or of a text is created from what a program has: borrowed or owned.
+#[test]
+fn values_are_created_from_octets_and_from_text() {
+    use oxirush_utils::fields::{
+        Fqdn, Lv8, Lv16, Rest, SecretLv8, SecretRest, SecretTextLv8, Text, TextLv8, TextLv16,
+    };
+
+    let octets = [1, 2];
+    assert_eq!(Lv8::from(&octets[..]), Lv8::from(octets.to_vec()));
+    assert_eq!(Lv16::from(&octets[..]), Lv16::from(octets.to_vec()));
+    assert_eq!(Rest::from(&octets[..]), Rest::from(octets.to_vec()));
+    assert_eq!(
+        SecretLv8::from(&octets[..]),
+        SecretLv8::from(octets.to_vec())
+    );
+    assert_eq!(
+        SecretRest::from(&octets[..]),
+        SecretRest::from(octets.to_vec())
+    );
+    let name = format!("smf-{}", 1);
+    assert_eq!(Text::from(name.as_str()), Text::from(name.clone()));
+    assert_eq!(TextLv8::from(name.as_str()), TextLv8::from(name.clone()));
+    assert_eq!(TextLv16::from(name.as_str()), TextLv16::from(name.clone()));
+    let secret = SecretTextLv8::from(name.clone());
+    assert_eq!(secret, SecretTextLv8::from(name.as_str()));
+    assert_eq!(secret.text(), Some("smf-1"));
+    assert_eq!(SecretTextLv8::from(name.as_str()).text(), Some(&*name));
+    assert_eq!(Fqdn::new("smf.set").unwrap().name().unwrap(), "smf.set");
+    assert_eq!(
+        Fqdn::new("smf..set").unwrap_err().to_string(),
+        "invalid domain-name: expected a name of at most 253 octets, with labels of 1 to 63 octets"
+    );
 }

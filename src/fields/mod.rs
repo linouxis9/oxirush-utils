@@ -132,16 +132,37 @@ crate::owned_as_itself!(
     core::net::Ipv6Addr,
 );
 
-/// Octets that hold bit fields: a single octet or [`Octets`].
+/// Octets that hold bit fields: a single octet, an array or [`Octets`].
 pub trait Storage {
+    /// The number of octets, if it is fixed. With fewer octets than the bit
+    /// fields need, [`bits!`](crate::bits) does not compile.
+    const OCTETS: Option<usize> = None;
     /// Returns the octet at index `at`, or 0 if there is none.
     fn octet(&self, at: usize) -> u8;
     /// Sets the octet at index `at`.
     fn set_octet(&mut self, at: usize, value: u8);
 }
 
+impl<const N: usize> Storage for [u8; N] {
+    const OCTETS: Option<usize> = Some(N);
+
+    #[inline]
+    fn octet(&self, at: usize) -> u8 {
+        self.get(at).copied().unwrap_or_default()
+    }
+
+    #[inline]
+    fn set_octet(&mut self, at: usize, value: u8) {
+        if let Some(octet) = self.get_mut(at) {
+            *octet = value;
+        }
+    }
+}
+
 /// Only index 0 exists. Writing any other index does nothing.
 impl Storage for u8 {
+    const OCTETS: Option<usize> = Some(1);
+
     #[inline]
     fn octet(&self, at: usize) -> u8 {
         if at == 0 { *self } else { 0 }
@@ -153,6 +174,37 @@ impl Storage for u8 {
             *self = value;
         }
     }
+}
+
+// Refuses to compile if the storage of `bits!` has fewer than `N` octets.
+#[doc(hidden)]
+#[inline(always)]
+pub const fn storage_holds<S: Storage, const N: usize>(_: &S) {
+    const {
+        if let Some(octets) = S::OCTETS {
+            assert!(
+                octets >= N,
+                "the storage has fewer octets than the bit fields need"
+            );
+        }
+    }
+}
+
+// Adds the bits of a field to the mask of an integer of `size` bits, for the
+// macros. In a constant, a failed assertion is an error of the compiler.
+#[doc(hidden)]
+pub const fn mask_with(mask: u64, low: u32, width: u32, size: u32) -> u64 {
+    assert!(
+        low >= 1 && width >= 1,
+        "a bit field has at least 1 bit, from bit 1"
+    );
+    assert!(
+        low + width - 1 <= size,
+        "a bit field goes past the last bit"
+    );
+    let bits = ((1 << width) - 1) << (low - 1);
+    assert!(mask & bits == 0, "two bit fields use the same bit");
+    mask | bits
 }
 
 /// Returns `width` bits of an octet, starting at bit `low`.
@@ -181,6 +233,9 @@ pub use pastey as __pastey;
 pub const UNKNOWN_OCTETS: &str = "unknown octets";
 
 /// The reason that a value cannot be encoded.
+///
+/// A protocol translates each variant into its own error, so a new one is a
+/// breaking change of this crate.
 ///
 /// ```
 /// use oxirush_utils::fields::FieldError;
@@ -231,7 +286,7 @@ pub struct OutOfRange {
     /// The value given.
     pub value: u32,
     /// The largest value that fits.
-    pub most: u32,
+    pub max: u32,
 }
 
 impl OutOfRange {
@@ -242,13 +297,13 @@ impl OutOfRange {
     /// `value` does not fit.
     #[inline]
     pub fn check(field: &'static str, value: u32, width: u32) -> Result<(), Self> {
-        let most = match width {
+        let max = match width {
             0..32 => (1 << width) - 1,
             _ => u32::MAX,
         };
-        match value <= most {
+        match value <= max {
             true => Ok(()),
-            false => Err(Self { field, value, most }),
+            false => Err(Self { field, value, max }),
         }
     }
 }
@@ -258,7 +313,7 @@ impl fmt::Display for OutOfRange {
         write!(
             f,
             "invalid {}: expected at most {}, found {}",
-            self.field, self.most, self.value
+            self.field, self.max, self.value
         )
     }
 }
@@ -266,6 +321,9 @@ impl fmt::Display for OutOfRange {
 impl core::error::Error for OutOfRange {}
 
 /// A problem that a check found in a value.
+///
+/// A protocol translates each variant into its own error, so a new one is a
+/// breaking change of this crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Finding {
     /// Spare bits are set.
@@ -313,6 +371,7 @@ impl fmt::Display for Finding {
 }
 
 /// Returns the field if there is exactly one.
+#[doc(hidden)]
 #[inline]
 pub const fn one(fields: &'static [&'static str]) -> Option<&'static str> {
     match fields {
@@ -322,6 +381,7 @@ pub const fn one(fields: &'static [&'static str]) -> Option<&'static str> {
 }
 
 /// Returns `N` consecutive values, starting at `from`.
+#[doc(hidden)]
 #[inline]
 pub const fn values_from<const N: usize>(from: u8) -> [u8; N] {
     let mut values = [0; N];
@@ -477,3 +537,46 @@ pub(crate) fn octets_from_tree(
         }
     }
 }
+
+/// What the macros refuse to compile. The first code has no mistake.
+///
+/// ```
+/// oxirush_utils::named_values! { pub enum Gate "Table 1" bits 2 { 3 Closed "CLOSED" } }
+/// struct Flags(u8);
+/// oxirush_utils::bits! {
+///     impl Flags (0) "1.2.3" octets 1 { a "A": 0 1 4, b "B": 0 5 4 }
+/// }
+/// Flags(0).set_b(1).unwrap();
+/// ```
+///
+/// Two fields with the same bit:
+/// ```compile_fail,E0080
+/// struct Flags(u8);
+/// oxirush_utils::bits! {
+///     impl Flags (0) "1.2.3" octets 1 { a "A": 0 1 4, b "B": 0 4 4 }
+/// }
+/// ```
+///
+/// A field past bit 8:
+/// ```compile_fail,E0080
+/// struct Flags(u8);
+/// oxirush_utils::bits! {
+///     impl Flags (0) "1.2.3" octets 1 { a "A": 0 5 5 }
+/// }
+/// ```
+///
+/// More octets than the storage has:
+/// ```compile_fail,E0080
+/// struct Flags(u8);
+/// oxirush_utils::bits! {
+///     impl Flags (0) "1.2.3" octets 2 { a "A": 0 1 4, b "B": 1 1 4 }
+/// }
+/// Flags(0).set_b(1).unwrap();
+/// ```
+///
+/// A number that does not fit in the bits of its enum:
+/// ```compile_fail,E0080
+/// oxirush_utils::named_values! { pub enum Gate "Table 1" bits 2 { 4 Closed "CLOSED" } }
+/// ```
+#[cfg(doctest)]
+pub struct WhatTheMacrosRefuse;

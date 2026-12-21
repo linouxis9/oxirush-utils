@@ -452,6 +452,7 @@ pub fn write_ie<P: Protocol>(
 
 /// The error of octets that are not a list of IEs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IeFault {
     /// Too few octets are left for the header of an IE.
     HeaderCut {
@@ -473,7 +474,11 @@ impl core::fmt::Display for IeFault {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::HeaderCut { octets } => {
-                write!(f, "invalid IE header: octets left: {octets}")
+                let s = if *octets == 1 { "" } else { "s" };
+                write!(
+                    f,
+                    "invalid IE header: expected a whole header, found {octets} octet{s}"
+                )
             }
             Self::Length {
                 ie_type,
@@ -1310,6 +1315,7 @@ where
 /// Decodes a grouped IE into `slot`.
 ///
 /// Returns `false` and leaves `slot` empty if the octets do not decode.
+#[doc(hidden)]
 pub fn decode_boxed<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     slot: &mut Option<alloc::boxed::Box<S>>,
     octets: &'i [u8],
@@ -1429,6 +1435,7 @@ fn in_table_order<P: Protocol>(
 }
 
 /// Sets the order of a scope, unless it is that of the table.
+#[doc(hidden)]
 pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S>>>) {
     let table = S::TABLE;
     let ordered = in_table_order(table, scope.raw(), |ie_type| scope.count(ie_type));

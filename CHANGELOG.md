@@ -29,6 +29,15 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `tables` has the code that each protocol had to write: `Codec`, `IeType`,
   `Presence`, `RawIe`, `Deviation`, `IeFault` and the macro `interfaces!`. The module
   has a complete protocol as an example.
+- With the feature `tree`, identities implement `Tree` and serde: they are their text.
+- `Display` of an identity takes a width: `{plmn:>12}`.
+- `for fault in &faults`, and `From<ImsiSuci>` and `From<NaiSuci>` for `Suci`.
+- `Lv8`, `Lv16`, `Rest`, `SecretLv8` and `SecretRest` are created from a slice or a
+  `Vec<u8>`. `Text`, `TextLv8`, `TextLv16` and `SecretTextLv8` are created from a `&str`
+  or a `String`.
+- `SecretTextLv8::text()`.
+- `bits!` accepts an array: `struct Flags([u8; 2])`.
+- `tree::insert` and `tree::set` both take `-` and the length of a list as its end.
 - `tree::Error::type_name()`: the type that was read, such as `S-NSSAI`.
 - `tree::Read::values()`: the members in the order of the names, without a search
   for each one.
@@ -65,6 +74,24 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `Algorithm::try_from` returns an `identity::Error`, not the number.
   Write `Algorithm::try_from(n)?` instead of `Algorithm::try_from(n).map_err(...)?`.
   The number is in `error.fault`.
+- **Breaking:** `MobileIdentityType5gs::of` returns the type, not a `Result`.
+- **Breaking:** `to_nas_octets(kind)` and `from_nas_octets(kind, octets)` of `Imsi`,
+  `Imei` and `Imeisv` take a number or a type of identity. Write
+  `to_nas_octets(MobileIdentityTypeEps::Imsi)`, without `.into()`.
+- **Breaking:** `Imsi`, `Imei`, `Imeisv`, `tbcd` and `NaiSuci` are only in `identity`,
+  no longer also in `identity::digits` and `identity::nai`.
+- **Breaking:** `Map::insert`, `Map::push`, `Members::put` and `Entry::or_insert` convert
+  the name and the value: `map.insert("sst", 1)`. Remove `.into()` from both, and write
+  `collect::<Value>()`.
+- **Breaking:** `fields::base64`, `url`, `sip_uri`, `http_field_name`, `http_field_value`
+  and `full_apn` are now `is_base64`, `is_url`, and so on.
+- **Breaking:** `Fqdn::new` returns a `Result` with the reason, not an `Option`.
+- **Breaking:** `OutOfRange::most` is now `max`, as in `Fault::Range`.
+- **Breaking:** `IeFault` can get new variants. Add an arm `_` to a `match`.
+- **Breaking:** `TableFinding` has the variant `Unexpected`: an IE that the table does
+  not have.
+- `bits!`, `layout!` and `named_values!` do not compile if two fields use the same bit, or
+  if a field or a number does not fit.
 - `over [...]` is optional in `bits!`. Without it, there is no `FIELDS`.
 - **Breaking:** `at()` of an error of `tree::from_value` is a path: `/slices/0/sst`,
   not `slices/0/sst`. Do not add a `/` before you pass it to `tree::select`.

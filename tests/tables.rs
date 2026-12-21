@@ -483,7 +483,7 @@ fn an_error_and_a_finding_have_a_text() {
     );
     assert_eq!(
         IeFault::HeaderCut { octets: 1 }.to_string(),
-        "invalid IE header: octets left: 1"
+        "invalid IE header: expected a whole header, found 1 octet"
     );
 }
 

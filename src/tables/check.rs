@@ -30,6 +30,9 @@ use super::{
 use crate::fields::{Deviate, Finding, Path, Segment};
 
 /// A problem found in a scope. Each variant has the key of the IE.
+///
+/// A protocol translates each variant into its own error, so a new one is a
+/// breaking change of this crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableFinding<K> {
     /// A mandatory IE is missing.
@@ -590,6 +593,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
 ///
 /// Returns `None` if [`Scope::is_plain`] is `true`. IEs with a wrong length are
 /// reported in `found` and read with the correct length.
+#[doc(hidden)]
 pub fn as_read<'a, S: Scope<'a> + Clone>(
     scope: &S,
     path: &Path<'_>,
@@ -678,6 +682,7 @@ fn on_each<P: Checking>(row: &Row<P>, context: P::Context) -> bool {
 }
 
 /// Reports a conditional IE that is missing although its condition holds.
+#[doc(hidden)]
 pub fn condition_missing<'a, S: Scope<'a>>(
     scope: &S,
     at: usize,
@@ -709,6 +714,7 @@ pub fn condition_missing<'a, S: Scope<'a>>(
 }
 
 /// Reports an IE that is present although its condition forbids it.
+#[doc(hidden)]
 pub fn condition_absent<'a, S: Scope<'a>>(
     scope: &S,
     at: usize,

@@ -20,6 +20,7 @@ pub trait Field<'a>: Sized {
     /// The size in octets, if it is fixed.
     const OCTETS: Option<usize> = None;
     /// The parts that are smaller than an octet, for a test of the layout.
+    #[doc(hidden)]
     const CELLS: &'static [NarrowCell] = &[];
     /// Reads the field and advances `octets`.
     ///
@@ -31,8 +32,7 @@ pub trait Field<'a>: Sized {
     fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Self::read_with::<Borrowing>(octets)
     }
-    /// Writes the field, even if it does not [fit](Self::fits). [`put`] checks
-    /// first.
+    /// Writes the field, even if it does not [fit](Self::fits).
     fn write(&self, out: &mut Vec<u8>);
     /// Returns the number of octets that `write` adds.
     fn size(&self) -> usize;
@@ -101,6 +101,7 @@ macro_rules! field_names {
 ///
 /// `fields` has the name of each field and whether it is present. Returns the
 /// first absent field that has something after it: a later field, or `extra`.
+#[doc(hidden)]
 #[inline]
 pub fn trailing(fields: &[(&'static str, bool)], extra: &[u8]) -> Option<&'static str> {
     let last = fields.iter().rposition(|(_, there)| *there);
@@ -117,6 +118,7 @@ pub fn trailing(fields: &[(&'static str, bool)], extra: &[u8]) -> Option<&'stati
 /// # Errors
 ///
 /// The field does not [fit](Field::fits).
+#[doc(hidden)]
 #[inline]
 pub fn put<'a, F: Field<'a>>(
     field: &F,
@@ -161,6 +163,7 @@ pub struct Layout {
 }
 
 /// A bit field as the specification draws it.
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FigureCell {
     /// The octet, from 0.
@@ -290,6 +293,7 @@ pub fn flag_rule<D: Deviate>(
 }
 
 /// Returns the fixed size, or 0 if the size varies.
+#[doc(hidden)]
 #[inline]
 pub const fn octets_of(octets: Option<usize>) -> usize {
     match octets {
@@ -1403,7 +1407,7 @@ fn fqdn_labels(mut octets: &[u8]) -> Option<Vec<&[u8]>> {
 
 /// Returns `true` if the octets are padded base64 text.
 #[inline]
-pub fn base64(octets: &[u8]) -> bool {
+pub fn is_base64(octets: &[u8]) -> bool {
     let padding = octets
         .iter()
         .rev()
@@ -1419,7 +1423,7 @@ pub fn base64(octets: &[u8]) -> bool {
 /// Returns `true` if the text has the form of a URL: a scheme, a colon and
 /// visible ASCII characters.
 #[inline]
-pub fn url(text: &str) -> bool {
+pub fn is_url(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once(':') else {
         return false;
     };
@@ -1436,21 +1440,21 @@ pub fn url(text: &str) -> bool {
 /// Returns `true` if the text has the form of a SIP URI, starting with `sip:`
 /// or `sips:`.
 #[inline]
-pub fn sip_uri(text: &str) -> bool {
+pub fn is_sip_uri(text: &str) -> bool {
     let scheme = text.split(':').next().unwrap_or_default();
-    (scheme.eq_ignore_ascii_case("sip") || scheme.eq_ignore_ascii_case("sips")) && url(text)
+    (scheme.eq_ignore_ascii_case("sip") || scheme.eq_ignore_ascii_case("sips")) && is_url(text)
 }
 
 /// Returns `true` if the octets are a valid HTTP field name.
 #[inline]
-pub fn http_field_name(octets: &[u8]) -> bool {
+pub fn is_http_field_name(octets: &[u8]) -> bool {
     let token = |octet: &u8| octet.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(octet);
     !octets.is_empty() && octets.iter().all(token)
 }
 
 /// Returns `true` if the octets are a valid HTTP field value.
 #[inline]
-pub fn http_field_value(octets: &[u8]) -> bool {
+pub fn is_http_field_value(octets: &[u8]) -> bool {
     let blank = |octet: &u8| matches!(octet, b' ' | b'\t');
     let content = |octet: &u8| blank(octet) || matches!(octet, 0x21..=0x7e | 0x80..);
     octets.iter().all(content)
@@ -1462,7 +1466,7 @@ pub fn http_field_value(octets: &[u8]) -> bool {
 ///
 /// The operator identifier is three labels, of which the last is `gprs`.
 #[inline]
-pub fn full_apn(octets: &[u8]) -> bool {
+pub fn is_full_apn(octets: &[u8]) -> bool {
     fqdn_labels(octets).is_some_and(|labels| {
         labels.len() >= 4
             && labels
@@ -1519,11 +1523,19 @@ pub struct Fqdn<'a>(pub Octets<'a>);
 impl<'a> Fqdn<'a> {
     /// Encodes a name such as `smf.example`.
     ///
-    /// Returns `None` if a label is empty or longer than 63 octets, or if the
-    /// name is longer than 253 octets.
+    /// # Errors
+    ///
+    /// A label is empty or longer than 63 octets, or the name is longer than
+    /// 253 octets.
     #[inline]
-    pub fn new(name: &str) -> Option<Self> {
-        fqdn_of(name).map(|labels| Self(labels.into()))
+    pub fn new(name: &str) -> Result<Self, crate::identity::Error> {
+        let expected = "a name of at most 253 octets, with labels of 1 to 63 octets";
+        fqdn_of(name)
+            .map(|labels| Self(labels.into()))
+            .ok_or(crate::identity::Error::new(
+                "domain-name",
+                crate::identity::Fault::Form { expected },
+            ))
     }
 
     /// Returns the name, or `None` if the labels are invalid.
@@ -1576,7 +1588,7 @@ impl<'a> FieldTree<'a> for Fqdn<'a> {
         reading: &mut crate::tree::Reading,
     ) -> Result<Self, crate::tree::Refused> {
         if let Some(name) = value.as_str() {
-            return Self::new(name).ok_or_else(|| {
+            return Self::new(name).map_err(|_| {
                 reading.mismatch("a domain name such as internet.example.com", value)
             });
         }
@@ -1701,6 +1713,14 @@ impl<'a> FieldTree<'a> for SecretRest<'a> {
 /// does contain it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretTextLv8<'a>(pub Octets<'a>);
+
+impl SecretTextLv8<'_> {
+    /// Returns the secret text, or `None` if it is not UTF-8.
+    #[inline]
+    pub fn text(&self) -> Option<&str> {
+        core::str::from_utf8(&self.0).ok()
+    }
+}
 
 impl fmt::Debug for SecretTextLv8<'_> {
     #[inline]
@@ -1892,13 +1912,6 @@ impl<'a> Text<'a> {
     }
 }
 
-impl<'a> From<&'a str> for Text<'a> {
-    #[inline]
-    fn from(text: &'a str) -> Self {
-        Self(Octets::borrowed(text.as_bytes()))
-    }
-}
-
 impl<'a> Field<'a> for Text<'a> {
     const TO_THE_END: bool = true;
 
@@ -1947,13 +1960,6 @@ impl<'a> TextLv8<'a> {
     #[inline]
     pub fn text(&self) -> Option<&str> {
         core::str::from_utf8(&self.0).ok()
-    }
-}
-
-impl<'a> From<&'a str> for TextLv8<'a> {
-    #[inline]
-    fn from(text: &'a str) -> Self {
-        Self(Octets::borrowed(text.as_bytes()))
     }
 }
 
@@ -2055,13 +2061,6 @@ impl<'a> TextLv16<'a> {
     #[inline]
     fn text_owned(&self) -> Option<alloc::string::String> {
         self.text().map(alloc::string::String::from)
-    }
-}
-
-impl<'a> From<&'a str> for TextLv16<'a> {
-    #[inline]
-    fn from(text: &'a str) -> Self {
-        Self(Octets::borrowed(text.as_bytes()))
     }
 }
 
@@ -2231,6 +2230,44 @@ owned_octets!(
     SecretRest OwnedSecretRest, SecretTextLv8 OwnedSecretTextLv8, DigitsLv8 OwnedDigitsLv8,
     Digits OwnedDigits, Text OwnedText, TextLv8 OwnedTextLv8, TextLv16 OwnedTextLv16,
 );
+
+macro_rules! from_octets {
+    ($($ty:ident),*) => {$(
+        impl<'a> From<&'a [u8]> for $ty<'a> {
+            #[inline]
+            fn from(octets: &'a [u8]) -> Self {
+                Self(octets.into())
+            }
+        }
+
+        impl From<Vec<u8>> for $ty<'_> {
+            #[inline]
+            fn from(octets: Vec<u8>) -> Self {
+                Self(octets.into())
+            }
+        }
+    )*};
+}
+from_octets!(Lv8, Lv16, Rest, SecretLv8, SecretRest);
+
+macro_rules! from_text {
+    ($($ty:ident),*) => {$(
+        impl<'a> From<&'a str> for $ty<'a> {
+            #[inline]
+            fn from(text: &'a str) -> Self {
+                Self(text.as_bytes().into())
+            }
+        }
+
+        impl From<String> for $ty<'_> {
+            #[inline]
+            fn from(text: String) -> Self {
+                Self(text.into_bytes().into())
+            }
+        }
+    )*};
+}
+from_text!(Text, TextLv8, TextLv16, SecretTextLv8);
 
 macro_rules! owned_lists {
     ($($ty:ident),*) => {$(
