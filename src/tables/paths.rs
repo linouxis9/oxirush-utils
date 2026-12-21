@@ -570,7 +570,7 @@ impl<P: TreeProtocol> Paths<P> {
     ) -> Result<Step<Of<P>>, tree::Error> {
         let of = *place.shape();
         let (is, member) = match of {
-            Of::Value(info) => {
+            Of::Value(info) if !info.members.is_empty() => {
                 let known = info
                     .members
                     .iter()

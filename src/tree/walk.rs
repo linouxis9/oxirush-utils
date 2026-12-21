@@ -19,6 +19,7 @@
 
 use super::forms::same_name;
 use super::member;
+use super::members::type_of;
 use super::not_a_member;
 use super::path::{AsPath, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
 use super::value::{Map, Value};
@@ -691,8 +692,9 @@ fn plain<'v, F: Family>(
             }
             Ok(())
         }
-        Some(_) => {
-            let reason = not_a_member(part, &[]);
+        Some(value) => {
+            let found = type_of(value);
+            let reason = format!("expected an object or a list, found {found}");
             Err(Error::new(ErrorKind::Scalar, path, reason))
         }
     }

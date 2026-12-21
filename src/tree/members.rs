@@ -151,8 +151,8 @@ fn written(value: &Value) -> String {
     }
 }
 
-// What a value is, for the error of a secret.
-fn type_of(value: &Value) -> &'static str {
+// What a value is, for an error that must not show it.
+pub(crate) fn type_of(value: &Value) -> &'static str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",

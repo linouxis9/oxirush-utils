@@ -208,7 +208,7 @@ fn a_path_names_an_ie_however_it_is_written_and_what_is_not_there_is_nothing() {
         (
             "/nas/requested-nssai/octets/deeper",
             ErrorKind::Scalar,
-            "unknown member \"deeper\": the object has no members",
+            "expected an object or a list, found a string",
         ),
         (
             "/message/requested_nssai",
@@ -886,8 +886,22 @@ fn the_plain_rule_selects_members_entries_and_each_of_them() {
         select("/list/*/z").unwrap_err().kind(),
         ErrorKind::NoSuchMember
     );
-    assert_eq!(select("/list/2/a").unwrap_err().kind(), ErrorKind::Scalar);
-    assert_eq!(select("/list/2/*").unwrap_err().kind(), ErrorKind::Scalar);
+    // The error gives the type of that value alone, which may be a secret.
+    for (value, found) in [
+        (tree!(987654321), "a number"),
+        (tree!("s3cret"), "a string"),
+        (tree!(true), "a boolean"),
+    ] {
+        for last in ["a", "0", "*"] {
+            let path = format!("/a/{last}");
+            let error = tree::select(&tree!({"a": value.clone()}), &path).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Scalar);
+            assert_eq!(
+                error.to_string(),
+                format!("expected an object or a list, found {found} at {path}")
+            );
+        }
+    }
     // What is null is not there: it selects nothing, and nothing under it.
     assert_eq!(select("/nothing"), Ok(vec![]));
     assert_eq!(select("/nothing/any/thing"), Ok(vec![]));
