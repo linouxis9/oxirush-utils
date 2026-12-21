@@ -273,3 +273,14 @@ fn debug_hides_a_secret_that_is_kept_as_octets() {
     body.encode(&mut encoded).unwrap();
     assert_eq!(encoded, octets);
 }
+
+/// A password whose length is too small: its last octets are after the last field.
+#[test]
+fn debug_hides_the_octets_after_a_secret() {
+    let login = <Login as tables::Codec>::decode(b"\x01\x01s3cret").unwrap();
+    assert_eq!(login.extra[..], *b"3cret");
+    assert_eq!(
+        format!("{login:?}"),
+        "Login { level: 1, password: SecretTextLv8(1 octets), extra: 5 octets }"
+    );
+}

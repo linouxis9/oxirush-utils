@@ -675,7 +675,7 @@ macro_rules! layout {
         $( placed($pthis:ident, $table:ident, $ppath:ident, $pfound:ident) $placed:block )?
     )*) => {$(
         $(#[$meta])*
-        #[derive(Debug, Clone, Default, PartialEq, Eq)]
+        #[derive(Clone, Default, PartialEq, Eq)]
         pub struct $ty $(<$lt>)? {
             $($(
                 #[doc = concat!("The ", $head_name, " field.")]
@@ -695,6 +695,24 @@ macro_rules! layout {
             )?
             /// Octets after the last known field.
             pub extra: $crate::fields::Extra,
+        }
+
+        impl $(<$lt>)? core::fmt::Debug for $ty $(<$lt>)? {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                let mut shown = f.debug_struct(stringify!($ty));
+                $($( shown.field(stringify!($head), &self.$head); )*)?
+                $(
+                    $( shown.field(stringify!($flag), &self.$flag); )*
+                    shown.field("spare", &self.spare);
+                    $( shown.field(stringify!($field), &self.$field); )*
+                )?
+                // If the length of a secret is too small, its last octets are here
+                match <Self as $crate::tables::Codec>::SECRET {
+                    true => shown.field("extra", &format_args!("{} octets", self.extra.len())),
+                    false => shown.field("extra", &self.extra),
+                };
+                shown.finish()
+            }
         }
 
         $crate::__layout!(@read $ty [$($lt)?] [$($read $read_ty)?]);

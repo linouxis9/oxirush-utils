@@ -94,6 +94,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.
 - An IE with a secret field is hidden when it is kept as octets, in errors and in
   `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.
+- `Debug` of a `layout!` value with a secret field showed the octets after the last
+  field. If the length of a secret is too small, they are a part of it.
 
 ### Migration from 0.5
 
