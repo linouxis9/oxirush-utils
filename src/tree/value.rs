@@ -71,6 +71,13 @@ pub struct Map {
     members: Vec<(Cow<'static, str>, Value)>,
 }
 
+// Most names of the same length differ in their last letter, so that few of them
+// are compared whole.
+#[inline]
+fn same(known: &str, name: &str) -> bool {
+    known.len() == name.len() && known.as_bytes().last() == name.as_bytes().last() && known == name
+}
+
 // Keeps the linear search of a parsed object short.
 const MOST_MEMBERS: usize = 4096;
 
@@ -102,8 +109,16 @@ impl Map {
         self.members.clear();
     }
 
-    fn position(&self, name: &str) -> Option<usize> {
-        self.members.iter().position(|(known, _)| known == name)
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        self.members.iter().position(|(known, _)| same(known, name))
+    }
+
+    pub(crate) fn at_mut(&mut self, position: usize) -> &mut Value {
+        &mut self.members[position].1
+    }
+
+    pub(crate) fn remove_at(&mut self, position: usize) -> Value {
+        self.members.remove(position).1
     }
 
     /// Returns the value of a member.
@@ -113,13 +128,13 @@ impl Map {
 
     /// Returns the value of a member, to change it.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        let member = self.members.iter_mut().find(|(known, _)| known == name);
+        let member = self.members.iter_mut().find(|(known, _)| same(known, name));
         member.map(|(_, value)| value)
     }
 
     /// Returns a member with its name.
     pub fn get_key_value(&self, name: &str) -> Option<(&str, &Value)> {
-        let member = self.members.iter().find(|(known, _)| known == name);
+        let member = self.members.iter().find(|(known, _)| same(known, name));
         member.map(|(name, value)| (&**name, value))
     }
 
@@ -164,7 +179,7 @@ impl Map {
     /// order.
     pub fn shift_remove(&mut self, name: &str) -> Option<Value> {
         let position = self.position(name)?;
-        Some(self.members.remove(position).1)
+        Some(self.remove_at(position))
     }
 
     /// Returns the entry of a member, to set it only if it is absent.
@@ -887,13 +902,15 @@ impl<'de> serde_core::de::Visitor<'de> for Visitor {
             }
             members.push((Cow::Owned(name), value));
         }
-        let mut names: Vec<&str> = members.iter().map(|(name, _)| &**name).collect();
-        names.sort_unstable();
-        if let Some(twice) = names.windows(2).find(|pair| pair[0] == pair[1]) {
-            return Err(A::Error::custom(alloc::format!(
-                "duplicate member {:?}",
-                twice[0]
-            )));
+        if members.len() > 1 {
+            let mut names: Vec<&str> = members.iter().map(|(name, _)| &**name).collect();
+            names.sort_unstable();
+            if let Some(twice) = names.windows(2).find(|pair| pair[0] == pair[1]) {
+                return Err(A::Error::custom(alloc::format!(
+                    "duplicate member {:?}",
+                    twice[0]
+                )));
+            }
         }
         Ok(Value::Object(Map::from_members(members)))
     }

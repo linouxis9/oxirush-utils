@@ -17,11 +17,13 @@
 
 //! Functions that select and edit values by path, and the [`Family`] trait.
 
-use super::forms::{key, same_name};
+use super::forms::same_name;
+use super::member;
 use super::not_a_member;
 use super::path::{AsPath, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
 use super::value::{Map, Value};
 use super::{Error, ErrorKind};
+use alloc::borrow::Cow;
 use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
@@ -87,9 +89,17 @@ pub enum Key {
 
 // A linked list, last key first, so that places share their prefix.
 #[derive(Debug)]
-struct Link {
-    key: Key,
-    before: Option<Rc<Link>>,
+struct Link<'v> {
+    key: LinkKey<'v>,
+    before: Option<Rc<Link<'v>>>,
+}
+
+// A `Key` that does not copy a name of the tree.
+#[derive(Debug)]
+enum LinkKey<'v> {
+    Name(Cow<'v, str>),
+    Position(usize),
+    End,
 }
 
 /// A place that a path has reached. It may have no value yet.
@@ -98,7 +108,7 @@ pub struct Place<'v, S> {
     value: Option<&'v Value>,
     shape: S,
     // Only kept for an edit.
-    at: Option<Rc<Link>>,
+    at: Option<Rc<Link<'v>>>,
     // Set by `Next::entry_member`.
     entry: Option<&'v Map>,
 }
@@ -121,14 +131,14 @@ impl<'v, S> Place<'v, S> {
 #[derive(Debug)]
 pub struct Next<'v, S> {
     found: Vec<Place<'v, S>>,
-    from: Option<Rc<Link>>,
+    from: Option<Rc<Link<'v>>>,
     tracking: bool,
     edit: Option<Edit>,
     last: bool,
     // The index of the segment in the path as written.
     index: Option<usize>,
     // Places to replace, with their decoded values.
-    opened: Vec<(Option<Rc<Link>>, Value)>,
+    opened: Vec<(Option<Rc<Link<'v>>>, Value)>,
     // For `absent_once`: how much of `found` is indexed, and the first absent
     // place of each shape. This keeps repeated calls linear.
     scanned: usize,
@@ -136,7 +146,7 @@ pub struct Next<'v, S> {
 }
 
 impl<'v, S> Next<'v, S> {
-    fn link(&self, key: impl FnOnce() -> Key) -> Option<Rc<Link>> {
+    fn link(&self, key: impl FnOnce() -> LinkKey<'v>) -> Option<Rc<Link<'v>>> {
         self.tracking.then(|| {
             Rc::new(Link {
                 key: key(),
@@ -147,7 +157,19 @@ impl<'v, S> Next<'v, S> {
 
     /// Adds a member. `name` is its exact name in the tree.
     pub fn member(&mut self, name: &str, value: &'v Value, shape: S) {
-        let at = self.link(|| Key::Name(name.to_string()));
+        let at = self.link(|| LinkKey::Name(name.to_string().into()));
+        let value = Some(value);
+        self.found.push(Place {
+            value,
+            shape,
+            at,
+            entry: None,
+        });
+    }
+
+    // Like `member`, with a name that the tree holds.
+    fn held(&mut self, name: &'v str, value: &'v Value, shape: S) {
+        let at = self.link(|| LinkKey::Name(name.into()));
         let value = Some(value);
         self.found.push(Place {
             value,
@@ -159,7 +181,7 @@ impl<'v, S> Next<'v, S> {
 
     /// Adds an entry of a list.
     pub fn entry(&mut self, position: usize, value: &'v Value, shape: S) {
-        let at = self.link(|| Key::Position(position));
+        let at = self.link(|| LinkKey::Position(position));
         let value = Some(value);
         self.found.push(Place {
             value,
@@ -175,10 +197,10 @@ impl<'v, S> Next<'v, S> {
     /// 3, "criticality": "ignore"}]`. An edit then changes the member, not the
     /// entry. See also [`beside`](Self::beside).
     pub fn entry_member(&mut self, position: usize, entry: &'v Map, name: &str, shape: S) {
-        let link = self.link(|| Key::Position(position));
+        let link = self.link(|| LinkKey::Position(position));
         let at = link.map(|link| {
             Rc::new(Link {
-                key: Key::Name(name.to_string()),
+                key: LinkKey::Name(name.to_string().into()),
                 before: Some(link),
             })
         });
@@ -198,15 +220,18 @@ impl<'v, S> Next<'v, S> {
         let Some(entry) = place.entry else {
             return;
         };
-        let held = key(entry, name);
+        let held = member(entry, name);
         let at = self.tracking.then(|| {
             Rc::new(Link {
-                key: Key::Name(held.unwrap_or(name).to_string()),
+                key: LinkKey::Name(match held {
+                    Some((name, _)) => name.into(),
+                    None => name.to_string().into(),
+                }),
                 before: place.at.as_ref().and_then(|at| at.before.clone()),
             })
         });
         self.found.push(Place {
-            value: held.map(|name| &entry[name]),
+            value: held.map(|(_, value)| value),
             shape,
             at,
             entry: Some(entry),
@@ -215,7 +240,7 @@ impl<'v, S> Next<'v, S> {
 
     /// Adds a member that is absent. `select` ignores it and `set` creates it.
     pub fn absent(&mut self, name: &str, shape: S) {
-        let at = self.link(|| Key::Name(name.to_string()));
+        let at = self.link(|| LinkKey::Name(name.to_string().into()));
         let value = None;
         self.found.push(Place {
             value,
@@ -227,7 +252,7 @@ impl<'v, S> Next<'v, S> {
 
     // For `set` at the index after the last entry.
     fn added(&mut self, position: usize, shape: S) {
-        let at = self.link(|| Key::Position(position));
+        let at = self.link(|| LinkKey::Position(position));
         self.found.push(Place {
             value: None,
             shape,
@@ -238,7 +263,7 @@ impl<'v, S> Next<'v, S> {
 
     /// Adds the end of a list, where [`insert_in`] puts an entry.
     pub fn end(&mut self, shape: S) {
-        let at = self.link(|| Key::End);
+        let at = self.link(|| LinkKey::End);
         self.found.push(Place {
             value: None,
             shape,
@@ -303,11 +328,13 @@ impl<'v, S> Next<'v, S> {
         step: impl FnOnce(&Place<'v, S>, &mut Self) -> R,
     ) -> R {
         let members = place.value.and_then(Value::as_object);
-        let held = members.and_then(|members| {
-            let name = key(members, name)?;
-            Some((name, &members[name]))
+        let held = members.and_then(|members| member(members, name));
+        let at = self.link(|| {
+            LinkKey::Name(match held {
+                Some((name, _)) => name.into(),
+                None => name.to_string().into(),
+            })
         });
-        let at = self.link(|| Key::Name(held.map_or(name, |(name, _)| name).to_string()));
         let inside = Place {
             value: held.map(|(_, value)| value),
             shape,
@@ -593,7 +620,7 @@ fn plain<'v, F: Family>(
         && matches!(
             place.at.as_deref(),
             Some(Link {
-                key: Key::Position(_),
+                key: LinkKey::Position(_),
                 ..
             })
         );
@@ -625,14 +652,13 @@ fn plain<'v, F: Family>(
             if part == "*" {
                 for (name, value) in members {
                     if family.listed(shape, name) != Listed::Hidden {
-                        next.member(name, value, family.member(shape, name, Some(value)));
+                        next.held(name, value, family.member(shape, name, Some(value)));
                     }
                 }
                 return Ok(());
             }
-            if let Some(name) = key(members, part) {
-                let value = &members[name];
-                next.member(name, value, family.member(shape, name, Some(value)));
+            if let Some((name, value)) = member(members, part) {
+                next.held(name, value, family.member(shape, name, Some(value)));
                 return Ok(());
             }
             match family.absent(shape, part) {
@@ -695,12 +721,13 @@ fn advance<'v, F: Family>(
                 return Err(Error::new(ErrorKind::Refused, path, reason));
             }
             let members = place.value.and_then(Value::as_object);
-            let held = members.and_then(|members| {
-                let name = key(members, &name)?;
-                Some((name, &members[name]))
+            let held = members.and_then(|members| member(members, &name));
+            let at = next.link(|| {
+                LinkKey::Name(match held {
+                    Some((name, _)) => name.into(),
+                    None => name.clone().into(),
+                })
             });
-            let at =
-                next.link(|| Key::Name(held.map_or(name.clone(), |(name, _)| name.to_string())));
             let inside = Place {
                 value: held.map(|(_, value)| value),
                 shape,
@@ -757,20 +784,24 @@ fn walk_to_open<'v, F: Family>(
         at: None,
         entry: None,
     }];
-    // Reused to avoid an allocation per segment.
-    let mut spare = Vec::new();
+    // Used for each segment, so that its lists keep their memory.
+    let mut next = Next {
+        found: Vec::new(),
+        from: None,
+        tracking: edit.is_some(),
+        edit,
+        last: false,
+        index: None,
+        opened: Vec::new(),
+        scanned: 0,
+        valueless: Vec::new(),
+    };
     for (index, part) in parts.enumerate() {
-        let mut next = Next {
-            found: spare,
-            from: None,
-            tracking: edit.is_some(),
-            edit,
-            last: index + 1 == count,
-            index: written(index),
-            opened: Vec::new(),
-            scanned: 0,
-            valueless: Vec::new(),
-        };
+        next.found.clear();
+        next.last = index + 1 == count;
+        next.index = written(index);
+        next.scanned = 0;
+        next.valueless.clear();
         let mut refusal = None;
         for place in &places {
             match advance(family, place, part, path, &mut next, 0) {
@@ -795,8 +826,7 @@ fn walk_to_open<'v, F: Family>(
         if let (true, Some(refusal)) = (next.found.is_empty(), refusal) {
             return Err(refusal);
         }
-        spare = core::mem::replace(&mut places, next.found);
-        spare.clear();
+        core::mem::swap(&mut places, &mut next.found);
     }
     Ok(Walked::Places(places))
 }
@@ -1155,13 +1185,14 @@ pub fn insert<P: AsPath + ?Sized>(
     insert_in(&Plain, tree, path, value)
 }
 
-fn keys(at: &Option<Rc<Link>>) -> Vec<Key> {
-    let mut keys = Vec::new();
-    let mut link = at.as_deref();
-    while let Some(Link { key, before }) = link {
-        keys.push(key.clone());
-        link = before.as_deref();
-    }
+fn keys(at: &Option<Rc<Link<'_>>>) -> Vec<Key> {
+    let links = || core::iter::successors(at.as_deref(), |link| link.before.as_deref());
+    let mut keys = Vec::with_capacity(links().count());
+    keys.extend(links().map(|link| match &link.key {
+        LinkKey::Name(name) => Key::Name(name.to_string()),
+        LinkKey::Position(position) => Key::Position(*position),
+        LinkKey::End => Key::End,
+    }));
     keys.reverse();
     keys
 }
@@ -1182,7 +1213,13 @@ fn edit<F: Family>(
             Edit::Set | Edit::Open => true,
             Edit::Remove | Edit::Insert => {
                 there(family, place).is_some()
-                    || matches!(place.at.as_deref(), Some(Link { key: Key::End, .. }))
+                    || matches!(
+                        place.at.as_deref(),
+                        Some(Link {
+                            key: LinkKey::End,
+                            ..
+                        })
+                    )
             }
         });
         let places = edited.map(|place| {
@@ -1296,7 +1333,7 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
                 let reason = "the family opened a value that is not in the tree";
                 return Err(Error::new(ErrorKind::Refused, path, reason));
             };
-            undo.push(Undo::Was(at, core::mem::replace(place, value)));
+            undo.push(Undo::Was(at.into(), core::mem::replace(place, value)));
         }
     }
     take_back(tree, undo);
@@ -1304,19 +1341,20 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
     Err(Error::new(ErrorKind::Limit, path, reason))
 }
 
-// Restores the tree if a later place refuses the edit.
+// Restores the tree if a later place refuses the edit. The keys are those of
+// the places, not copied.
 #[derive(Debug)]
-enum Undo {
+enum Undo<'k> {
     // The old value.
-    Was(Vec<Key>, Value),
-    Added(Vec<Key>),
-    Taken(Vec<Key>, usize, String, Value),
-    Removed(Vec<Key>, usize, Value),
-    Inserted(Vec<Key>, usize),
+    Was(Cow<'k, [Key]>, Value),
+    Added(&'k [Key]),
+    Taken(&'k [Key], usize, &'k str, Value),
+    Removed(&'k [Key], usize, Value),
+    Inserted(&'k [Key], usize),
     // Indexes before the removal, ascending.
-    RemovedEach(Vec<Key>, Vec<usize>, Vec<Value>),
+    RemovedEach(&'k [Key], Vec<usize>, Vec<Value>),
     // Indexes after the insertion, ascending.
-    InsertedEach(Vec<Key>, Vec<usize>),
+    InsertedEach(&'k [Key], Vec<usize>),
 }
 
 fn at_mut<'t>(tree: &'t mut Value, keys: &[Key]) -> Option<&'t mut Value> {
@@ -1332,7 +1370,7 @@ fn at_mut<'t>(tree: &'t mut Value, keys: &[Key]) -> Option<&'t mut Value> {
 }
 
 // Last change first.
-fn take_back(tree: &mut Value, undo: Vec<Undo>) {
+fn take_back(tree: &mut Value, undo: Vec<Undo<'_>>) {
     for done in undo.into_iter().rev() {
         match done {
             Undo::Was(keys, was) => {
@@ -1348,27 +1386,27 @@ fn take_back(tree: &mut Value, undo: Vec<Undo>) {
                 }
             }
             Undo::Taken(keys, position, name, was) => {
-                if let Some(Value::Object(members)) = at_mut(tree, &keys) {
-                    members.insert_at(position, name.into(), was);
+                if let Some(Value::Object(members)) = at_mut(tree, keys) {
+                    members.insert_at(position, String::from(name).into(), was);
                 }
             }
             Undo::Removed(keys, position, was) => {
-                if let Some(Value::Array(entries)) = at_mut(tree, &keys) {
+                if let Some(Value::Array(entries)) = at_mut(tree, keys) {
                     entries.insert(position, was);
                 }
             }
             Undo::Inserted(keys, position) => {
-                if let Some(Value::Array(entries)) = at_mut(tree, &keys) {
+                if let Some(Value::Array(entries)) = at_mut(tree, keys) {
                     entries.remove(position);
                 }
             }
             Undo::RemovedEach(keys, positions, were) => {
-                if let Some(Value::Array(entries)) = at_mut(tree, &keys) {
+                if let Some(Value::Array(entries)) = at_mut(tree, keys) {
                     put_entries(entries, &positions, were.into_iter());
                 }
             }
             Undo::InsertedEach(keys, positions) => {
-                if let Some(Value::Array(entries)) = at_mut(tree, &keys) {
+                if let Some(Value::Array(entries)) = at_mut(tree, keys) {
                     take_entries(entries, &positions);
                 }
             }
@@ -1443,14 +1481,14 @@ fn entries_of_one_list<S>(
 }
 
 // Same result as editing each entry, from the last to the first.
-fn apply_to_entries(
+fn apply_to_entries<'k>(
     tree: &mut Value,
-    list: &[Key],
+    list: &'k [Key],
     positions: Vec<usize>,
     operation: Edit,
     value: Option<&Value>,
     path: &str,
-    undo: &mut Vec<Undo>,
+    undo: &mut Vec<Undo<'k>>,
 ) -> Result<(), Error> {
     let gone = || Error::new(ErrorKind::NothingSelected, path, "the path selects nothing");
     let Value::Array(entries) = holder(tree, list, path, undo)? else {
@@ -1464,44 +1502,44 @@ fn apply_to_entries(
     match (operation, &positions[..]) {
         (Edit::Remove, [position]) => {
             let was = entries.remove(*position);
-            undo.push(Undo::Removed(list.to_vec(), *position, was));
+            undo.push(Undo::Removed(list, *position, was));
         }
         (Edit::Remove, _) => {
             let were = take_entries(entries, &positions);
-            undo.push(Undo::RemovedEach(list.to_vec(), positions, were));
+            undo.push(Undo::RemovedEach(list, positions, were));
         }
         (_, [position]) => {
             entries.insert(*position, written());
-            undo.push(Undo::Inserted(list.to_vec(), *position));
+            undo.push(Undo::Inserted(list, *position));
         }
         (_, _) => {
             // Each inserted entry shifts the following ones by one.
             let moved = positions.iter().enumerate();
             let added: Vec<usize> = moved.map(|(before, position)| position + before).collect();
             put_entries(entries, &added, core::iter::repeat_with(written));
-            undo.push(Undo::InsertedEach(list.to_vec(), added));
+            undo.push(Undo::InsertedEach(list, added));
         }
     }
     Ok(())
 }
 
 // Turns `null` into an object or a list, as the key needs.
-fn open(holder: &mut Value, key: &Key, keys: &[Key], undo: &mut Vec<Undo>) {
+fn open<'k>(holder: &mut Value, key: &Key, keys: &'k [Key], undo: &mut Vec<Undo<'k>>) {
     let opened = match key {
         Key::Name(_) if holder.is_null() => Value::Object(Map::new()),
         Key::Position(_) if holder.is_null() => Value::Array(Vec::new()),
         _ => return,
     };
-    undo.push(Undo::Was(keys.to_vec(), core::mem::replace(holder, opened)));
+    undo.push(Undo::Was(keys.into(), core::mem::replace(holder, opened)));
 }
 
 // Finds the value that contains the last key, creating missing values on the
 // way.
-fn holder<'t>(
+fn holder<'t, 'k>(
     tree: &'t mut Value,
-    keys: &[Key],
+    keys: &'k [Key],
     path: &str,
-    undo: &mut Vec<Undo>,
+    undo: &mut Vec<Undo<'k>>,
 ) -> Result<&'t mut Value, Error> {
     let gone = || Error::new(ErrorKind::NothingSelected, path, "the path selects nothing");
     let mut holder = tree;
@@ -1509,14 +1547,16 @@ fn holder<'t>(
         open(holder, key, &keys[..depth], undo);
         holder = match (key, holder) {
             (Key::Name(name), Value::Object(members)) => {
-                if !members.contains_key(name.as_str()) {
-                    undo.push(Undo::Added(keys[..=depth].to_vec()));
-                }
-                members.entry(name.clone()).or_insert(Value::Null)
+                let position = members.position(name).unwrap_or_else(|| {
+                    undo.push(Undo::Added(&keys[..=depth]));
+                    members.push(name.clone().into(), Value::Null);
+                    members.len() - 1
+                });
+                members.at_mut(position)
             }
             (Key::Position(position), Value::Array(entries)) => {
                 if *position == entries.len() {
-                    undo.push(Undo::Inserted(keys[..depth].to_vec(), *position));
+                    undo.push(Undo::Inserted(&keys[..depth], *position));
                     entries.push(Value::Null);
                 }
                 entries.get_mut(*position).ok_or_else(gone)?
@@ -1527,14 +1567,14 @@ fn holder<'t>(
     Ok(holder)
 }
 
-fn apply(
+fn apply<'k>(
     tree: &mut Value,
-    keys: &[Key],
+    keys: &'k [Key],
     operation: Edit,
     value: Option<&Value>,
     removal: Removal,
     path: &str,
-    undo: &mut Vec<Undo>,
+    undo: &mut Vec<Undo<'k>>,
 ) -> Result<(), Error> {
     let gone = || Error::new(ErrorKind::NothingSelected, path, "the path selects nothing");
     let Some((last, before)) = keys.split_last() else {
@@ -1551,38 +1591,44 @@ fn apply(
     let written = || value.cloned().unwrap_or_default();
     match (last, holder, operation) {
         (Key::Name(name), Value::Object(members), Edit::Set) => {
-            match members.insert(name.clone().into(), written()) {
-                Some(was) => undo.push(Undo::Was(keys.to_vec(), was)),
-                None => undo.push(Undo::Added(keys.to_vec())),
+            // The name is copied for a new member alone.
+            match members.get_mut(name) {
+                Some(value) => {
+                    let was = core::mem::replace(value, written());
+                    undo.push(Undo::Was(keys.into(), was));
+                }
+                None => {
+                    members.push(name.clone().into(), written());
+                    undo.push(Undo::Added(keys));
+                }
             }
         }
         (Key::Name(name), Value::Object(members), Edit::Remove) => match removal {
             Removal::Take => {
-                let position = members.keys().position(|known| known == name);
-                let position = position.ok_or_else(gone)?;
-                let was = members.shift_remove(name.as_str()).ok_or_else(gone)?;
-                undo.push(Undo::Taken(before.to_vec(), position, name.clone(), was));
+                let position = members.position(name).ok_or_else(gone)?;
+                let was = members.remove_at(position);
+                undo.push(Undo::Taken(before, position, name, was));
             }
             Removal::Null => {
                 let member = members.get_mut(name.as_str()).ok_or_else(gone)?;
-                undo.push(Undo::Was(keys.to_vec(), core::mem::take(member)));
+                undo.push(Undo::Was(keys.into(), core::mem::take(member)));
             }
         },
         (Key::Name(_), _, Edit::Insert) => return Err(not_a_list()),
         (Key::Position(position), Value::Array(entries), Edit::Set)
             if *position == entries.len() =>
         {
-            undo.push(Undo::Inserted(before.to_vec(), *position));
+            undo.push(Undo::Inserted(before, *position));
             entries.push(written());
         }
         (Key::Position(position), Value::Array(entries), Edit::Set)
             if *position < entries.len() =>
         {
             let was = core::mem::replace(&mut entries[*position], written());
-            undo.push(Undo::Was(keys.to_vec(), was));
+            undo.push(Undo::Was(keys.into(), was));
         }
         (Key::End, Value::Array(entries), Edit::Insert) => {
-            undo.push(Undo::Inserted(before.to_vec(), entries.len()));
+            undo.push(Undo::Inserted(before, entries.len()));
             entries.push(written());
         }
         _ => return Err(gone()),

@@ -74,6 +74,10 @@ pub fn segments(path: &str) -> Result<Vec<String>, Error> {
             let reason = format!("expected a path of at most {MAX_SEGMENTS} segments");
             return Err(Error::new(ErrorKind::Limit, path, reason));
         }
+        if !part.contains('~') {
+            parts.push(String::from(part));
+            continue;
+        }
         let mut decoded = String::with_capacity(part.len());
         let mut characters = part.chars();
         while let Some(character) = characters.next() {

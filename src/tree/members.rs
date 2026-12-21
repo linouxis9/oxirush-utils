@@ -15,7 +15,7 @@
    limitations under the License.
 */
 
-use super::forms::{key, named, nearest, unhex};
+use super::forms::{alike, named, nearest, same_name, unhex};
 use super::value::{Map, Value};
 use super::{Error, ErrorKind, escape};
 use alloc::borrow::Cow;
@@ -662,6 +662,10 @@ impl Reading {
 ///
 /// Names match by [`same_name`](super::same_name).
 pub fn member<'m>(members: &'m Map, name: &str) -> Option<(&'m str, &'m Value)> {
-    let known = key(members, name)?;
-    Some((known, &members[known]))
+    // Fast path: an exact match.
+    if let Some(member) = members.get_key_value(name) {
+        return Some(member);
+    }
+    let alike = members.iter().find(|(known, _)| alike(known, name));
+    alike.or_else(|| members.iter().find(|(known, _)| same_name(known, name)))
 }
