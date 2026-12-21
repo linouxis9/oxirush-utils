@@ -821,7 +821,7 @@ pub struct Role<P: Protocol> {
 /// The table of a message or a grouped IE.
 #[derive(Debug)]
 pub struct Table<P: Protocol> {
-    /// The number of the table in the specification.
+    /// The table or clause in the specification, such as `Table 6-1`.
     pub id: &'static str,
     /// The name of the message or IE.
     pub name: &'static str,
@@ -1158,7 +1158,7 @@ pub trait Scope<'a>: Default {
 pub struct Missing {
     /// The name of the message or grouped IE.
     pub scope: &'static str,
-    /// The number of its table or clause.
+    /// Its table or clause, as [`table!`](crate::table) has it.
     pub id: &'static str,
     /// The name of the missing IE.
     pub row: &'static str,
@@ -1168,17 +1168,9 @@ pub struct Missing {
 
 impl core::fmt::Display for Missing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let what = if self.id.contains('-') {
-            "Table "
-        } else {
-            "§"
-        };
         let mandatory = if self.mandatory { "mandatory " } else { "" };
-        write!(
-            f,
-            "missing {mandatory}{} in {} ({what}{})",
-            self.row, self.scope, self.id
-        )
+        let (row, scope, id) = (self.row, self.scope, self.id);
+        write!(f, "missing {mandatory}{row} in {scope} ({id})")
     }
 }
 

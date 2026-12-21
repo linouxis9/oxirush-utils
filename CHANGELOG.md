@@ -51,6 +51,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   reads the feature `tree` of your crate, which gave a warning and no trees.
 - **Breaking:** `Finding::Rule` has other texts: "value too large for its bits", "too
   many octets for the length field" and "too many values for the count field".
+- `Missing` prints the table as `table!` has it. Write `"Table 6-1"`, not `"6-1"`.
 - **Breaking:** `Imei::from_nas_octets_tolerant` is gone. It accepted the same octets
   as `from_nas_octets`.
 - `over [...]` is optional in `bits!`. Without it, there is no `FIELDS`.

@@ -526,13 +526,13 @@ fn an_error_and_a_finding_show_no_secret() {
     assert!(shown >= 7, "{shown}");
 }
 
-/// The error of a mandatory row that a scope lacks names the row, the scope and its table:
-/// a table by its number, and a clause by its section.
+/// The error of a row that a scope lacks names the row, the scope and its table, as the
+/// table is written in `table!`.
 #[test]
 fn a_missing_row_is_named_with_its_table() {
     let missing = Missing {
         scope: "Create Session Request",
-        id: "7.2.1-1",
+        id: "Table 7.2.1-1",
         row: "RAT Type",
         mandatory: true,
     };
@@ -540,27 +540,19 @@ fn a_missing_row_is_named_with_its_table() {
         missing.to_string(),
         "missing mandatory RAT Type in Create Session Request (Table 7.2.1-1)"
     );
-    let missing = Missing {
-        scope: "PFCP Version Not Supported Response",
-        id: "7.4.4.7",
-        row: "Cause",
-        mandatory: true,
-    };
-    assert_eq!(
-        missing.to_string(),
-        "missing mandatory Cause in PFCP Version Not Supported Response (§7.4.4.7)"
-    );
     // A row of another presence, which a reader requires
     let missing = Missing {
         scope: "Create Session Response",
-        id: "7.2.2-1",
+        id: "Clause 7.2.2",
         row: "PAA",
         mandatory: false,
     };
     assert_eq!(
         missing.to_string(),
-        "missing PAA in Create Session Response (Table 7.2.2-1)"
+        "missing PAA in Create Session Response (Clause 7.2.2)"
     );
+    let error = Pair::default().flags().unwrap_err().to_string();
+    assert_eq!(error, "missing mandatory Flags in Pair (Table 2-1)");
 }
 
 /// The error of a message of another type than the one asked for names both.
