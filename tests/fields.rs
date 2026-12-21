@@ -342,3 +342,14 @@ mod borrowed {
         assert_eq!(Extra::default().into_owned(), Extra::EMPTY);
     }
 }
+
+/// A width of 32 bits or more holds every value.
+#[test]
+fn every_value_fits_in_32_bits() {
+    for width in [32, 33, u32::MAX] {
+        assert_eq!(OutOfRange::check("Field", u32::MAX, width), Ok(()));
+    }
+    let error = OutOfRange::check("Field", u32::MAX, 31).unwrap_err();
+    assert_eq!(error.most, u32::MAX >> 1);
+    assert!(OutOfRange::check("Field", 1, 0).is_err());
+}

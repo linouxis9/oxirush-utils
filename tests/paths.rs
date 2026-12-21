@@ -208,7 +208,7 @@ fn a_path_names_an_ie_however_it_is_written_and_what_is_not_there_is_nothing() {
         (
             "/nas/requested-nssai/octets/deeper",
             ErrorKind::Scalar,
-            "unknown member \"deeper\", expected none",
+            "unknown member \"deeper\": the object has no members",
         ),
         (
             "/message/requested_nssai",
@@ -2023,7 +2023,7 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
         tree::select(&tree!({"slices": {}}), "/slices/sst")
             .unwrap_err()
             .reason(),
-        "unknown member \"sst\", expected none"
+        "unknown member \"sst\": the object has no members"
     );
 
     // Of many names, the nearest, or the first eight when none is near.

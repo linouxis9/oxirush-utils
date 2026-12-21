@@ -439,7 +439,7 @@ impl ImsiSuci {
         let suci = match scheme.is_null() {
             true => {
                 null_key(key_id)?;
-                let msin = tbcd::decode(output).map_err(|error| error.of("msin"))?;
+                let msin = tbcd::characters(output).map_err(|error| error.of("msin"))?;
                 Self::null(plmn, routing_indicator, &msin)?
             }
             false => {
@@ -821,7 +821,9 @@ impl Suci {
     ///
     /// # Errors
     ///
-    /// The output of an operator's scheme is too long for an NAI.
+    /// The scheme output has the wrong length. Only a SUCI from
+    /// [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant) can have
+    /// one.
     pub fn to_nai(&self) -> Result<NaiSuci, Error> {
         let suci = match self {
             Self::Nai(suci) => return Ok(suci.clone()),

@@ -2543,3 +2543,28 @@ fn an_algorithm_is_its_identity() {
         assert_eq!(Algorithm::try_from(reserved), Err(reserved));
     }
 }
+
+/// The error has the number of digits that the caller gave.
+#[test]
+fn an_imsi_is_split_after_two_or_three_digits_of_mnc() {
+    let imsi = Imsi::new("208930000000001").unwrap();
+    for digits in [0, 1, 4, 13, usize::MAX] {
+        let error = imsi.plmn(digits).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!("invalid mnc: expected 2 or 3 digits, found {digits}")
+        );
+        assert_eq!(imsi.msin(digits).unwrap_err().to_string(), error);
+    }
+}
+
+/// The error of a filler in the wrong half octet says what TBCD can hold.
+#[test]
+fn a_misplaced_tbcd_filler_is_an_error() {
+    for octets in [&[0x1f][..], &[0xf1, 0x01]] {
+        assert_eq!(
+            digits::tbcd::decode(octets).unwrap_err().to_string(),
+            "invalid tbcd: expected a TBCD character from 0 to 14, found 15"
+        );
+    }
+}

@@ -26,8 +26,9 @@
 //!   fields.
 //!
 //! The
-//! [README](https://github.com/linouxis9/oxirush-utils#describe-the-bits-of-a-value)
-//! has an example.
+//! [README](https://github.com/linouxis9/oxirush-utils#describe-bit-fields) has
+//! an example of the first two, and the [tables](crate::tables) module one of
+//! `layout!`.
 
 use core::fmt;
 
@@ -42,8 +43,9 @@ pub use octets::{Borrowing, Copying, Extra, MakeOctets, Octets, OwnedOctets, tog
 
 /// The value that an accessor returns for an IE.
 ///
-/// For an IE with one field this is the value of the field, otherwise the IE.
-/// The macros implement this trait.
+/// This is the field of a [`bits!`](crate::bits) value that has only one, and the
+/// field that `read` names in [`layout!`](crate::layout). Otherwise, it is the
+/// IE itself. The macros implement this trait.
 pub trait Read {
     /// The type that the accessor returns.
     type Value<'a>
@@ -211,14 +213,17 @@ pub struct OutOfRange {
 }
 
 impl OutOfRange {
-    /// Checks that `value` fits in `width` bits.
+    /// Checks that `value` fits in `width` bits. Every value fits in 32 or more.
     ///
     /// # Errors
     ///
     /// `value` does not fit.
     #[inline]
     pub fn check(field: &'static str, value: u32, width: u32) -> Result<(), Self> {
-        let most = (1u32 << width) - 1;
+        let most = match width {
+            0..32 => (1 << width) - 1,
+            _ => u32::MAX,
+        };
         match value <= most {
             true => Ok(()),
             false => Err(Self { field, value, most }),
@@ -357,7 +362,7 @@ impl fmt::Display for Segment<'_> {
 /// Returns the tree of an APN, DNN or Network Instance.
 ///
 /// This is the name as text. If the octets are not a name, it is an object with
-/// the octets in hexadecimal.
+/// the octets in hexadecimal. `field` has one entry: the name of that member.
 #[cfg(feature = "tree")]
 #[inline]
 pub fn name_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::Value {
@@ -387,7 +392,7 @@ pub fn name_from_tree(
 /// Returns the tree of a UTF-8 string.
 ///
 /// This is the text. If the octets are not UTF-8, it is an object with the
-/// octets in hexadecimal.
+/// octets in hexadecimal. `field` has one entry: the name of that member.
 #[cfg(feature = "tree")]
 #[inline]
 pub fn text_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::Value {

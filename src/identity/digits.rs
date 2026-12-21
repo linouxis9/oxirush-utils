@@ -82,6 +82,14 @@ pub mod tbcd {
     ///
     /// A filler (`0xf`) is not in the high half of the last octet.
     pub fn decode(octets: &[u8]) -> Result<String, Error> {
+        characters(octets).map_err(|_| {
+            let expected = "a TBCD character from 0 to 14";
+            let given = FILLER.into();
+            Error::new("tbcd", Fault::Value { given, expected })
+        })
+    }
+
+    pub(crate) fn characters(octets: &[u8]) -> Result<String, Error> {
         let mut text = String::with_capacity(2 * octets.len());
         each(octets, |character| text.push(character))?;
         Ok(text)
@@ -282,6 +290,29 @@ fn strict<T>(read: Tolerated<T>) -> Result<T, Error> {
     }
 }
 
+// An identity that can have an even number of digits, and so an end mark.
+macro_rules! tolerant_identity {
+    ($name:ident, $member:literal, $what:literal) => {
+        impl $name {
+            /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but
+            /// accepts any end mark.
+            ///
+            /// A wrong end mark is reported in the list of deviations.
+            ///
+            /// # Errors
+            #[doc = concat!("`octets` is not an ", $what, ".")]
+            #[cfg(feature = "alloc")]
+            #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+            pub fn from_nas_octets_tolerant(
+                type_of_identity: u8,
+                octets: &[u8],
+            ) -> Result<Tolerated<Self>, Error> {
+                read($member, type_of_identity, octets, Self::new)
+            }
+        }
+    };
+}
+
 macro_rules! digits_identity {
     ($name:ident, $member:literal, $what:literal) => {
         impl $name {
@@ -312,23 +343,7 @@ macro_rules! digits_identity {
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
             pub fn from_nas_octets(type_of_identity: u8, octets: &[u8]) -> Result<Self, Error> {
-                strict(Self::from_nas_octets_tolerant(type_of_identity, octets)?)
-            }
-
-            /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but
-            /// accepts any end mark.
-            ///
-            /// A wrong end mark is reported in the list of deviations.
-            ///
-            /// # Errors
-            #[doc = concat!("`octets` is not an ", $what, ".")]
-            #[cfg(feature = "alloc")]
-            #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-            pub fn from_nas_octets_tolerant(
-                type_of_identity: u8,
-                octets: &[u8],
-            ) -> Result<Tolerated<Self>, Error> {
-                read($member, type_of_identity, octets, Self::new)
+                strict(read($member, type_of_identity, octets, Self::new)?)
             }
         }
 
@@ -390,9 +405,11 @@ impl Imsi {
     ///
     /// `mnc_digits` is not 2 or 3.
     pub fn plmn(&self, mnc_digits: usize) -> Result<Plmn, Error> {
+        if !(2..=3).contains(&mnc_digits) {
+            return Err(Error::length("mnc", "digits", mnc_digits, 2, 3));
+        }
         let digits = self.as_str();
-        let mnc = digits.get(3..3 + mnc_digits).unwrap_or_default();
-        Plmn::new(&digits[..3], mnc)
+        Plmn::new(&digits[..3], &digits[3..3 + mnc_digits])
     }
 
     /// Returns the MSIN, given the number of digits of the MNC.
@@ -407,6 +424,7 @@ impl Imsi {
 }
 
 digits_identity!(Imsi, "imsi", "IMSI");
+tolerant_identity!(Imsi, "imsi", "IMSI");
 
 /// An IMEI of 15 digits: the type allocation code (8), the serial number (6)
 /// and a last digit.
@@ -542,3 +560,4 @@ impl Imeisv {
 }
 
 digits_identity!(Imeisv, "imeisv", "IMEISV");
+tolerant_identity!(Imeisv, "imeisv", "IMEISV");

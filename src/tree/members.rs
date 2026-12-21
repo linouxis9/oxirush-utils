@@ -189,7 +189,7 @@ fn some_of(names: &[&str], name: Option<&str>) -> String {
 
 pub(crate) fn not_a_member(name: &str, names: &[&str]) -> String {
     match names {
-        [] => format!("unknown member {name:?}, expected none"),
+        [] => format!("unknown member {name:?}: the object has no members"),
         _ => format!(
             "unknown member {name:?}, expected {}",
             some_of(names, Some(name))
@@ -419,7 +419,9 @@ impl Reading {
             let Some(position) = position.or_else(|| named(names, written)) else {
                 let why = match self.secret {
                     false => not_a_member(written, names),
-                    true if names.is_empty() => "unknown member, expected none".to_string(),
+                    true if names.is_empty() => {
+                        "unknown member: the object has no members".to_string()
+                    }
                     true => format!("unknown member, expected {}", some_of(names, None)),
                 };
                 return Err(self.refuse(ErrorKind::NoSuchMember, why));
