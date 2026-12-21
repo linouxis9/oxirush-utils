@@ -15,8 +15,7 @@
    limitations under the License.
 */
 
-//! The grammar of a path: the segments of a JSON pointer, with a position, `*` and `-`;
-//! a path read once.
+//! The syntax of paths.
 
 use super::{Error, ErrorKind};
 use alloc::borrow::Cow;
@@ -24,26 +23,23 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// The most octets that a path has.
 pub(crate) const MAX_OCTETS: usize = 4096;
-/// The most segments that a path has, the root among them. A tree that is nested deeper
-/// is one value from there on.
 pub(crate) const MAX_SEGMENTS: usize = 64;
-/// The most values that a path selects: as many as the longest list of the application
-/// protocols has, the 65,536 connections of an NG RESET (maxnoofNGConnectionsToReset of
-/// TS 38.413), so that `*` takes each entry of any list that a message has.
+// The longest list of an application protocol: maxnoofNGConnectionsToReset (TS
+// 38.413).
 pub(crate) const MAX_SELECTED: usize = 65_536;
 
-/// The segments of a path: the text between its `/`, with `~1` for a `/` and `~0` for a
-/// `~` in a segment, as a JSON pointer (RFC 6901) writes them.
+/// Splits a path into its segments and resolves `~0` and `~1`.
 ///
-/// The empty path has no segment: it is the path of the tree itself.
+/// The empty path has no segments.
 ///
 /// # Errors
 ///
-/// The kind `Path` for other text that does not start with `/` and for a `~` that is
-/// followed by neither `0` nor `1`; the kind `Limit` for more than 4096 octets or 64
-/// segments.
+/// - `Path`: the text is not empty and does not start with `/`, or a `~` is not
+///   followed by `0` or `1`.
+/// - `Limit`: the path is longer than 4096 octets or 64 segments.
+///
+/// # Examples
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -56,7 +52,6 @@ pub(crate) const MAX_SELECTED: usize = 65_536;
 pub fn segments(path: &str) -> Result<Vec<String>, Error> {
     if path.len() > MAX_OCTETS {
         let reason = format!("a path has {MAX_OCTETS} octets at most");
-        // The start of the path says which one it is.
         let start = path
             .char_indices()
             .nth(64)
@@ -97,9 +92,10 @@ pub fn segments(path: &str) -> Result<Vec<String>, Error> {
     Ok(parts)
 }
 
-/// A path read once: its text, and its segments as [`segments`] gives them. A path that
-/// is read many times is parsed once, and each function that takes a path takes it as
-/// it is.
+/// A parsed path.
+///
+/// Parse a path once if you use it often. Every function that takes a path
+/// accepts a `Path` or text.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -121,11 +117,11 @@ pub struct Path {
 }
 
 impl Path {
-    /// The path that `text` writes.
+    /// Parses a path.
     ///
     /// # Errors
     ///
-    /// Those of [`segments`].
+    /// Same as [`segments`].
     pub fn new(text: &str) -> Result<Self, Error> {
         Ok(Self {
             segments: segments(text)?,
@@ -133,13 +129,12 @@ impl Path {
         })
     }
 
-    /// The path as it was written.
+    /// Returns the path as text.
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
-    /// Its segments, without their escapes: none for the empty path, the path of the
-    /// tree itself.
+    /// Returns the segments, with `~0` and `~1` resolved.
     pub fn segments(&self) -> &[String] {
         &self.segments
     }
@@ -159,14 +154,13 @@ impl core::str::FromStr for Path {
     }
 }
 
-/// What a function of a path takes: the text of a path, which it reads (a `&str`, a
-/// `String`, a `Cow<str>`, anything that is text), or a [`Path`] that was read already.
+/// A path argument: a [`Path`] or any text.
 pub trait AsPath {
-    /// The path, read.
+    /// Returns the parsed path.
     ///
     /// # Errors
     ///
-    /// Those of [`segments`], for text.
+    /// Same as [`segments`].
     fn as_path(&self) -> Result<Cow<'_, Path>, Error>;
 }
 
@@ -182,8 +176,9 @@ impl AsPath for Path {
     }
 }
 
-/// The position that a segment is: a number as decimal writes it, without a sign and
-/// without a zero before it.
+/// Parses a segment as an index.
+///
+/// Returns `None` for a sign or a leading zero.
 ///
 /// ```
 /// use oxirush_utils::tree::position;
@@ -198,7 +193,7 @@ pub fn position(segment: &str) -> Option<usize> {
     segment.parse().ok().filter(|_| plain)
 }
 
-/// A segment as a path writes it: `~0` for its `~`, and `~1` for its `/`.
+/// Escapes a name for a path: `~` becomes `~0` and `/` becomes `~1`.
 ///
 /// ```
 /// use oxirush_utils::tree::escape;

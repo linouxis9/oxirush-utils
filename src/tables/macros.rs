@@ -15,42 +15,50 @@
    limitations under the License.
 */
 
-//! The macro that writes the scope of a table.
+//! The macros that write the messages and grouped IEs of a protocol.
 
-/// A message or the content of a grouped IE, from its table: a struct with a field for
-/// each row, `new()` with the mandatory IEs (a row that is a list as its values, in any
-/// collection or iterator), a `with_` builder for each row, the codec, the check and the
-/// tree.
+/// Writes a message or a grouped IE from its table.
 ///
-/// The first argument names the protocol and its modules, which a protocol's crate passes
-/// in a wrapper: `{proto: P, table: m, ie: m, check: m, paths: m, error: E, ctors: c}`, the
-/// modules of `crate` that have its table items (`Presence`, `Interfaces`, `Content`,
-/// `emit_field`), its IE items (`IeType`, `Codec`, `Listed`, `RawIe`, `encode_value`), its
-/// checks and its trees, and `c` its macro of constructors by interface.
+/// A row has this form:
 ///
-/// A row is `field: "Name" P TYPE [INTERFACES]`, or `field: "Name" P TYPE INSTANCE
-/// [INTERFACES]` for a protocol whose IEs are keyed by their type and instance, where `P`
-/// is `M`, `C`, `CO` or `O` (as the protocol's presences name them), followed by
-/// `*` for a list or `*N` for a list of at most N, and `TYPE` the type of its value. `Cb`
-/// and `Ob` are `C` and `O` of a grouped IE that the field boxes, as it is large and most
-/// scopes lack it. A list of a type without a lifetime, a value that borrows nothing, is a
-/// [`List`](crate::fields::List), which holds its first value in place; a list of a type
-/// with one, a grouped IE or a value that borrows octets, is a `Vec`. A field that several
-/// rows share, which the wire does not tell apart, lists them after `roles`, each with its
-/// presence and its interfaces, which are the row's; its own are those where a
-/// constructor takes it: where one of its rows is mandatory. A row whose condition the scope alone shows ends with
-/// `absent(|scope| condition)`, where the check reports it there, and `if |scope|
-/// condition`, where it reports it missing. A table whose rows are the scope above rows
-/// with a condition on its IEs begins with `@ function;`, which checks those conditions
-/// from it. `by [INTERFACES]` after its table's number gives a table whose mandatory IEs
-/// differ between its interfaces a constructor for each, which the protocol's macro of
-/// constructors writes, and no `new()`.
-// `crate` in the expansion is the protocol's crate, whose modules the first argument names.
+/// ```text
+/// field: "Name" P Type [Interfaces]
+/// field: "Name" P Type Instance [Interfaces]
+/// ```
+///
+/// `P` is a presence of the protocol, such as `M` (mandatory) or `O`
+/// (optional). These forms add to a row:
+///
+/// | Form | Meaning |
+/// |------|---------|
+/// | `P*` | Any number of IEs |
+/// | `P*N` | Up to `N` IEs |
+/// | `Cb`, `Ob` | `C` or `O`, with the value in a `Box` |
+/// | `roles` | Several rows of the specification share this field |
+/// | `absent(\|scope\| condition)` | A check reports the IE if the condition holds |
+/// | `if \|scope\| condition` | A check reports a missing IE if the condition holds |
+///
+/// A list is a [`List`](crate::fields::List) if its type has no lifetime, and a
+/// `Vec` otherwise.
+///
+/// These forms add to a table:
+///
+/// | Form | Meaning |
+/// |------|---------|
+/// | `@ function;` at the start | A function that checks conditions on the parent |
+/// | `by [Interfaces]` after the number | One constructor per interface, instead of `new()` |
+///
+/// The macro writes the struct, `new()` with the mandatory IEs, a `with_`
+/// builder for each row, the codec, the checks and the tree.
+///
+/// The first argument names the protocol, its modules and its error type:
+/// `{proto: P, table: m, ie: m, check: m, paths: m, error: E, ctors: c}`. A
+/// protocol crate wraps the macro to pass it.
+// `crate` in the expansion is the protocol's crate.
 #[allow(clippy::crate_in_macro_def)]
 #[macro_export]
 macro_rules! table {
-    // A table whose mandatory IEs differ between its interfaces has a constructor for each
-    // interface that it lists, and no `new()`.
+    // `by`: one constructor per interface and no `new()`.
     (
         $fam:tt
         $(#[$meta:meta])*
@@ -81,10 +89,9 @@ macro_rules! table {
                 #[doc = concat!("The ", $row, " IE.")]
                 pub $field: $crate::table!(@field {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] $p ($vty $(<$vlt>)?) [$($vlt)?]),
             )*
-            /// The IEs that the scope keeps as octets, in the order of the wire.
+            /// IEs kept as octets: unknown, malformed or repeated too often.
             pub raw: $crate::__alloc::vec::Vec<crate::$im::RawIe<'a>>,
-            /// The order of the wire, when it is not that of the table: each row, its values
-            /// then the IEs of its type in `raw`, and the IEs of no row last.
+            /// The original order of the IEs. Empty if it is that of the table.
             pub order: $crate::__alloc::vec::Vec<crate::$im::Placed>,
         }
 
@@ -92,7 +99,7 @@ macro_rules! table {
             <[&str]>::len(&[$($row),*]) < crate::$tm::MAX_ROWS,
             "a table of more rows than the encoder counts"
         );
-        // A field holds as many IEs as its roles allow.
+        // The field must have room for the IEs of all its roles.
         const _: () = {$(
             let roles: &[crate::$tm::Role] = $crate::table!(@roles {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $row $p [$(* $($max)?)?] [$($interface)*] $([$($role $rp [$(* $($rmax)?)?] [$($ri)*]),*])?);
             assert!(
@@ -137,24 +144,24 @@ macro_rules! table {
         }
 
         impl $ty<'_> {
-            #[doc = concat!("The same value, which borrows nothing and is kept as long as it is needed: a `", stringify!($ty), "<'static>`, which is the type to write in a struct. What the value borrowed from the octets that it was decoded from is copied.")]
+            #[doc = concat!("Copies the borrowed octets and returns a `", stringify!($ty), "<'static>`.")]
             #[doc(alias("to_owned", "owned", "keep"))]
             pub fn into_owned(self) -> $ty<'static> {
                 $crate::fields::IntoOwned::into_owned(self)
             }
         }
 
-        #[doc = concat!("`", stringify!($ty), "` that borrows nothing; see `into_owned`.")]
+        #[doc = concat!("A [`", stringify!($ty), "`] that owns its octets, for a struct that keeps it.")]
         pub type [<Owned $ty>] = $ty<'static>;
 
         impl<'a> $ty<'a> {
-            /// The table of the scope.
+            /// Returns the table.
             pub fn table() -> &'static crate::$tm::Table {
                 &[<$ty:snake:upper _TABLE>]
             }
 
             $(
-                #[doc = concat!("Builder: add the ", $row, " IE.")]
+                #[doc = concat!("Adds the ", $row, " IE and returns `self`.")]
                 pub fn [<with_ $field>](mut self, value: $vty $(<$vlt>)?) -> Self {
                     crate::$tm::FieldValues::<$vty $(<$vlt>)?>::add(&mut self.$field, value);
                     self
@@ -164,7 +171,7 @@ macro_rules! table {
 
                 $crate::table!(@required $p [$(* $($max)?)?] $tm ($vty $(<$vlt>)?) $row $field);
 
-                #[doc = concat!("Remove the ", $row, " IE, or each of a list.")]
+                #[doc = concat!("Removes the ", $row, " IE, or all of them if it is a list.")]
                 pub fn [<clear_ $field>](&mut self) -> &mut Self {
                     self.$field = Default::default();
                     self
@@ -174,7 +181,7 @@ macro_rules! table {
 
         $crate::table!(@ctors {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$($by)*] $ty { $( $field : $row $p $(* $($max)?)? $vty $(<$vlt>)? [$($interface)*] , )* });
 
-        // A table without rows leaves its arguments unused.
+        // A table without rows leaves the arguments unused.
         #[allow(unused_variables, unused_mut, unused_assignments)]
         impl<'a> $crate::tables::Scope<'a> for $ty<'a> {
             type P = $proto;
@@ -182,8 +189,7 @@ macro_rules! table {
                 &[<$ty:snake:upper _TABLE>]
             }
 
-            // A match, which the compiler makes a jump table or a search, where a chain of
-            // comparisons tried each row in turn.
+            // A `match` compiles to a jump table.
             #[allow(unreachable_patterns)]
             fn position(ie_type: <$proto as $crate::tables::Protocol>::Key) -> Option<usize> {
                 #[allow(non_camel_case_types, dead_code)]
@@ -196,8 +202,7 @@ macro_rules! table {
 
             const PRESIZE: bool = false $( || $crate::table!(@large {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$(* $($max)?)?] ($vty $(<$vlt>)?)) )*;
 
-            // Only the IEs that can be values are counted: not one of a null length, nor
-            // one whose IEs run past it, which the scope keeps as octets.
+            // An empty or malformed IE is kept as octets, so do not count it.
             #[allow(unused_variables)]
             fn presize(&mut self, octets: &[u8]) {
                 $( let mut [<count_ $field>] = 0usize; )*
@@ -305,12 +310,11 @@ macro_rules! table {
             }
         }
 
-        // A table without rows leaves its arguments unused.
+        // A table without rows leaves the arguments unused.
         #[allow(unused_variables, unused_mut, unused_assignments)]
         impl<'a> crate::$cm::Checked for $ty<'a> {
             fn check_values(&self, path: &crate::$cm::Path, context: crate::$cm::Context, found: &mut $crate::__alloc::vec::Vec<crate::$cm::Deviation>) {
-                // The conditions read the scope as its receiver on the interface takes it:
-                // without the values of the rows that the interface does not have.
+                // Conditions must not see the rows that the interface lacks.
                 const CONDITIONS: bool = false $( || $crate::table!(@checked {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $($scope)? $($ascope)?) )*;
                 let mut off = 0u128;
                 if CONDITIONS {
@@ -350,7 +354,7 @@ macro_rules! table {
         $crate::table!(@kind {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $kind $ty);
 
         #[cfg(feature = "tree")]
-        // A table without rows leaves its arguments unused.
+        // A table without rows leaves the arguments unused.
         #[allow(unused_variables, unused_mut, unused_assignments)]
         impl<'a> crate::$pm::TreeScope<'a> for $ty<'a> {
             fn field_tree(&self, ie_type: <$proto as $crate::tables::Protocol>::Key, nth: usize) -> Option<$crate::tree::Value> {
@@ -378,18 +382,12 @@ macro_rules! table {
         }
     } };
 
-    // ── The parts of a row ──────────────────────────────────────────────────
 
-    // A row that is there once is a field of its value, in place, but a grouped IE of `Cb`
-    // or `Ob`, large and rare, which is boxed.
-    // The key of the IEs of a row: its IE type, or its IE type and its instance.
     (@key {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $vty:ident) => { <$vty as crate::$im::IeType>::IE_TYPE };
     (@key {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $vty:ident $instance:literal) => { (<$vty as crate::$im::IeType>::IE_TYPE, $instance) };
     (@field $fam:tt [] Cb ($t:ty) $lt:tt) => { Option<$crate::__alloc::boxed::Box<$t>> };
     (@field $fam:tt [] Ob ($t:ty) $lt:tt) => { Option<$crate::__alloc::boxed::Box<$t>> };
     (@field $fam:tt [] $p:ident ($t:ty) $lt:tt) => { Option<$t> };
-    // A list of values that borrow nothing, which are small, holds the first in place; a
-    // list of grouped IEs, or of values that borrow octets, is a `Vec`.
     (@field $fam:tt [* $($max:literal)?] $p:ident ($t:ty) []) => { $crate::fields::List<$t> };
     (@field $fam:tt [* $($max:literal)?] $p:ident ($t:ty) [$lt:lifetime]) => { $crate::__alloc::vec::Vec<$t> };
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} M) => { crate::$tm::Presence::Mandatory };
@@ -398,7 +396,6 @@ macro_rules! table {
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} CO) => { crate::$tm::Presence::ConditionalOptional };
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} Cb) => { crate::$tm::Presence::Conditional };
     (@presence {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} Ob) => { crate::$tm::Presence::Optional };
-    // The roles of a row: the row itself, or the rows that share its field.
     (@roles $fam:tt $row:literal $p:ident [$($repeat:tt)*] [$($interface:ident)*]) => {
         &[$crate::table!(@role $fam $row $p [$($repeat)*] [$($interface)*])]
     };
@@ -416,7 +413,6 @@ macro_rules! table {
     (@repeat $fam:tt) => { $crate::tables::Repeat::Once };
     (@repeat {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} *) => { $crate::tables::Repeat::Any };
     (@repeat {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} * $max:literal) => { $crate::tables::Repeat::AtMost($max) };
-    // Each value of a field: that of a field there once, or those of a list.
     (@each {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [] ($t:ty) $f:expr, |$value:ident| $body:block) => {
         if let Some($value) = crate::$tm::FieldValues::<$t>::first(&$f) $body
     };
@@ -437,8 +433,6 @@ macro_rules! table {
     (@place_once {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $p:ident ($t:ty) $f:expr, $body:expr) => {
         $crate::table!(@placing {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $f, crate::$im::Listed::decode_into::<M>(&mut $f, $body))
     };
-    // A row there once that has its value repeats it; one that has none takes it when it
-    // decodes.
     (@placing {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $f:expr, $decoded:expr) => {
         match $f.is_some() {
             true => crate::$im::Placing::Repeated,
@@ -455,12 +449,12 @@ macro_rules! table {
             crate::$im::Placing::Malformed
         }
     };
-    // A list of values larger than this is sized before it is filled.
+    // Reserve lists of values above this size before filling them.
     (@large $fam:tt [] ($t:ty)) => { false };
     (@large $fam:tt [* $($max:literal)?] ($t:ty)) => { core::mem::size_of::<$t>() > 64 };
     (@reserve $fam:tt [] $f:expr, $n:expr) => { let _ = $n; };
     (@reserve $fam:tt [* $($max:literal)?] $f:expr, $n:expr) => { $f.reserve_exact($n) };
-    // What a field takes beyond its own size: a list its entries, a box its value.
+    // The heap memory of a field.
     (@held {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [* $($max:literal)?] $p:ident ($t:ty) $f:expr) => {
         $f.capacity() * core::mem::size_of::<$t>() + $f.iter().map(crate::$im::Listed::held).sum::<usize>()
     };
@@ -470,7 +464,6 @@ macro_rules! table {
     (@held_box $fam:tt ($t:ty) $f:expr) => {
         $f.as_ref().map_or(0, |value| core::mem::size_of::<$t>() + $crate::tables::Scope::held(&**value))
     };
-    // Whether a field reads as it is: as many values as the row takes, each plain.
     (@plain {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [] ($t:ty) $f:expr) => { crate::$tm::FieldValues::<$t>::values(&$f).iter().all(crate::$im::Listed::plain) };
     (@plain {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [* $($max:literal)?] ($t:ty) $f:expr) => { !$crate::table!(@over {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$($max)?] $f) && $f.iter().all(crate::$im::Listed::plain) };
     (@over $fam:tt [] $f:expr) => { false };
@@ -478,7 +471,6 @@ macro_rules! table {
     (@full $fam:tt [] $f:expr) => { false };
     (@full $fam:tt [$max:literal] $f:expr) => { $f.len() >= $max };
 
-    // ── A message, or the content of a grouped IE ───────────────────────────
 
     (@kind {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} group $ty:ident) => {
         impl<'a> crate::$im::Codec<'a> for $ty<'a> {
@@ -496,7 +488,7 @@ macro_rules! table {
         }
 
         impl<'a> crate::$im::Listed<'a> for $ty<'a> {
-            // A grouped IE is large: it is decoded in its place, and not moved there.
+            // Decode in place, because the struct is large.
             fn decode_into<'i, M: $crate::fields::MakeOctets<'i, 'a>>(slot: &mut Option<Self>, octets: &'i [u8]) -> bool {
                 let scope = slot.insert(Self::default());
                 if crate::$tm::decode_scope_sized::<M, Self>(scope, octets, false).is_err() {
@@ -525,16 +517,15 @@ macro_rules! table {
                 crate::$cm::check_scope(self, path, context, found);
             }
 
-            /// Of a grouped IE that has an IE: one of a null length reads as none.
+            // An empty grouped IE decodes as absent.
             fn plain(&self) -> bool {
                 $crate::tables::Scope::plain(self) && !$crate::tables::Scope::is_empty(self)
             }
         }
 
         impl crate::$cm::Rules for $ty<'_> {
-            /// Its table on the interfaces that it has, as the receiver of a response: the
-            /// IEs of any, and those that all need; as its receiver reads it
-            /// ([`crate::$cm::as_read`]).
+            // Checks against all interfaces of the table, as the receiver of a
+            // response.
             fn check(&self, path: &crate::$cm::Path, found: &mut $crate::__alloc::vec::Vec<crate::$cm::Deviation>) {
                 let interfaces = <Self as $crate::tables::Scope>::table().interfaces();
                 let context = crate::$cm::Context::on(interfaces);
@@ -561,16 +552,12 @@ macro_rules! table {
     };
     (@kind $fam:tt message $ty:ident) => {};
 
-    // The constructors: `new()` with the mandatory rows of every interface, or one for each
-    // interface that the table lists, with the mandatory rows of that interface.
     (@ctors {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [$($by:ident)+] $ty:ident $rows:tt) => {
         $ctors!(@ctors {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} [$($by)+] $ty $rows);
     };
     (@ctors $fam:tt [] $ty:ident { $($rows:tt)* }) => {
         $crate::table!(@new $fam new * $ty "The scope with its mandatory IEs, which each interface of its table has alike." [] [] $($rows)*);
     };
-    // A constructor, with the fields of the mandatory rows of `$on` (`*` for any interface),
-    // which a muncher collects.
     (@new {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$( ($f:ident [$($m:tt)*] ($ft:ty)) )*]) => {
         impl<'a> $ty<'a> {
             #[doc = $doc]
@@ -583,10 +570,8 @@ macro_rules! table {
             }
         }
     };
-    // The accessor of a row, which a received scope may lack: the value of its IE (that of
-    // its one field, or the IE), or the IEs of a list, or `Missing` of the row.
     (@required $p:ident [] $tm:ident ($vty:ty) $row:literal $field:ident) => {
-        #[doc = concat!("The ", $row, " IE, or its value where it has one field: `Missing` where the scope lacks it. The field `", stringify!($field), "` is the IE where it may be absent.")]
+        #[doc = concat!("Returns the ", $row, " IE, or its value if it has a single field. Fails if it is missing.")]
         #[inline]
         pub fn $field(&self) -> Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
             match crate::$tm::FieldValues::<$vty>::first(&self.$field) {
@@ -596,7 +581,7 @@ macro_rules! table {
         }
     };
     (@required $p:ident [* $($max:literal)?] $tm:ident ($vty:ty) $row:literal $field:ident) => {
-        #[doc = concat!("The ", $row, " IEs, one at least: `Missing` where the scope has none. The field `", stringify!($field), "` is the list, which may be empty.")]
+        #[doc = concat!("Returns the ", $row, " IEs. Fails if there is none.")]
         #[inline]
         pub fn $field(&self) -> Result<&[$vty], $crate::tables::Missing> {
             match crate::$tm::FieldValues::<$vty>::values(&self.$field) {
@@ -619,24 +604,20 @@ macro_rules! table {
             mandatory: $mandatory,
         }
     };
-    // The setter of a row in place: of a row there once, `set_`, which gives it its value;
-    // of a list, `push_`, which adds one at its end.
     (@setter [] $tm:ident ($vty:ty) $row:literal $set:ident $push:ident $field:ident) => {
-        #[doc = concat!("Set the ", $row, " IE in place.")]
+        #[doc = concat!("Sets the ", $row, " IE.")]
         pub fn $set(&mut self, value: $vty) -> &mut Self {
             crate::$tm::FieldValues::<$vty>::add(&mut self.$field, value);
             self
         }
     };
     (@setter [* $($max:literal)?] $tm:ident ($vty:ty) $row:literal $set:ident $push:ident $field:ident) => {
-        #[doc = concat!("Add an IE at the end of the ", $row, " list, in place.")]
+        #[doc = concat!("Appends a ", $row, " IE.")]
         pub fn $push(&mut self, value: $vty) -> &mut Self {
             crate::$tm::FieldValues::<$vty>::add(&mut self.$field, value);
             self
         }
     };
-    // The argument of a mandatory row: its value, or the values of a list, in any
-    // collection or iterator.
     (@argument [] $t:ty) => { $t };
     (@argument [* $($max:literal)?] $t:ty) => { impl IntoIterator<Item = $t> };
     (@put {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} [] $t:ty, $field:expr, $value:ident) => {
@@ -653,30 +634,28 @@ macro_rules! table {
     (@new $fam:tt $name:ident $on:tt $ty:ident $doc:literal [$($arg:tt)*] [$($set:tt)*] $field:ident : $row:literal $p:ident $(* $($max:literal)?)? $vty:ident $(<$vlt:lifetime>)? [$($i:ident)*] , $($rest:tt)*) => {
         $crate::table!(@new $fam $name $on $ty $doc [$($arg)*] [$($set)*] $($rest)*);
     };
-    // A mandatory row is an argument where its interfaces have `$on`.
     (@in $fam:tt * [$($i:ident)*] $name:ident $ty:ident $doc:literal [$($arg:tt)*] [$($set:tt)*] ($field:ident [$($m:tt)*] ($t:ty)) $($rest:tt)*) => {
         $crate::table!(@new $fam $name * $ty $doc [$($arg)* $field: $t,] [$($set)* ($field [$($m)*] ($t))] $($rest)*);
     };
-    // A mandatory row of an interface of the protocol: the protocol's macro of
-    // constructors tells whether the row has it.
     (@in {proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, error: $error:ty, ctors: $ctors:ident} $on:ident $($rest:tt)*) => {
         $ctors!(@in {proto: $proto, table: $tm, ie: $im, check: $cm, paths: $pm, error: $error, ctors: $ctors} $on $($rest)*);
     };
 
 }
 
-/// The IE types of a protocol's table of IE types, one line each: the type, its name,
-/// its form and the number of fixed octets that the table gives it, the clause or the
-/// table that defines it, and the types of the crate that are its values. The first
-/// argument names the protocol and the modules of its crate that hold its table items
-/// (`Content`) and its IE items (`IeType`, `Codec`): `{proto: P, table: m, ie: m}`. It
-/// writes `IE_TYPES`, `takes_of`, `value_tree`, `ie_type_layout` (with `spec`) and the
-/// protocol's [`RegistryTree`](crate::tables::RegistryTree).
+/// Writes the list of IE types of a protocol.
+///
+/// Each line has the number, the name, the [form](crate::tables::Form), the
+/// number of fixed octets, the clause, and the types of the value.
+///
+/// The macro writes `IE_TYPES` and implements
+/// [`RegistryTree`](crate::tables::RegistryTree). The first argument names the
+/// protocol and its modules: `{proto: P, table: m, ie: m}`.
 #[allow(clippy::crate_in_macro_def)]
 #[macro_export]
 macro_rules! ies {
     ({proto: $proto:ty, table: $tm:ident, ie: $im:ident} $( $num:literal $name:literal $form:ident $(($fixed:literal))? $clause:literal $(=> $($ty:ident $(<$tlt:lifetime>)?),+)? ; )*) => {
-        /// Every IE type of the table of IE types, in the order of their numbers.
+        /// All IE types, sorted by number.
         pub static IE_TYPES: &[$crate::tables::IeTypeInfo<$proto>] = &[
             $( $crate::tables::IeTypeInfo::<$proto> {
                 ie_type: $num,
@@ -690,9 +669,9 @@ macro_rules! ies {
             }, )*
         ];
 
-        /// The names of the flags and fields of the figure of `ie_type` that the crate lays
-        /// out, and how it lays them out, which the test `spec` compares with the figure:
-        /// for that test alone.
+        /// Returns the names and the layout of the fields of an IE type.
+        ///
+        /// This is for a test that compares the crate with the specification.
         #[cfg(feature = "spec")]
         #[doc(hidden)]
         pub fn ie_type_layout(ie_type: u16) -> (&'static [&'static str], Option<&'static $crate::fields::Layout>) {
@@ -717,7 +696,6 @@ macro_rules! ies {
             }
         }
 
-        /// What the tree of a value of `ie_type` takes: none for a grouped IE.
         #[cfg(feature = "tree")]
         pub(crate) fn takes_of(ie_type: u16) -> Option<&'static $crate::tree::Takes> {
             match ie_type {
@@ -726,9 +704,6 @@ macro_rules! ies {
             }
         }
 
-        /// The tree of the value of `ie_type` that `octets` are, of the content of the table
-        /// `table` for a grouped IE, or of its first: `None` for octets that are no such
-        /// value, and for a table of another type.
         #[cfg(feature = "tree")]
         pub(crate) fn value_tree(
             ie_type: u16,
@@ -791,16 +766,19 @@ macro_rules! ies {
     (@tables $form:ident $($ty:ident),*) => { &[] };
 }
 
-/// The messages of a protocol's table of message types, one each: their type, the struct
-/// of their table and their interfaces. It writes `MESSAGE_TYPES` and the body of a message,
-/// and what is done with it by its type. The first argument names the protocol and the
-/// modules of its crate: `{proto: P, table: m, ie: m, check: m, paths: m, message: m,
-/// registry: m, error: E}`.
+/// Writes the list of messages of a protocol.
+///
+/// Each line has the message type, the struct written by
+/// [`table!`](crate::table) and the interfaces. The macro writes
+/// `MESSAGE_TYPES` and the `Body` enum.
+///
+/// The first argument names the protocol and its modules: `{proto: P, table: m,
+/// ie: m, check: m, paths: m, message: m, registry: m, error: E}`.
 #[allow(clippy::crate_in_macro_def)]
 #[macro_export]
 macro_rules! messages {
     ({proto: $proto:ty, table: $tm:ident, ie: $im:ident, check: $cm:ident, paths: $pm:ident, message: $mm:ident, registry: $rm:ident, error: $error:ty} $( $code:literal $ty:ident [$($interface:ident)*] ),* $(,)?) => { $crate::fields::__pastey::paste! {
-        /// Every message type of the table of message types, in the order of their numbers.
+        /// All message types, sorted by number.
         pub static MESSAGE_TYPES: &[crate::$mm::MessageTypeInfo] = &[$(
             crate::$mm::MessageTypeInfo {
                 message_type: $code,
@@ -809,7 +787,7 @@ macro_rules! messages {
             },
         )*];
 
-        /// The body of a message: one type of the table of message types each.
+        /// The IEs of a message, with one variant per message type.
         #[derive(Debug, Clone, PartialEq, Eq)]
         #[non_exhaustive]
         pub enum Body<'a> {
@@ -817,12 +795,11 @@ macro_rules! messages {
                 #[doc = concat!("Message type ", stringify!($code), ".")]
                 $ty($crate::__alloc::boxed::Box<crate::$rm::$ty<'a>>),
             )*
-            /// A message type that the table of message types does not have, with the
-            /// octets after its header.
+            /// A message of an unknown type.
             Other {
                 /// The message type.
                 message_type: u8,
-                /// The octets of its IEs.
+                /// The octets after the header.
                 octets: $crate::fields::Octets<'a>,
             },
         }
@@ -845,12 +822,12 @@ macro_rules! messages {
             }
         }
 
-        /// `Body` that borrows nothing; see `into_owned`.
+        /// A [`Body`] that owns its octets, for a struct that keeps it.
         pub type OwnedBody = Body<'static>;
 
         impl<'a> crate::$mm::Message<'a> {
             $(
-                #[doc = concat!("The ", stringify!($ty), " that the message is, or `WrongMessage`, which names both: `match` on its `body` dispatches on the type.")]
+                #[doc = concat!("Returns the message as a `", stringify!($ty), "`. Fails if it has another type.")]
                 #[inline]
                 pub fn [<as_ $ty:snake>](&self) -> Result<&crate::$rm::$ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
@@ -860,7 +837,7 @@ macro_rules! messages {
                     })
                 }
 
-                #[doc = concat!("The ", stringify!($ty), " that the message is, to change in place, or `WrongMessage`.")]
+                #[doc = concat!("Returns the message as a mutable `", stringify!($ty), "`. Fails if it has another type.")]
                 #[inline]
                 pub fn [<as_ $ty:snake _mut>](&mut self) -> Result<&mut crate::$rm::$ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
@@ -873,14 +850,14 @@ macro_rules! messages {
         }
 
         impl<'a> Body<'a> {
-            /// The same body, which borrows nothing and is kept as long as it is needed: a `Body<'static>`, which is the type to write in a struct. What the body borrowed from the octets that it was decoded from is copied.
+            /// Copies the borrowed octets and returns a `Body<'static>`.
             #[doc(alias("to_owned", "owned", "keep"))]
             pub fn into_owned(self) -> Body<'static> {
                 $crate::fields::IntoOwned::into_owned(self)
             }
 
             $(
-                #[doc = concat!("The ", stringify!($ty), " that the body is: `None` for another message.")]
+                #[doc = concat!("Returns the ", stringify!($ty), ", or `None` for another message.")]
                 pub fn [<as_ $ty:snake>](&self) -> Option<&crate::$rm::$ty<'a>> {
                     match self {
                         Self::$ty(body) => Some(body),
@@ -888,7 +865,7 @@ macro_rules! messages {
                     }
                 }
 
-                #[doc = concat!("The ", stringify!($ty), " that the body is, to change in place: `None` for another message.")]
+                #[doc = concat!("Returns the ", stringify!($ty), " to change it, or `None` for another message.")]
                 pub fn [<as_ $ty:snake _mut>](&mut self) -> Option<&mut crate::$rm::$ty<'a>> {
                     match self {
                         Self::$ty(body) => Some(body),
@@ -897,7 +874,7 @@ macro_rules! messages {
                 }
             )*
 
-            /// The message type.
+            /// Returns the message type.
             pub fn message_type(&self) -> u8 {
                 match self {
                     $( Self::$ty(_) => $code, )*
@@ -905,7 +882,7 @@ macro_rules! messages {
                 }
             }
 
-            /// The table of the message.
+            /// Returns the table, or `None` for an unknown message type.
             pub fn table(&self) -> Option<&'static crate::$tm::Table> {
                 match self {
                     $( Self::$ty(_) => Some(crate::$rm::$ty::table()), )*
@@ -913,12 +890,12 @@ macro_rules! messages {
                 }
             }
 
-            /// The name that the table of message types gives the message.
+            /// Returns the name of the message, or `None` for an unknown
+            /// message type.
             pub fn name(&self) -> Option<&'static str> {
                 self.table().map(|table| table.name)
             }
 
-            /// The names of the messages, in the order of their types.
             #[cfg(feature = "tree")]
             pub(crate) fn names() -> [&'static str; [$($code),*].len()] {
                 [$( crate::$rm::$ty::table().name ),*]
@@ -927,7 +904,7 @@ macro_rules! messages {
             pub(crate) fn decode<'i, M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> Result<Self, crate::$im::IeFault> {
                 Ok(match message_type {
                     $( $code => {
-                        // The message is decoded in its box, and not moved there.
+                        // Decode in place, because the struct is large.
                         let mut body = $crate::__alloc::boxed::Box::<crate::$rm::$ty<'a>>::default();
                         crate::$tm::decode_scope_sized::<M, _>(&mut *body, octets, true)?;
                         Self::$ty(body)
@@ -953,8 +930,6 @@ macro_rules! messages {
                 }
             }
 
-            /// The octets that the body takes beyond its own size: its box, and what its
-            /// IEs hold ([`Listed::held`](crate::$im::Listed::held)).
             #[cfg(feature = "endpoint")]
             pub(crate) fn held(&self) -> usize {
                 match self {
@@ -963,7 +938,6 @@ macro_rules! messages {
                 }
             }
 
-            /// The body as its receiver reads its octets ([`crate::$cm::as_read`]).
             pub(crate) fn as_read(&self, context: crate::$cm::Context, found: &mut $crate::__alloc::vec::Vec<crate::$cm::Deviation>) -> Option<Self> {
                 let path = crate::$cm::Path::Root(crate::$cm::ROOT);
                 match self {
@@ -990,8 +964,6 @@ macro_rules! messages {
                 }
             }
 
-            /// The body of the message of `kind`, a position among the names or a message
-            /// type that none has, from the tree of its IEs.
             #[cfg(feature = "tree")]
             pub(crate) fn from_ies_tree(
                 kind: Result<usize, u8>,

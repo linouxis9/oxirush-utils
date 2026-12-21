@@ -15,12 +15,11 @@
    limitations under the License.
 */
 
-//! Why text or octets are not an identity.
+//! Errors for text or octets that are not a valid identity.
 
 use core::fmt;
 
-/// Why a value is not the identity that it was to be: the member at fault, and what is
-/// wrong with it.
+/// An invalid identity: which part is wrong, and why.
 ///
 /// ```
 /// use oxirush_utils::identity::{Fault, Plmn};
@@ -33,14 +32,13 @@ use core::fmt;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Error {
-    /// The member at fault, by the name that the specification gives it, in lower case
-    /// with hyphens: `mnc`, `amf-set-id`.
+    /// The part at fault, in lower case with hyphens: `mnc`, `amf-set-id`.
     pub member: &'static str,
     /// What is wrong with it.
     pub fault: Fault,
 }
 
-/// What is wrong with a member of an identity.
+/// The reason that a part of an identity is invalid.
 ///
 /// ```
 /// use oxirush_utils::identity::{Fault, Plmn};
@@ -53,64 +51,64 @@ pub struct Error {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
-    /// Too few or too many digits, octets or characters.
+    /// The wrong number of digits, octets or characters.
     Length {
-        /// How many were given.
+        /// The number given.
         given: usize,
-        /// The fewest that the member has.
+        /// The minimum.
         min: usize,
-        /// The most that it has.
+        /// The maximum.
         max: usize,
-        /// What is counted: `digits`, `octets`.
+        /// The unit, such as `digits` or `octets`.
         unit: &'static str,
     },
-    /// A number above the largest that the member holds.
+    /// A number that is too large.
     Range {
         /// The number given.
         given: u64,
-        /// The largest that the member holds.
+        /// The largest valid number.
         max: u64,
     },
-    /// A number that is none of those that the member has.
+    /// A number that has no meaning for this part.
     Value {
         /// The number given.
         given: u64,
-        /// What the member is.
+        /// A description of the valid values.
         expected: &'static str,
     },
-    /// A character that the member does not have.
+    /// An invalid character.
     Character {
         /// The character given.
         given: char,
-        /// What the member has: `decimal digits`.
+        /// The valid characters, such as `decimal digits`.
         expected: &'static str,
     },
-    /// A half octet that is no decimal digit, where the coding has a digit.
+    /// A half octet that is not a decimal digit.
     Digit {
         /// The half octet.
         given: u8,
     },
-    /// A half octet that is not the filler or the end mark `1111`, where the coding has
-    /// it.
+    /// A half octet that is not `0xf` where a filler or an end mark is
+    /// expected.
     EndMark {
         /// The half octet.
         given: u8,
     },
-    /// An octet whose fixed bits are not those of the coding.
+    /// An octet that must have a fixed value.
     Octet {
         /// The octet given.
         given: u8,
-        /// The octet that the coding has there.
+        /// The value that the octet must have.
         expected: u8,
     },
-    /// A spare bit that is 1, where the sender writes 0.
+    /// A spare bit that is set.
     Spare {
-        /// The octet with the spare bit.
+        /// The octet that holds the bit.
         given: u8,
     },
-    /// Text that is not written in the form of the identity.
+    /// Text that is not in the format of the identity.
     Form {
-        /// The form, with an example.
+        /// The format, with an example.
         expected: &'static str,
     },
 }
@@ -136,7 +134,6 @@ impl Error {
         Self::new(member, fault)
     }
 
-    /// The same fault, of another member: that of the identity which holds the first.
     #[cfg(feature = "alloc")]
     pub(crate) const fn of(mut self, member: &'static str) -> Self {
         self.member = member;
@@ -154,7 +151,6 @@ impl fmt::Display for Error {
                 max,
                 unit,
             } => {
-                // `digits` for any count but one.
                 let one = unit.strip_suffix('s').unwrap_or(unit);
                 let counted = if given == 1 { one } else { unit };
                 write!(f, "`{member}` has {given} {counted}, and must have ")?;
@@ -208,10 +204,10 @@ impl fmt::Display for Error {
 
 impl core::error::Error for Error {}
 
-/// What a tolerant reader found that a sender by the clause would have written
-/// otherwise, in the order of the octets: each as the error that the canonical reader
-/// gives for it. It is a list of [`Error`], which it derefs to, and is empty for octets
-/// that are canonical. It holds its faults in place, without an allocation.
+/// The deviations that a tolerant decoder found, in the order of the octets.
+///
+/// Dereferences to a slice of [`Error`]. The strict decoder returns the first
+/// of these errors. Holding the list needs no allocation.
 ///
 /// ```
 /// use oxirush_utils::identity::{Fault, Guti5g};
@@ -226,16 +222,14 @@ impl core::error::Error for Error {}
 /// ```
 #[derive(Clone, Copy)]
 pub struct Faults {
-    /// The faults, then what fills the list to its size.
     faults: [Error; Self::MOST],
     length: u8,
 }
 
 impl Faults {
-    /// The most faults that one reading has: no reader tolerates more departures.
+    // No decoder tolerates more deviations than this.
     const MOST: usize = 4;
 
-    /// No fault.
     pub(crate) const fn new() -> Self {
         let unused = Error::new("", Fault::Form { expected: "" });
         Self {
@@ -244,7 +238,6 @@ impl Faults {
         }
     }
 
-    /// One more fault. A reader has no more departures to tell than the list holds.
     pub(crate) fn push(&mut self, fault: Error) {
         debug_assert!(usize::from(self.length) < Self::MOST);
         if let Some(place) = self.faults.get_mut(usize::from(self.length)) {
@@ -253,8 +246,6 @@ impl Faults {
         }
     }
 
-    /// The same faults, each of the member `member`: that of the identity which holds
-    /// what was read.
     #[cfg(feature = "alloc")]
     pub(crate) fn of(mut self, member: &'static str) -> Self {
         for fault in &mut self.faults {
@@ -263,7 +254,7 @@ impl Faults {
         self
     }
 
-    /// The faults.
+    /// Returns the deviations as a slice.
     pub fn as_slice(&self) -> &[Error] {
         &self.faults[..usize::from(self.length)]
     }

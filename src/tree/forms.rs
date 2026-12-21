@@ -15,7 +15,7 @@
    limitations under the License.
 */
 
-//! The forms of the plain values of a tree: octets, numbers, names, bit strings.
+//! Conversions of plain values: octets, numbers, names and bit strings.
 
 use super::value::{Map, Number, Value};
 use alloc::borrow::Cow;
@@ -23,9 +23,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-// ── Octets ──────────────────────────────────────────────────────────────────
-
-/// Octets in hexadecimal, in lower case: the form of octets in a tree.
+/// Encodes octets as lower-case hexadecimal.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -34,28 +32,27 @@ use alloc::vec::Vec;
 /// assert_eq!(tree::unhex("02F839"), Some(vec![0x02, 0xf8, 0x39]));
 /// ```
 pub fn hex(octets: &[u8]) -> String {
-    // A digit is its half octet after `0`, and 39 further for one after `9`, which are
-    // the characters between `9` and `a`. The loop has no table and no branch, so the
-    // compiler writes it for several octets at once.
+    // 39 is the distance from '9' to 'a'. Without a table or a branch, the
+    // compiler vectorizes this loop.
     let digit = |half: u8| half + b'0' + u8::from(half > 9) * (b'a' - b'9' - 1);
     let mut text = vec![0; octets.len() * 2];
     let (pairs, _) = text.as_chunks_mut::<2>();
     for (pair, octet) in pairs.iter_mut().zip(octets) {
         *pair = [digit(octet >> 4), digit(octet & 15)];
     }
-    // The digits are ASCII.
     String::from_utf8(text).unwrap_or_default()
 }
 
-/// The octets that `text` writes in hexadecimal: two digits for each, in either case,
-/// and nothing else. `None` for a prefix, a separator, or an odd number of digits.
+/// Decodes hexadecimal digits of either case.
+///
+/// Returns `None` for a prefix, a separator or an odd number of digits.
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
     let (pairs, rest) = text.as_bytes().as_chunks::<2>();
     if !rest.is_empty() {
         return None;
     }
     let mut octets = vec![0; pairs.len()];
-    // Eight digits at a time in a u64, then the last pairs one by one.
+    // Eight digits at a time, then the last pairs.
     let (eights, _) = text.as_bytes().as_chunks::<8>();
     let (fours, _) = octets.as_chunks_mut::<4>();
     let mut valid = true;
@@ -74,12 +71,11 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
     (valid && other & NO_DIGIT == 0).then_some(octets)
 }
 
-/// What [`digit`] gives for a character that is no digit: a value that no half octet
-/// has.
+// Greater than any half octet.
 const NO_DIGIT: u8 = 0x80;
 
-/// The value of a hexadecimal digit, or [`NO_DIGIT`], without a branch that leaves the
-/// loop. A letter is taken in lower case, which differs from upper case by one bit.
+// Without a branch, so that the loop vectorizes. `| 0x20` makes a letter lower
+// case.
 fn digit(digit: u8) -> u8 {
     let (number, letter) = (digit.wrapping_sub(b'0'), (digit | 0x20).wrapping_sub(b'a'));
     match (number < 10, letter < 6) {
@@ -89,11 +85,9 @@ fn digit(digit: u8) -> u8 {
     }
 }
 
-/// The four octets that eight characters, the octets of a `u64` in little-endian
-/// order, write in hexadecimal, and whether all eight are digits. Each byte is
-/// compared at once as a lane of the `u64`: with its high bit set, a lane minus a
-/// number below 0x80 keeps that bit when the lane was at least the number, and borrows
-/// nothing from the next lane.
+// Decodes eight characters at once (SWAR). Each byte is a lane: subtracting a
+// number below 0x80 from a lane with its high bit set never borrows from the
+// next lane.
 fn four_octets(characters: u64) -> (u32, bool) {
     const ONES: u64 = 0x0101_0101_0101_0101;
     const HIGH: u64 = ONES * 0x80;
@@ -105,30 +99,25 @@ fn four_octets(characters: u64) -> (u32, bool) {
     let lower = characters | CASE;
     let number = at_least(characters, b'0') & !at_least(characters, b'9' + 1);
     let letter = at_least(lower, b'a') & !at_least(lower, b'f' + 1);
-    // A character outside ASCII has its high bit set and is no digit.
+    // The high bit is set for a character outside ASCII.
     let digits = characters & HIGH == 0 && (number | letter) == HIGH;
-    // The value of a digit is its low four bits, and of a letter those plus 9; the high
-    // bit of a lane becomes a mask of the whole lane.
+    // Turns the high bit of each lane into a mask.
     let (number, letter) = ((number >> 7) * 0xff, (letter >> 7) * 0xff);
     let halves = (characters & HALF & number) | ((lower & HALF) + NINE) & letter;
-    // The first character of each pair is the high half of its octet.
     let pairs = (halves & EVEN) << 4 | (halves >> 8) & EVEN;
-    // One octet in each 16-bit lane, moved next to each other.
     let pairs = (pairs | pairs >> 8) & 0x0000_ffff_0000_ffff;
     ((pairs | pairs >> 16) as u32, digits)
 }
 
-// ── Names ───────────────────────────────────────────────────────────────────
-
-/// The letters and the digits of a name, in lower case.
 fn letters(name: &str) -> impl Iterator<Item = u8> + '_ {
     let letters = name.bytes().filter(u8::is_ascii_alphanumeric);
     letters.map(|letter| letter.to_ascii_lowercase())
 }
 
-/// Whether two names are the same: they have the same ASCII letters and digits, whatever
-/// their case and whatever is between them. A name without a letter or a digit is no
-/// name, and is the same as none.
+/// Compares two names by their ASCII letters and digits only.
+///
+/// Case, spaces, hyphens and other punctuation do not matter. A name without
+/// letters or digits equals nothing.
 ///
 /// ```
 /// use oxirush_utils::tree::same_name;
@@ -140,8 +129,7 @@ pub fn same_name(a: &str, b: &str) -> bool {
     letters(a).next().is_some() && letters(a).eq(letters(b))
 }
 
-/// Whether two names are written alike: the same characters, but for their case and for
-/// which of `-`, `_` and space stands between their words.
+// Compares without case, and treats `-`, `_` and space alike.
 fn alike(a: &str, b: &str) -> bool {
     let separator = |c: u8| matches!(c, b'-' | b'_' | b' ');
     a.len() == b.len()
@@ -149,9 +137,10 @@ fn alike(a: &str, b: &str) -> bool {
             .all(|(a, b)| a.eq_ignore_ascii_case(&b) || (separator(a) && separator(b)))
 }
 
-/// The position among `names` of the one that `name` is. The name itself wins, then one
-/// that is written alike, but for its case and its separators, then the first that is
-/// the [same name](same_name).
+/// Finds `name` in `names` and returns its index.
+///
+/// An exact match wins, then a match that differs only in case and separators,
+/// then the first [`same_name`].
 ///
 /// ```
 /// use oxirush_utils::tree::named;
@@ -169,10 +158,9 @@ pub fn named<T: AsRef<str>>(names: &[T], name: &str) -> Option<usize> {
         .or_else(|| position(&|known| same_name(known, name)))
 }
 
-/// The names of `names` that are nearest to `name`, which none of them is: `most` of them
-/// at most, the nearest first, and none that differs from it in more than a third of its
-/// letters and its digits (two for a short name). For the error of a name that is
-/// misspelled, which says what it may be.
+/// Returns up to `most` names that look like `name`, the closest first.
+///
+/// Use it to suggest a correction for a misspelt name.
 ///
 /// ```
 /// use oxirush_utils::tree::nearest;
@@ -197,7 +185,7 @@ pub fn nearest<'n, T: AsRef<str>>(names: &'n [T], name: &str, most: usize) -> Ve
     near.into_iter().take(most).map(|(.., name)| name).collect()
 }
 
-/// The edits of one letter that make `a` into `b` (Levenshtein).
+// The Levenshtein distance.
 fn distance(a: &[u8], b: &[u8]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.iter().enumerate() {
@@ -215,9 +203,8 @@ fn distance(a: &[u8], b: &[u8]) -> usize {
     row[b.len()]
 }
 
-/// The name of `members` that `name` is, as [`named`] finds it.
 pub(crate) fn key<'m>(members: &'m Map, name: &str) -> Option<&'m str> {
-    // The name as it is written is the usual case, and is found without a search.
+    // Fast path: an exact match.
     if let Some((known, _)) = members.get_key_value(name) {
         return Some(known);
     }
@@ -225,34 +212,29 @@ pub(crate) fn key<'m>(members: &'m Map, name: &str) -> Option<&'m str> {
     alike.or_else(|| members.keys().find(|known| same_name(known, name)))
 }
 
-// ── From a value to its form ────────────────────────────────────────────────
-
-/// The form of a number without a sign: a JSON number, exact up to 2^64 - 1.
+/// Returns the tree of an unsigned number.
 pub fn unsigned(value: u64) -> Value {
     Value::Number(Number::from(value))
 }
 
-/// The form of a number with a sign: a JSON number, exact from -2^63.
+/// Returns the tree of a signed number.
 pub fn signed(value: i64) -> Value {
     Value::Number(Number::from(value))
 }
 
-/// The form of octets: [hexadecimal](hex) in lower case.
+/// Returns the tree of octets: lower-case [hexadecimal](hex).
 pub fn octets(octets: &[u8]) -> Value {
     Value::String(hex(octets).into())
 }
 
-/// The form of text: a `String`, or a `&'static str`, as the name of a value of an
-/// enumeration, which is not copied.
+/// Returns the tree of text. A `&'static str` is not copied.
 pub fn text(text: impl Into<Cow<'static, str>>) -> Value {
     Value::String(text.into())
 }
 
-/// The form of a string of bits whose length its type does not say: its octets, with
-/// zero bits after the last, and how many bits it has.
+/// Returns the tree of a bit string of variable length.
 ///
-/// A family writes a string of bits whose length is that of its type as its
-/// [`octets`] alone.
+/// If the type fixes the length, use [`octets`] instead.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -266,9 +248,9 @@ pub fn bits(octets: &[u8], length: usize) -> Value {
     Value::Object(members)
 }
 
-/// The form of a value that is one of several alternatives, with content: an object with
-/// one member, the name of the alternative with its value. An alternative without
-/// content is its name alone, as [`text`].
+/// Returns the tree of a choice: an object with one member.
+///
+/// For an alternative without content, use [`text`] with its name.
 pub fn alternative(name: impl Into<Cow<'static, str>>, value: Value) -> Value {
     let mut members = Map::new();
     members.push(name.into(), value);

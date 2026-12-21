@@ -15,21 +15,21 @@
    limitations under the License.
 */
 
-//! What the tree of a value takes, as a type that reads it from a tree says it.
+//! A description of the trees that a type accepts.
 
 use alloc::vec::Vec;
 
 use super::same_name;
 
-/// What the tree of a value takes, as the type that reads it from a tree says it: for
-/// someone who writes a value, and for a path that is checked against the members of a
-/// value without one at hand. A type describes its tree once, as a constant: each member
-/// of an object with what it takes, down to its plain values.
+/// Describes the trees that a type accepts.
+///
+/// It is a constant of a type. Paths and editors use it to know the members of
+/// a value that is absent.
 ///
 /// ```
 /// use oxirush_utils::tree::Takes;
 ///
-/// // A value of two flags, or of a number written alone as its `value`.
+/// // Two flags, and a number that can be written without its member name.
 /// const FLAGS: Takes = Takes::Members(None, &[("V4", &Takes::Flag), ("V6", &Takes::Flag)]);
 /// const RATE: Takes = Takes::Members(
 ///     Some("value"),
@@ -43,54 +43,51 @@ use super::same_name;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Takes {
-    /// `true` or `false`: a flag.
+    /// `true` or `false`.
     Flag,
-    /// A number, from 0 to this one.
+    /// A number from 0 to this maximum.
     Number(u64),
-    /// A number from the first to the second.
+    /// A number between these limits, inclusive.
     Signed(i64, i64),
-    /// One of these names, which a reader takes in any case and with any punctuation.
+    /// One of these names.
     Named(&'static [&'static str]),
-    /// Octets in hexadecimal: this many where they are fixed.
+    /// Hexadecimal octets, with a fixed size if it is `Some`.
     Octets(Option<usize>),
-    /// A text.
+    /// Any text.
     Text,
-    /// A name of labels with dots between them, `internet`, as a domain name, an APN or
-    /// an FQDN writes it.
+    /// A name of labels separated by dots, such as an APN or an FQDN.
     Name,
-    /// Digits, as an IMSI, an IMEI or an MSISDN writes them.
+    /// Decimal digits, such as an IMSI.
     Digits,
-    /// An IPv4 address, as text.
+    /// An IPv4 address.
     Ipv4,
-    /// An IPv6 address, as text.
+    /// An IPv6 address.
     Ipv6,
-    /// A PLMN, its MCC and its MNC, `208-93`.
+    /// A PLMN, such as `208-93`.
     Plmn,
-    /// The tree of a message that the value carries, as the tree of a message of its
-    /// protocol is written.
+    /// A complete message of the same protocol.
     Message,
-    /// A list, of entries that each take this.
+    /// A list with entries of this kind.
     List(&'static Takes),
-    /// An object of these members, each with what it takes, in their order; a value that
-    /// is written as a plain value is the member that the first names, if any.
+    /// An object with these members.
+    ///
+    /// The first field is the member that a plain value stands for, if there is
+    /// one.
     Members(
         Option<&'static str>,
         &'static [(&'static str, &'static Takes)],
     ),
-    /// One of these forms, the first of them that reads the value.
+    /// One of these forms. The first that matches is used.
     OneOf(&'static [&'static Takes]),
 }
 
-/// An object of the forms of a [`Takes`]: the member that its plain value is, and its
-/// members.
 type Object = (
     Option<&'static str>,
     &'static [(&'static str, &'static Takes)],
 );
 
 impl Takes {
-    /// The first of `found` of the objects of its forms: itself, each form of
-    /// [`Takes::OneOf`], and what an entry of a list takes.
+    // Searches the value, each form of `OneOf` and the entries of a list.
     fn find_object<T>(&self, found: &mut impl FnMut(Object) -> Option<T>) -> Option<T> {
         match *self {
             Self::Members(is, members) => found((is, members)),
@@ -100,19 +97,17 @@ impl Takes {
         }
     }
 
-    /// Whether a form of it is an object: of itself, of [`Takes::OneOf`] or of an entry
-    /// of a list.
+    /// Returns `true` if the value, or an entry of it, can be an object.
     pub fn is_object(&self) -> bool {
         self.find_object(&mut |_| Some(())).is_some()
     }
 
-    /// The member that a plain value of it is: that of the first object of its forms that
-    /// names one.
+    /// Returns the member that a plain value stands for.
     pub fn scalar(&self) -> Option<&'static str> {
         self.find_object(&mut |(is, _)| is)
     }
 
-    /// The members of the objects of its forms, each once, in their order.
+    /// Returns the names of all members.
     pub fn names(&self) -> Vec<&'static str> {
         let mut names: Vec<&'static str> = Vec::new();
         self.find_object(&mut |(_, members)| {
@@ -126,8 +121,10 @@ impl Takes {
         names
     }
 
-    /// What the member `name` of an object of its forms takes, the name in any case and
-    /// with any punctuation ([`same_name`]): `None` for a name that none of them has.
+    /// Returns what the member `name` accepts, or `None` if there is no such
+    /// member.
+    ///
+    /// Names match by [`same_name`].
     pub fn member(&self, name: &str) -> Option<&'static Takes> {
         self.find_object(&mut |(_, members)| {
             (members.iter())
@@ -141,8 +138,6 @@ impl Takes {
 mod tests {
     use super::*;
 
-    /// The members of every form: of a list's entries, and of each object of a choice,
-    /// the first that has a name.
     #[test]
     fn the_members_of_every_form_are_found() {
         const ADDRESS: Takes = Takes::OneOf(&[

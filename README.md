@@ -4,24 +4,23 @@
 [![Documentation](https://docs.rs/oxirush-utils/badge.svg)](https://docs.rs/oxirush-utils)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-The shared building blocks of the OxiRush crates, in Rust: 3GPP identities
-(PLMN, IMSI, SUPI, SUCI, GUTI, TAI) in their NAS, NGAP/S1AP and text forms;
-a JSON tree with path queries and edits; and macros for writing TLV codecs.
-It is `no_std`, and every dependency is behind a feature.
+Building blocks for 4G and 5G protocols in Rust: subscriber and network
+identities, messages as JSON trees, and macros for binary codecs.
 
 ```rust
 use oxirush_utils::identity::{Guti5g, Plmn};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let plmn: Plmn = "310-410".parse()?;
+    // AMF region, AMF set, AMF pointer and 5G-TMSI
     let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
 
-    // The three octets of a PLMN in a NAS message, and in an NGAP or S1AP message
+    // NAS and NGAP encode a PLMN in different orders
     assert_eq!(plmn.to_string(), "310-410");
     assert_eq!(plmn.to_nas_octets(), [0x13, 0x00, 0x14]);
     assert_eq!(plmn.to_ap_octets(), [0x13, 0x40, 0x01]);
 
-    // A 5G-GUTI as text, and as a 5GS mobile identity
+    // A 5G-GUTI as text and as NAS octets
     assert_eq!(guti.to_string(), "5g-guti-310410caff81deadbeef");
     let octets = [0xf2, 0x13, 0x00, 0x14, 0xca, 0xff, 0x81, 0xde, 0xad, 0xbe, 0xef];
     assert_eq!(guti.to_nas_octets(), octets);
@@ -29,116 +28,138 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+- **Identities**: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI, converted between
+  NAS octets, NGAP/S1AP octets and text.
+- **Trees**: messages as JSON, with paths to select and edit values.
+- **Codecs**: macros that write the codec of a message from its table of fields.
+- `no_std`, no `unsafe`, and no dependency unless you enable a feature.
+
+## Terms
+
+| Term | Meaning |
+|------|---------|
+| PLMN | A mobile network: a country code (MCC) and a network code (MNC) |
+| IMSI, SUPI | The permanent identity of a subscriber. In 5G, the SUPI is an IMSI or an NAI such as `user@example.com` |
+| SUCI | A SUPI as sent over the radio in 5G. The home network can encrypt it |
+| GUTI | A temporary identity that the network gives to a phone |
+| IMEI, IMEISV | The identity of the phone itself |
+| TAI | A tracking area: the zone where a phone registered |
+| NAS | The protocol between a phone and the core network |
+| NGAP, S1AP | The protocols between a base station and the core network, in 5G and 4G |
+| IE | An information element: one field of a message |
+| TLV | An encoding of IEs as type, length and value |
+
 ## Installation
 
 ```toml
 [dependencies]
-oxirush-utils = { version = "0.5", features = ["tree", "fields"] }
-# for the examples of this page
+oxirush-utils = { version = "0.6", features = ["tree", "fields"] }
+# For the example of a tree in JSON and YAML
 serde_json = "1"
 serde_norway = "0.9"
 ```
 
 | Feature | Adds | Needs |
 |---------|------|-------|
-| none | The identities that hold their digits in place: PLMN, IMSI, IMEI, GUTIs, TAIs | Nothing |
-| `alloc` | The identities that hold text or a list: SUPI, SUCIs, TBCD strings | An allocator |
-| `tree` | The JSON tree, its paths, and serde through the tree | `alloc` |
-| `fields` | Bit-field accessors and named-value tables for TLV protocols | `alloc` |
-| `tables` | IE tables, and the macros that write TLV codecs from them | `fields` |
-| `idna` | NAI realms and usernames checked as internationalized names | `alloc` |
+| none | PLMN, IMSI, IMEI, GUTI, TAI | Nothing |
+| `alloc` | SUPI, SUCI and TBCD strings | An allocator |
+| `tree` | JSON trees, paths, and serde support | `alloc` |
+| `fields` | Macros for bit fields and named values | `alloc` |
+| `tables` | Macros for messages and grouped IEs | `fields` |
+| `idna` | Checks of internationalized realms and usernames | `alloc` |
 
-No feature is on by default. The minimum supported Rust version is 1.88.
+No feature is enabled by default. The minimum supported Rust version is 1.88.
 
-## Convert an identity between its forms
+## Convert an identity
 
-A value of `identity` is checked when it is made, and prints whole, in the
-text of the service based interfaces. An MNC has two or three digits, and
-how many is part of the value: `208-93` is not `208-093`.
+Creating or decoding an invalid identity returns an error. The number of MNC
+digits matters: the networks `208-93` and `208-093` are different.
 
 ```rust
 use oxirush_utils::identity::{Guti5g, Imsi, ImsiSuci, Plmn, RoutingIndicator, Supi};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // An IMSI whose MNC has three digits: its PLMN and its MSIN
+    // Split an IMSI whose MNC has three digits
     let imsi = Imsi::new("310410123456789")?;
     let (plmn, msin) = (imsi.plmn(3)?, imsi.msin(3)?);
     assert_eq!((plmn.to_string(), msin.to_string()), ("310-410".into(), "123456789".into()));
 
-    // Its SUCI under the null scheme, as text and as a 5GS mobile identity,
-    // and the SUPI that the SUCI gives
+    // Create its SUCI with the null scheme, which does not encrypt
     let suci = ImsiSuci::null(plmn, RoutingIndicator::default(), msin)?;
     assert_eq!(suci.to_string(), "suci-0-310-410-0-0-0-123456789");
     assert_eq!(
         suci.to_nas_octets(),
         [0x01, 0x13, 0x00, 0x14, 0xf0, 0xff, 0x00, 0x00, 0x21, 0x43, 0x65, 0x87, 0xf9],
     );
+
+    // Get the SUPI back from the SUCI
     let supi = Supi::from(suci.imsi().ok_or("a concealed MSIN")?);
     assert_eq!(supi.to_string(), "imsi-310410123456789");
 
-    // The 5G-GUTI that an AMF assigns: AMF region, set and pointer, and the
-    // 5G-TMSI. It is read back from its octets, and has a 5G-S-TMSI
+    // A 5G-GUTI: AMF region, AMF set, AMF pointer and 5G-TMSI
     let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
     let read = Guti5g::from_nas_octets(&guti.to_nas_octets())?;
     assert_eq!(read.s_tmsi().to_string(), "5g-s-tmsi-ff81deadbeef");
 
-    // A PLMN that is not one says which member is wrong, and why
+    // An error names the wrong part
     let error = Plmn::new("208", "9").unwrap_err();
     assert_eq!(error.to_string(), "`mnc` has 1 digit, and must have 2 or 3");
     Ok(())
 }
 ```
 
-`to_nas_octets()` gives the value of a NAS IE, as
-[oxirush-nas](https://github.com/linouxis9/oxirush-nas) carries it, and
-`to_ap_octets()` the PLMN identity of
-[oxirush-ngap](https://github.com/linouxis9/oxirush-ngap) and
-[oxirush-s1ap](https://github.com/linouxis9/oxirush-s1ap).
+`to_nas_octets()` returns the value of a NAS IE, for
+[oxirush-nas](https://github.com/linouxis9/oxirush-nas). `to_ap_octets()` returns
+the PLMN identity of [oxirush-ngap](https://github.com/linouxis9/oxirush-ngap)
+and [oxirush-s1ap](https://github.com/linouxis9/oxirush-s1ap).
 
-## Use IMEI, IMEISV and the identities of EPS
+## Use IMEI and EPS identities
 
 ```rust
 use oxirush_utils::identity::{GutiEps, Imei, Imeisv, Imsi, Plmn, Tai5gs, TaiEps};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The identity digits of an IMSI in a mobile identity, after its type of identity
+    // An IMSI in a mobile identity: 1 is the type of identity
     let imsi = Imsi::new("208930000000001")?;
     assert_eq!(imsi.to_nas_octets(1), [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10]);
 
-    // An IMEI as a mobile sends it, and with its check digit; the SVN of an IMEISV
+    // An IMEI as a mobile sends it, and with its check digit
     assert_eq!(Imei::with_spare_digit("49015420323751")?.to_string(), "490154203237510");
     assert_eq!(Imei::with_check_digit("49015420323751")?.to_string(), "490154203237518");
+
+    // The software version of an IMEISV
     assert_eq!(Imeisv::new("4901542032375101")?.svn().to_string(), "01");
 
-    // The GUTI of EPS: its MME group, MME code and M-TMSI; a tracking area of each system
+    // A GUTI of EPS: MME group, MME code and M-TMSI
     let plmn = Plmn::new("208", "93")?;
     let guti = GutiEps::new(plmn, 0x0002, 0x01, 0xc000_04f4);
     assert_eq!(guti.to_string(), "4g-guti-20893000201c00004f4");
+
+    // The tracking areas of 5GS and EPS
     assert_eq!(Tai5gs::new(plmn, 1)?.to_string(), "208-93-000001");
     assert_eq!(TaiEps::new(plmn, 1).to_string(), "208-93-0001");
     Ok(())
 }
 ```
 
-## Read a SUCI in the NAI format
+## Read a SUCI in NAI format
 
-A SUPI that is not an IMSI is a NAI, and so is its SUCI. A NAI follows the
-grammar of RFC 7542; with the `idna` feature, its realm must also be a name
-that IDNA takes as written.
+A subscriber without an IMSI has an NAI, such as `user17@example.com`. Its SUCI
+is an NAI too.
 
 ```rust
 use oxirush_utils::identity::{NaiSuci, nai};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The example of TS 23.003 clause 28.7.3: a network specific identifier in clear
+    // A SUCI with the null scheme, so the username is readable
     let suci: NaiSuci = "type1.rid678.schid0.useriduser17@example.com".parse()?;
     assert_eq!(format!("{:?}", suci.supi_type()), "NetworkSpecific");
     assert_eq!((suci.clear(), suci.realm()), (Some("user17"), "example.com"));
 
-    // In a 5GS mobile identity, after the SUPI format of a network specific identifier
+    // As NAS octets. The first octet holds the SUPI format
     assert_eq!(suci.to_nas_octets()?[0], 0x11);
 
-    // A realm has two labels at least
+    // A realm needs at least two labels
     assert_eq!(
         nai::check_realm("example").unwrap_err().to_string(),
         "`realm` is written as a domain name of two labels at least, of letters, digits and \
@@ -148,19 +169,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Read what other implementations send
+Enable the `idna` feature to check internationalized realms and usernames.
 
-`from_nas_octets` takes only the octets that the clause writes. The readers
-named `_tolerant` also take what other implementations are known to send,
-and say what departs from the clause.
-[The documentation](https://docs.rs/oxirush-utils/latest/oxirush_utils/identity/)
-lists each tolerance with its clause and its evidence.
+## Accept known errors of other implementations
+
+| Function | Use it |
+|----------|--------|
+| `from_nas_octets` | To reject everything that the specification does not allow |
+| `from_nas_octets_tolerant` | To read what real equipment sends. It returns the identity and the list of errors that it found |
 
 ```rust
 use oxirush_utils::identity::Imeisv;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // PacketRusher sends an IMEISV with 0000 where its end mark 1111 belongs
+    // PacketRusher sends an IMEISV that ends with 0 instead of 0xf
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let fault = "`imeisv` has the half octet 0x0 where its end mark is, and the end mark is 0xf";
     assert_eq!(Imeisv::from_nas_octets(5, &sent).unwrap_err().to_string(), fault);
@@ -172,15 +194,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Write a type as a tree
+## Convert a type to a tree
 
-With the `tree` feature, a message is a `tree::Value`: a JSON value in one
-form for every protocol, with octets in lower-case hexadecimal and numbers as
-JSON numbers. Names match regardless of case, spaces and hyphens.
-Members keep the order in which they are written, and `tree!` writes a tree
-as `serde_json::json!` does. A type that implements `Tree` gets `Serialize`
-and `Deserialize` through its tree with `impl_serde!`, so YAML and JSON carry
-the same form.
+A tree is a JSON value. Octets are lower-case hexadecimal, and members keep their
+order. Implement `Tree` for your type, then use `impl_serde!` to get `Serialize`
+and `Deserialize`.
 
 ```rust
 use oxirush_utils::{tree, tree::{Members, Reading, Refused, Tree, Value}};
@@ -212,35 +230,35 @@ impl Tree for Slice {
     }
 }
 
-// `Serialize` and `Deserialize`, through the tree
+// Implements `Serialize` and `Deserialize`
 oxirush_utils::impl_serde!(Slice);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let slice = Slice { sst: 1, sd: Some([0, 0, 0xff]) };
     assert_eq!(slice.to_tree().to_string(), r#"{"sst":1,"sd":"0000ff"}"#);
 
-    // A name is read however it is written, and octets in either case
+    // Names and hexadecimal digits may be upper or lower case
     let read: Slice = tree::from_value(&tree!({"SST": 2, "sd": "0000FF"}))?;
     assert_eq!(read, Slice { sst: 2, sd: Some([0, 0, 0xff]) });
 
-    // A refusal says where and why
+    // An error says where and why
     assert_eq!(
         tree::from_value::<Slice>(&tree!({"sst": 256})).unwrap_err().to_string(),
         "this is not a value of S-NSSAI: a number from 0 to 255 is expected, and 256 is written, \
          at sst",
     );
 
-    // Any serde format, through the tree
+    // Any serde format works
     assert_eq!(serde_norway::to_string(&slice)?, "sst: 1\nsd: 0000ff\n");
     assert_eq!(serde_json::from_str::<Slice>(r#"{"SST": 1, "sd": "0000ff"}"#)?, slice);
     Ok(())
 }
 ```
 
-## Select and edit by path
+## Select and edit values by path
 
-A path is a JSON pointer: the name of a member, the position of an entry, `*`
-for each of them, and `-` for the end of a list in an insertion.
+A path is a JSON pointer, such as `/slices/0/sst`. Use `*` for every entry of a
+list, and `-` to insert at the end of a list.
 
 ```rust
 use oxirush_utils::tree;
@@ -252,17 +270,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "t3512-value": null,
     });
 
-    // Select, by names however they are written; what is not there selects nothing
+    // Case, spaces and hyphens in a name do not matter
     assert_eq!(tree::select(&message, "/Requested NSSAI/*/sst")?, [&tree!(1), &tree!(2)]);
+
+    // An absent value selects nothing
     assert!(tree::select(&message, "/t3512-value/unit")?.is_empty());
 
-    // A name that the value does not have is an error
+    // An unknown name is an error
     assert_eq!(
         tree::select(&message, "/requested-nssai/0/sts").unwrap_err().to_string(),
         r#""sts" is not a member of this value: it has sst, at /requested-nssai/0/sts"#,
     );
 
-    // Each value with the path that selects it
+    // List every value with its path
     let paths: Vec<String> = (tree::paths(&message).into_iter())
         .map(|(path, value)| format!("{path} = {value}"))
         .collect();
@@ -276,7 +296,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ],
     );
 
-    // An edit is done whole, or not at all
+    // Edit. If an edit fails, the message is unchanged
     tree::set(&mut message, "/requested-nssai/0/sd", tree!("000001"))?;
     tree::insert(&mut message, "/requested-nssai/-", tree!({"sst": 3}))?;
     tree::remove(&mut message, "/requested-nssai/1")?;
@@ -285,18 +305,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Describe the bits of a value
+## Describe bit fields
 
-With the `fields` feature, `named_values!` writes a table of named values,
-and `bits!` writes the accessors of the fields of a value from where each
-field sits: its octet, its lowest bit and its width. A setter refuses a value
-that the bits of its field cannot hold.
+`named_values!` creates an enum from a table of values. `bits!` creates a getter
+and a setter for each field, from its octet, its lowest bit and its width. A
+setter returns an error if the value does not fit.
 
 ```rust
 use oxirush_utils::{bits, named_values};
 
 named_values! {
-    /// The 5GS registration type value (TS 24.501 Table 9.11.3.7.1)
+    /// The registration type (TS 24.501 table 9.11.3.7.1)
     pub enum RegistrationType "Table 9.11.3.7.1" bits 3 others as 1 {
         1 Initial "initial registration",
         2 Mobility "mobility registration updating",
@@ -305,25 +324,27 @@ named_values! {
     }
 }
 
-// `bits!` writes `FIELDS` with this macro, one value per field: here, its name
+// `bits!` calls this macro for each field to fill `FIELDS`. Here, it keeps the name
 struct Field(&'static str);
 macro_rules! field {
     ($field:ident, $name:literal, $($rest:tt)*) => { Field($name) };
 }
 
-/// The value of the 5GS registration type IE, one octet
+/// The 5GS registration type IE, one octet
 #[derive(Debug)]
 struct Registration(u8);
 
 bits! {
     over [Field, field]
     impl Registration (0) "9.11.3.7" octets 1 {
+        // Octet 0, from bit 4 (bit 1 is the lowest), 1 bit wide
         follow_on "Follow-on request bit": 0 4 1,
         kind "5GS registration type value": 0 1 3 as RegistrationType,
     }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Octet 0x09: the follow-on bit is set, and the type is 1
     let mut value = Registration(0x09);
     assert!(value.follow_on());
     assert_eq!(value.kind(), RegistrationType::Initial);
@@ -331,12 +352,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     value.set_follow_on(false).set_kind(RegistrationType::Periodic)?;
     assert_eq!(value.0, 0x03);
 
-    // 7 has no name, and the table reads it as an initial registration
+    // 7 has no name. A receiver reads it as an initial registration (`others as 1`)
     value.set_kind_raw(7);
     assert_eq!(value.kind(), RegistrationType::Other(7));
     assert_eq!(value.kind().effective(), RegistrationType::Initial);
 
-    // 8 does not fit in three bits
+    // 8 does not fit in 3 bits
     let refused = value.set_kind(RegistrationType::Other(8)).unwrap_err();
     assert_eq!(
         refused.to_string(),
@@ -349,77 +370,59 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`layout!` describes a value of whole fields, some present by its flags, and
-`Layout::differences` compares a layout with the figure of its clause. With
-the `tables` feature, `table!`, `ies!` and `messages!` write a protocol's
-messages and grouped IEs from the rows of their tables: their codecs, checks
-and trees. [oxirush-nas](https://github.com/linouxis9/oxirush-nas) and
-[oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) are written with
-them; [the documentation](https://docs.rs/oxirush-utils/latest/oxirush_utils/tables/)
-has what a protocol provides.
+## Write a TLV codec
+
+The `tables` feature has macros that write the messages of a protocol from
+their tables of IEs. [oxirush-nas](https://github.com/linouxis9/oxirush-nas) and
+[oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) use them. Start with
+[the module documentation](https://docs.rs/oxirush-utils/latest/oxirush_utils/tables/).
 
 ## Limits
 
-- It knows no protocol: the crates of each protocol describe their messages.
-- It conceals no SUCI and derives no key:
-  [oxirush-security](https://github.com/linouxis9/oxirush-security) does.
-- `Supi` checks that a NAI has a realm, and its length, but not its grammar:
-  `nai::check_realm` and `nai::check_username` check that.
-- An `identity` value is always valid per its clause; invalid octets stay raw
-  in the crate that read them.
-- It has no JSON parser of its own: serde_json's reads a tree. `tree` turns on
-  serde_json's `float_roundtrip`, so a number with a fraction is read as the
-  nearest f64.
+- No protocol is included. Each protocol has its own crate.
+- A SUCI is not concealed here. Use
+  [oxirush-security](https://github.com/linouxis9/oxirush-security).
+- `Supi` does not check the grammar of an NAI. Use `nai::check_realm` and
+  `nai::check_username`.
+- The `tree` feature enables `float_roundtrip` in `serde_json` for your whole
+  build.
 
 ## Performance
+
+Trees compared with `serde_json::Value`:
 
 | Operation | This crate | serde_json 1 |
 |---|---|---|
 | Read a tree of 925 octets | 5,046 ns | 1.2× slower |
-| Write it | 1,597 ns | 2.6× slower |
-| Select a value of it | 425 ns | 1.1× slower |
-| Read an object of 4096 members, 39,851 octets | 833 µs | 1.8× slower |
-| Put 4096 members into an object, one after the other | 25.5 ms | 19× faster |
+| Write the tree | 1,597 ns | 2.6× slower |
+| Select one value | 425 ns | 1.1× slower |
+| Read an object of 4096 members | 833 µs | 1.8× slower |
+| Insert 4096 members one by one | 25.5 ms | 19× faster |
 
-Medians of ten runs, the two in turns, on one core of an Intel Xeon
-E5-2680 v4 (a KVM guest, Linux 7.0, Rust 1.100.0), at 824b57f on
-2026-11-15. The serde_json cell says how much slower or faster serde_json
-is than this crate: "about the same" when the medians are within 10 % or
-the ten times overlap. An object keeps its members in order and is searched
-by name; `Map::push` adds 4096 members whose names are new in 330 µs.
-Reading a 5G-GUTI from a 5GS mobile identity takes 27 ns, and the SUCI of an
-IMSI 132 ns.
-[`benches/README.md`](benches/README.md) has every figure, the allocations,
-the method and the commands.
+Reading a 5G-GUTI takes 27 ns, and reading the SUCI of an IMSI 132 ns.
 
-## Tests and fuzzing
+Measured on one core of a Xeon E5-2680 v4 with Rust 1.100, at commit 824b57f.
+See [`benches/README.md`](benches/README.md) for all figures and the commands.
+
+## Tests
 
 ```sh
 cargo test --all-features
 ```
 
-Each example of this page checks what it gives with `assert_eq!`, and runs
-as a documentation test. The identities are tested against their clauses,
-against what Open5GS, free5GC and PacketRusher sent in lab runs, and against
-themselves: every value is read back from the octets it writes. The path
-tests of oxirush-nas and oxirush-ngap run here too, on trees written without
-a codec.
-
-[CONTRIBUTING.md](CONTRIBUTING.md) has the fuzz targets, the reader of 3GPP
-documents in `tools/`, and how to contribute. [SECURITY.md](SECURITY.md)
-says how to report a vulnerability.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the fuzz targets.
 
 ## The OxiRush family
 
-- [oxirush-utils](https://github.com/linouxis9/oxirush-utils): the 3GPP identities, the JSON tree with its paths, and the fields and tables that the codecs are laid out on.
-- [oxirush-aper](https://github.com/linouxis9/oxirush-aper): aligned PER, the runtime of the NGAP and S1AP codecs.
-- [oxirush-nas](https://github.com/linouxis9/oxirush-nas): the NAS messages of 5GS and EPS.
-- [oxirush-security](https://github.com/linouxis9/oxirush-security): NAS security, AKA and the derivation of keys.
+- [oxirush-utils](https://github.com/linouxis9/oxirush-utils): 3GPP identities and JSON trees.
+- [oxirush-aper](https://github.com/linouxis9/oxirush-aper): the aligned PER codec of NGAP and S1AP.
+- [oxirush-nas](https://github.com/linouxis9/oxirush-nas): the NAS messages of 5G and 4G.
+- [oxirush-security](https://github.com/linouxis9/oxirush-security): NAS security, AKA and key derivation.
 - [oxirush-ngap](https://github.com/linouxis9/oxirush-ngap): NGAP, between a gNB and an AMF.
 - [oxirush-s1ap](https://github.com/linouxis9/oxirush-s1ap): S1AP, between an eNB and an MME.
-- [oxirush-gtp-u](https://github.com/linouxis9/oxirush-gtp-u): GTP-U tunnels, with a user-plane test peer.
-- [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp): PFCP, between the control plane and the user plane.
-- [oxirush-sctp](https://github.com/linouxis9/oxirush-sctp): SCTP sockets, which carry NGAP and S1AP.
+- [oxirush-gtp-u](https://github.com/linouxis9/oxirush-gtp-u): GTP-U tunnels and a test UPF.
+- [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp): PFCP, between an SMF and a UPF.
+- [oxirush-sctp](https://github.com/linouxis9/oxirush-sctp): SCTP sockets for NGAP and S1AP.
 
 ## License
 

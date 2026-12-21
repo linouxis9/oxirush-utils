@@ -15,47 +15,43 @@
    limitations under the License.
 */
 
-//! The IE types of a protocol, as its table of IE types has them, which `ies!` writes.
+//! The list of IE types of a protocol.
 
 use super::{Protocol, Table};
 
-/// The form of an IE type in the table of IE types.
+/// The form of an IE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    /// A fixed set of fields of a fixed number of octets.
+    /// Fixed fields and a fixed size.
     Fixed,
-    /// A fixed set of fields of a variable number of octets.
+    /// Fixed fields and a variable size.
     Variable,
     /// Fields that a later release may add to.
     Extendable,
-    /// A grouped IE, whose content is IEs.
+    /// A grouped IE, which contains other IEs.
     Grouped,
 }
 
-/// An IE type as the table of IE types of its protocol has it, of the same fields with
-/// every feature.
+/// An IE type.
 #[derive(Debug)]
 pub struct IeTypeInfo<P: Protocol> {
-    /// The IE type.
+    /// The number of the type.
     pub ie_type: u16,
-    /// Its name.
+    /// The name.
     pub name: &'static str,
-    /// Its form.
+    /// The form.
     pub form: Form,
-    /// The number of fixed octets that the table gives it.
+    /// The number of fixed octets, if the specification gives it.
     pub fixed: Option<u16>,
-    /// The clause of its layout, or the table of its content.
+    /// The clause or table that defines the IE.
     pub clause: &'static str,
-    /// The members that the tree of a value may have, as an object: its flags and fields,
-    /// and, as the value may have them, `Spare`, `length` and `unknown octets`. A tree has
-    /// those of them that the value has, and a path that names another of them selects
-    /// nothing. None for a grouped IE, and for a value whose tree is its octets.
+    /// The members that the tree of a value can have.
+    ///
+    /// Empty for a grouped IE, and for a value whose tree is its octets.
     pub members: &'static [&'static str],
-    /// The member that the tree of a value is when it is written as a scalar: its one
-    /// field, `None` for a value of more, or of none.
+    /// The field that the tree shows directly, if the value has only one.
     pub scalar: Option<&'static str>,
-    /// The tables of its content, for a grouped IE: one, or one per place for an IE that
-    /// has different content in different places.
+    /// The tables of a grouped IE: one for each kind of parent.
     pub tables: &'static [&'static Table<P>],
 }
 
@@ -67,14 +63,14 @@ impl<P: Protocol> Clone for IeTypeInfo<P> {
 
 impl<P: Protocol> Copy for IeTypeInfo<P> {}
 
-/// What `ies!` writes of the trees of a protocol's IE types.
+/// The trees of the IE types. [`ies!`](crate::ies) implements it.
 #[cfg(feature = "tree")]
 pub trait RegistryTree: Protocol {
-    /// What the tree of a value of `ie_type` takes: none for a grouped IE.
+    /// Describes the trees of an IE type, or returns `None` for a grouped IE.
     fn takes_of(ie_type: u16) -> Option<&'static crate::tree::Takes>;
-    /// The tree of the value of `ie_type` that `octets` are, of the content of the table
-    /// `table` for a grouped IE, or of its first: `None` for octets that are no such
-    /// value, and for a table of another type.
+    /// Returns the tree of an encoded value, or `None` if it does not decode.
+    ///
+    /// `table` selects the content of a grouped IE.
     fn value_tree(
         ie_type: u16,
         table: Option<&'static Table<Self>>,
@@ -84,18 +80,21 @@ pub trait RegistryTree: Protocol {
 
 #[cfg(feature = "tree")]
 impl<P: RegistryTree> IeTypeInfo<P> {
-    /// What the tree of a value of the type takes, each of its members with what it takes:
-    /// `None` for a grouped IE, whose tree is its IEs by the rows of
+    /// Describes the trees of this IE type.
+    ///
+    /// Returns `None` for a grouped IE. Its tree follows its
     /// [`tables`](Self::tables).
     pub fn takes(&self) -> Option<&'static crate::tree::Takes> {
         P::takes_of(self.ie_type)
     }
 
-    /// The tree of a value of the type from its octets, those after the Length, as the
-    /// tree of a message has it: of a grouped IE, with the content of `table`, one of
-    /// [`tables`](Self::tables), or of the first of them where `table` is `None`. `None`
-    /// for octets that are no value of the type, which a message keeps as octets, and for
-    /// a table that is not one of the type.
+    /// Decodes a value and returns its tree.
+    ///
+    /// For a grouped IE, `table` is one of [`tables`](Self::tables), or `None`
+    /// for the first.
+    ///
+    /// Returns `None` if the octets do not decode, or if `table` belongs to
+    /// another IE.
     pub fn tree_of(
         &self,
         octets: &[u8],
@@ -105,12 +104,12 @@ impl<P: RegistryTree> IeTypeInfo<P> {
     }
 }
 
-/// A message type as the table of message types of its protocol has it.
+/// A message type.
 #[derive(Debug)]
 pub struct MessageTypeInfo<P: Protocol> {
-    /// The message type.
+    /// The number of the type.
     pub message_type: u8,
-    /// The interfaces that have it.
+    /// The interfaces that use the message.
     pub interfaces: P::Interfaces,
     /// The table of its IEs.
     pub table: &'static Table<P>,
@@ -125,7 +124,7 @@ impl<P: Protocol> Clone for MessageTypeInfo<P> {
 impl<P: Protocol> Copy for MessageTypeInfo<P> {}
 
 impl<P: Protocol> MessageTypeInfo<P> {
-    /// The name that the table of message types gives it.
+    /// Returns the name of the message.
     pub fn name(&self) -> &'static str {
         self.table.name
     }

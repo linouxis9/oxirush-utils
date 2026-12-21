@@ -15,13 +15,10 @@
    limitations under the License.
 */
 
-//! `Serialize` and `Deserialize` for a type through its tree, so that every format of
-//! serde carries the form that the tree has.
+//! Implements serde's traits through the tree of a type.
 //!
-//! [`serialize`] and [`deserialize`] are the two functions that an implementation
-//! calls, and [`impl_serde!`](crate::impl_serde) writes the two implementations for a
-//! type that is a [`Tree`]. A format that is read has to describe itself, as JSON and
-//! YAML do: the tree is read first, then the value from it.
+//! [`impl_serde!`](crate::impl_serde) does this for a type that implements
+//! [`Tree`]. Deserializing needs a self-describing format such as JSON or YAML.
 //!
 //! ```
 //! use oxirush_utils::{tree, tree::{Members, Reading, Refused, Tree, Value}};
@@ -58,7 +55,7 @@
 //! assert_eq!(text, r#"{"plmn":"208-93","tac":1}"#);
 //! assert_eq!(serde_json::from_str::<Tai>(&text).unwrap(), tai);
 //!
-//! // What the tree refuses, the format refuses with the same words
+//! // Errors of the tree become errors of the format
 //! let error = serde_json::from_str::<Tai>(r#"{"plmn":"208-93","tac":"1"}"#).unwrap_err();
 //! assert!(error.to_string().starts_with("this is not a value of TAI: a number from 0 to 16777215"));
 //! ```
@@ -67,38 +64,36 @@ use super::value::Value;
 use super::{Tree, from_value};
 use serde_core::de::Error as _;
 
-// The traits of serde, which `impl_serde!` names here: a crate that calls it need not
-// depend on serde itself.
+// Lets a crate use `impl_serde!` without its own dependency on serde.
 #[doc(hidden)]
 pub use serde_core::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Serialize `value` as its tree.
+/// Serializes a value as its tree.
 ///
 /// # Errors
 ///
-/// Those of the serializer.
+/// The serializer fails.
 pub fn serialize<T: Tree, S: Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
     value.to_tree().serialize(serializer)
 }
 
-/// Deserialize a value from its tree, which the format has to describe.
+/// Deserializes a value from its tree.
 ///
 /// # Errors
 ///
-/// Those of the deserializer, and why the tree is not a value of the type.
+/// The deserializer fails, or the tree does not have the form of the type.
 pub fn deserialize<'de, T: Tree, D: Deserializer<'de>>(deserializer: D) -> Result<T, D::Error> {
     let tree = Value::deserialize(deserializer)?;
     from_value(&tree).map_err(D::Error::custom)
 }
 
-/// `Serialize` and `Deserialize` for each of the types named, which are
-/// [`Tree`](crate::tree::Tree): through their tree, with
-/// [`serialize`](crate::tree::serde::serialize) and
-/// [`deserialize`](crate::tree::serde::deserialize).
+/// Implements `Serialize` and `Deserialize` for types that implement
+/// [`Tree`](crate::tree::Tree).
 ///
-/// A type is named by its name, with its lifetime after it, as `Name<'a>`, when it has
-/// one: the value that is deserialized is one of any lifetime. A type with generic
-/// parameters writes the two implementations itself, in three lines each.
+/// Write the lifetime of a type that has one, as in `impl_serde!(Name<'a>)`.
+/// Types with generic parameters are not supported: call
+/// [`serialize`](crate::tree::serde::serialize) and
+/// [`deserialize`](crate::tree::serde::deserialize) yourself.
 ///
 /// ```
 /// # use oxirush_utils::tree::{self, Members, Reading, Refused, Tree, Value};
@@ -117,7 +112,7 @@ pub fn deserialize<'de, T: Tree, D: Deserializer<'de>>(deserializer: D) -> Resul
 /// #         Ok(Self { seconds: seconds as u32 })
 /// #     }
 /// # }
-/// // A type of the tree, as the example of `Tree` writes one, in any format of serde
+/// // `Timer` implements `Tree`
 /// oxirush_utils::impl_serde!(Timer);
 ///
 /// let text = serde_json::to_string(&Timer { seconds: 3600 })?;
@@ -127,7 +122,6 @@ pub fn deserialize<'de, T: Tree, D: Deserializer<'de>>(deserializer: D) -> Resul
 /// ```
 #[macro_export]
 macro_rules! impl_serde {
-    // The two implementations for one type, with the lifetime that it has.
     (@one [$($life:lifetime)?] $name:ty) => {
         impl$(<$life>)? $crate::tree::serde::Serialize for $name {
             fn serialize<S: $crate::tree::serde::Serializer>(

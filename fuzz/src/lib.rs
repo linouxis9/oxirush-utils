@@ -15,22 +15,11 @@
    limitations under the License.
 */
 
-//! What the fuzz targets do with the octets that they are given: the programs of
-//! `fuzz_targets/` call these functions.
+//! The code of the fuzz targets.
 //!
-//! `identity` reads the octets, and the text that they are, as each identity. A value
-//! that is read writes back what it was read from, a tolerant reader reads what the
-//! canonical one reads and more, and what it reads is a value that the canonical one
-//! reads from its own octets.
-//!
-//! `paths` takes a path, a tree and a value out of the octets, and selects, lists and
-//! edits: each path that is listed selects its value, an edit that is refused leaves
-//! the tree as it was, and a value that is set is the one that is selected.
-//!
-//! `forms` holds the forms of a tree, the names and the segments of its paths to what
-//! they are written to be, and reads any JSON with each reader of `Reading`: what is
-//! read writes a tree that reads back as itself, and a refusal of a secret says nothing
-//! of it.
+//! - [`identity`] parses octets and text as each identity.
+//! - [`paths`] selects and edits values of any tree.
+//! - [`forms`] reads any JSON as plain values.
 
 use oxirush_utils::identity::{
     Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g, Supi,
@@ -39,7 +28,10 @@ use oxirush_utils::identity::{
 use oxirush_utils::tree::Value;
 use oxirush_utils::tree::{self, Family, Next, Place, Root, Step};
 
-/// Read `octets`, and the text that they are, as each identity.
+/// Parses the input as each identity.
+///
+/// A value must write the octets that it was read from. A tolerant reader must
+/// accept what the strict one accepts.
 pub fn identity(octets: &[u8]) {
     if let Ok(three) = <[u8; 3]>::try_from(octets) {
         if let Ok(plmn) = Plmn::from_nas_octets(three) {
@@ -54,7 +46,7 @@ pub fn identity(octets: &[u8]) {
     if let Ok(text) = tbcd::decode(octets) {
         assert_eq!(tbcd::encode(&text).unwrap(), octets);
     }
-    // Digits: the tolerant reader reads what the canonical one reads, and more.
+    // A tolerant reader accepts everything that the strict one accepts.
     let strict = digits::decode(octets);
     match digits::decode_tolerant(octets) {
         Ok(((kind, text), faults)) => {
@@ -81,7 +73,7 @@ pub fn identity(octets: &[u8]) {
             assert_eq!(imei.to_nas_octets(kind), octets);
         }
     }
-    // The temporary identities.
+    // Temporary identities.
     let strict = Guti5g::from_nas_octets(octets);
     match Guti5g::from_nas_octets_tolerant(octets) {
         Ok((guti, faults)) => {
@@ -105,10 +97,8 @@ pub fn identity(octets: &[u8]) {
         assert_eq!(guti.to_nas_octets(), octets);
         assert_eq!(guti.to_string().parse(), Ok(guti));
     }
-    // The SUCI of an IMSI, and its routing indicator. The value of a tolerant reading is
-    // canonical but for a scheme output of another length than its profile gives it,
-    // which it keeps for the home network: its octets are read again with that fault
-    // alone, and the text of the SUCI, which is read strictly, is refused.
+    // The tolerant reader keeps a scheme output of the wrong length, and
+    // reports it.
     let strict = ImsiSuci::from_nas_octets(octets);
     match ImsiSuci::from_nas_octets_tolerant(octets) {
         Ok((suci, faults)) => {
@@ -135,7 +125,7 @@ pub fn identity(octets: &[u8]) {
         }
         Err(_) => assert!(strict.is_err()),
     }
-    // The SUCI in the form of a NAI.
+    // A SUCI in NAI format.
     let strict = NaiSuci::from_nas_octets(octets);
     match NaiSuci::from_nas_octets_tolerant(octets) {
         Ok((suci, faults)) => {
@@ -162,7 +152,7 @@ pub fn identity(octets: &[u8]) {
     {
         assert_eq!(tai.to_nas_octets(), five);
     }
-    // Text: what is read prints as it was written, but for the case of its digits.
+    // Text prints as it was written, except for the case of hexadecimal digits.
     let Ok(text) = core::str::from_utf8(octets) else {
         return;
     };
@@ -195,7 +185,7 @@ pub fn identity(octets: &[u8]) {
         assert_eq!(suci.to_string(), text.to_ascii_lowercase());
         assert_eq!(ImsiSuci::from_nas_octets(&suci.to_nas_octets()), Ok(suci));
     }
-    // A SUCI in the form of a NAI writes its octets in lower case, and the rest as it came.
+    // Hexadecimal digits print in lower case.
     if let Ok(suci) = text.parse::<NaiSuci>() {
         assert_eq!(suci.to_string().parse().as_ref(), Ok(&suci));
         if !text.bytes().any(|c| c.is_ascii_uppercase()) {
@@ -214,8 +204,7 @@ pub fn identity(octets: &[u8]) {
     }
 }
 
-/// A family whose paths have a root, and in whose lists an entry is selected by its
-/// `id` too.
+/// A family with a root, whose list entries can be selected by `id`.
 struct ById;
 
 impl Family for ById {
@@ -245,7 +234,7 @@ impl Family for ById {
     }
 }
 
-/// Whether a member of `tree` is named `*`, at any depth: a path names no such member.
+/// Returns `true` if a member is named `*`. No path can select it.
 fn has_a_star(tree: &Value) -> bool {
     match tree {
         Value::Object(members) => members
@@ -256,8 +245,8 @@ fn has_a_star(tree: &Value) -> bool {
     }
 }
 
-/// Take a path, a tree and a value out of `octets`, which a zero octet separates, and
-/// select, list and edit.
+/// Selects, lists and edits values. A zero octet separates the path, the tree
+/// and the new value.
 pub fn paths(octets: &[u8]) {
     let mut parts = octets.splitn(3, |octet| *octet == 0);
     let (Some(path), Some(tree), value) = (parts.next(), parts.next(), parts.next()) else {
@@ -270,7 +259,7 @@ pub fn paths(octets: &[u8]) {
     let value = value.and_then(|value| serde_json::from_slice::<Value>(value).ok());
     let value = value.unwrap_or(Value::Bool(true));
 
-    // Each path that is listed selects its value, in a tree without a member `*`.
+    // Each listed path selects its value.
     let plain = !has_a_star(&tree);
     for (listed, held) in tree::paths(&tree) {
         if plain && listed.len() <= 4096 {
@@ -281,17 +270,17 @@ pub fn paths(octets: &[u8]) {
     for (listed, _) in tree::paths_in(&ById, &tree) {
         assert!(listed.starts_with("/t"), "{listed}");
     }
-    // Any path selects, or is refused: no more values than a path selects.
+    // A path may fail, but never selects more values than allowed.
     if let Ok(selected) = tree::select(&tree, &path) {
         assert!(selected.len() <= 65_536);
         assert!(selected.iter().all(|value| !value.is_null()));
     }
     let _ = tree::select_in(&ById, &tree, &path);
 
-    // An edit is done whole, or not at all.
+    // A failed edit leaves the tree unchanged.
     let mut edited = tree.clone();
     match tree::set(&mut edited, &path, value.clone()) {
-        // What was set is what is selected, where the value is one.
+        // The new value is the one selected.
         Ok(()) if !value.is_null() && plain => {
             let selected = tree::select(&edited, &path).unwrap();
             assert!(
@@ -323,8 +312,7 @@ pub fn paths(octets: &[u8]) {
     }
 }
 
-/// A type with a member of each reader of [`tree::Reading`], which the target `forms`
-/// reads from any JSON.
+/// A type with one member for each reader of [`tree::Reading`].
 #[derive(Debug, PartialEq)]
 struct Every {
     flag: bool,
@@ -341,7 +329,7 @@ struct Every {
     key: Option<Vec<u8>>,
 }
 
-/// A string of bits, as [`tree::Reading::bits`] reads one.
+/// A bit string.
 struct Bits(Vec<u8>, usize);
 
 impl tree::Tree for Bits {
@@ -449,19 +437,11 @@ impl tree::Tree for Every {
     }
 }
 
-/// The forms of a tree, the names and the segments of its paths, on the text that the
-/// octets start with, up to a zero octet, and its readers on the JSON after it.
+/// Checks hexadecimal, names, path segments and bit strings, then reads any
+/// JSON.
 ///
-/// Hexadecimal reads back what it writes, and reads what is two digits for each octet
-/// alone, which it writes back in lower case. A segment that [`tree::escape`] writes is
-/// one that [`tree::segments`] reads back, alone and among others, and a position is a
-/// number written plainly. [`tree::same_name`] is symmetric, and [`tree::named`] finds
-/// the name itself, then one written alike but for its case and its separators, then the
-/// first of the same name. Bits written by [`tree::bits`] read back.
-///
-/// A type with a member of each reader reads any JSON without a panic; a value that it
-/// reads writes a tree that reads back as itself, and whose own tree is that tree. A
-/// refusal of a secret member says nothing of what is written there.
+/// A value that is read must convert to a tree and back. An error in a secret
+/// must not show the secret.
 pub fn forms(octets: &[u8]) {
     let (text, json) = match octets.iter().position(|octet| *octet == 0) {
         Some(at) => (&octets[..at], &octets[at + 1..]),
@@ -513,7 +493,7 @@ pub fn forms(octets: &[u8]) {
                 "{name:?} {other:?}"
             );
         }
-        // The name itself wins, then one written alike but for its case and its
+        // An exact match wins, then one that differs only in case and
         // separators, then the first of the same name
         let separator = |c: u8| matches!(c, b'-' | b'_' | b' ');
         let alike = |a: &str, b: &str| {

@@ -15,15 +15,12 @@
    limitations under the License.
 */
 
-//! `tree!`: a tree written as JSON in the code, its members in the order written.
-
-/// A [`tree::Value`](crate::tree::Value) written as JSON, as `serde_json::json!` writes
-/// one, whose objects keep their members in the order in which they are written. A value
-/// in it is a literal or any expression that converts into a tree, which it takes as a
-/// call takes its argument: a variable that holds a tree moves into it, and is given by
-/// reference to stay where it is (`&name`); a name is a string literal or an expression,
-/// as a variable, that converts into a `Cow<'static, str>`: a `&'static str`, which is
-/// not copied, or a `String`.
+/// Creates a [`tree::Value`](crate::tree::Value) from JSON syntax, like
+/// `serde_json::json!`.
+///
+/// Members keep the order in which you write them. A value may be any
+/// expression that converts into a tree. A variable is moved, so pass `&name`
+/// to keep it.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -42,7 +39,7 @@ macro_rules! tree {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! __tree {
-    // ── The entries of a list: those done, then what is left ──
+    // The entries of a list: those done, then the rest.
     (@list [$($done:expr,)*]) => {
         $crate::tree::__vec![$($done,)*]
     };
@@ -74,7 +71,8 @@ macro_rules! __tree {
         $crate::__tree!(@list [$($done,)*] $($rest)*)
     };
 
-    // ── The members of an object: the name being read, what is left, and a copy ──
+    // The members of an object: the current name, the rest, and a copy of the
+    // rest.
     (@object $object:ident () () ()) => {};
     (@object $object:ident [$($name:tt)+] ($value:expr) , $($rest:tt)*) => {
         let _ = $object.insert(($($name)+).into(), $value);
@@ -108,12 +106,10 @@ macro_rules! __tree {
     (@object $object:ident () (($name:expr) : $($rest:tt)*) $copy:tt) => {
         $crate::__tree!(@object $object ($name) (: $($rest)*) (: $($rest)*));
     };
-    // Another token of the name.
     (@object $object:ident ($($name:tt)*) ($token:tt $($rest:tt)*) $copy:tt) => {
         $crate::__tree!(@object $object ($($name)* $token) ($($rest)*) ($($rest)*));
     };
 
-    // ── A value ──
     (null) => {
         $crate::tree::Value::Null
     };

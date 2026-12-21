@@ -15,7 +15,7 @@
    limitations under the License.
 */
 
-//! The types of identity of a mobile identity, by the number that each clause gives them.
+//! The type of identity field of the NAS mobile identities.
 
 use super::{Error, Fault};
 
@@ -33,12 +33,11 @@ macro_rules! type_of_identity {
         }
 
         impl $name {
-            /// The type of identity of the first octet of a mobile identity: its bits 3
-            /// to 1.
+            /// Reads the type from the first octet of a mobile identity.
             ///
             /// # Errors
             ///
-            /// The bits are no type of identity of the clause.
+            /// The type is reserved.
             pub fn of(first_octet: u8) -> Result<Self, Error> {
                 Self::try_from(first_octet & 0x07)
             }
@@ -47,7 +46,7 @@ macro_rules! type_of_identity {
         impl TryFrom<u8> for $name {
             type Error = Error;
 
-            /// The type of identity of its three bits, as a number.
+            /// Converts the 3 bits of the field.
             fn try_from(bits: u8) -> Result<Self, Error> {
                 match bits {
                     $($bits => Ok(Self::$variant),)*
@@ -69,8 +68,8 @@ macro_rules! type_of_identity {
 }
 
 type_of_identity! {
-    /// The type of identity of a 5GS mobile identity (3GPP TS 24.501 clause 9.11.3.4,
-    /// table 9.11.3.4.1).
+    /// The type of identity in a 5GS mobile identity (TS 24.501 clause
+    /// 9.11.3.4).
     ///
     /// ```
     /// use oxirush_utils::identity::MobileIdentityType5gs;
@@ -101,8 +100,8 @@ type_of_identity! {
 }
 
 type_of_identity! {
-    /// The type of identity of an EPS mobile identity (3GPP TS 24.301 clause 9.9.3.12,
-    /// table 9.9.3.12.1). The other values are reserved.
+    /// The type of identity in an EPS mobile identity (TS 24.301 clause
+    /// 9.9.3.12).
     ///
     /// ```
     /// use oxirush_utils::identity::MobileIdentityTypeEps;
@@ -123,9 +122,10 @@ type_of_identity! {
 }
 
 type_of_identity! {
-    /// The type of identity of a mobile identity of 3GPP TS 24.008 (clause 10.5.1.4,
-    /// table 10.5.4), which the identity request of EPS asks for by the same numbers.
-    /// The other values are reserved.
+    /// The type of identity in the mobile identity of TS 24.008 clause
+    /// 10.5.1.4.
+    ///
+    /// The EPS IDENTITY REQUEST uses these numbers too.
     ///
     /// ```
     /// use oxirush_utils::identity::IdentityType;

@@ -14,7 +14,7 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 */
-//! Octets that are borrowed from what was decoded, or owned.
+//! Octet strings that are borrowed or owned.
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
@@ -24,21 +24,22 @@ use core::borrow::Borrow;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-/// How many owned octets are kept in place, without an allocation.
+// Owned octets up to this length need no allocation.
 const INLINE: usize = 22;
 
-/// The octets of a value: borrowed from the octets that they were decoded from, or
-/// owned: in place up to 22 octets, and on the heap above.
+/// An octet string that is borrowed or owned.
 ///
-/// A decoder borrows: the APN of a message is a slice of the message, and reading it
-/// allocates nothing. A value that is built owns its octets, or borrows them from the
-/// caller. [`into_owned`](Self::into_owned) makes a value that borrows nothing, which
-/// is kept after the octets that it was decoded from are gone.
+/// Decoding borrows from the buffer, so reading a message copies nothing. Call
+/// [`into_owned`](Self::into_owned) to keep the octets longer than the buffer.
+///
+/// Owned octets are stored inline up to 22 octets, and on the heap above that.
+///
+/// `Octets` dereferences to `[u8]`.
 ///
 /// ```
 /// use oxirush_utils::fields::Octets;
 ///
-/// // Borrowed, and owned
+/// // Borrow or own
 /// let received = [0x08, 0x69, 0x6e];
 /// let borrowed = Octets::from(&received[..]);
 /// let owned = Octets::from(vec![0x08, 0x69, 0x6e]);
@@ -49,7 +50,7 @@ const INLINE: usize = 22;
 /// assert_eq!(borrowed[0], 0x08);
 /// assert_eq!(borrowed, [0x08, 0x69, 0x6e]);
 ///
-/// // Kept after `received` is gone
+/// // Keep a copy after `received` is gone
 /// let kept: Octets<'static> = borrowed.into_owned();
 /// assert_eq!(format!("{kept:?}"), "08696e");
 /// ```
@@ -58,26 +59,25 @@ pub struct Octets<'a>(Repr<'a>);
 enum Repr<'a> {
     Borrowed(&'a [u8]),
     Inline {
+        // The octets in use.
         length: u8,
         octets: [u8; INLINE],
     },
-    /// The first `octets.len() - spare` of `octets`: the others are room for what is
-    /// added, and none while nothing is.
     Heap {
+        // Unused octets at the end.
         spare: u32,
         octets: Box<[u8]>,
     },
 }
 
-/// Octets on the heap, at their exact length.
 fn heap(octets: Box<[u8]>) -> Octets<'static> {
     Octets(Repr::Heap { spare: 0, octets })
 }
 
-/// [`Octets`] that borrow nothing, to keep in a struct.
+/// [`Octets`] that borrow nothing, for a struct that keeps them.
 pub type OwnedOctets = Octets<'static>;
 
-/// Owned octets are copied without the room that is kept for more.
+// The copy has no spare capacity.
 impl Clone for Octets<'_> {
     #[inline]
     fn clone(&self) -> Self {
@@ -96,18 +96,18 @@ impl Default for Octets<'_> {
 }
 
 impl<'a> Octets<'a> {
-    /// No octet, owned: it borrows nothing, and is the default.
+    /// An empty octet string. It is owned.
     pub const EMPTY: Self = Self(Repr::Inline {
         length: 0,
         octets: [0; INLINE],
     });
 
-    /// Octets that are borrowed.
+    /// Borrows a slice.
     pub const fn borrowed(octets: &'a [u8]) -> Self {
         Self(Repr::Borrowed(octets))
     }
 
-    /// Octets that are owned.
+    /// Takes ownership of a vector.
     pub fn owned(octets: Vec<u8>) -> Octets<'static> {
         if octets.len() <= INLINE {
             return copied(&octets);
@@ -115,7 +115,7 @@ impl<'a> Octets<'a> {
         heap(octets.into_boxed_slice())
     }
 
-    /// The octets.
+    /// Returns the octets as a slice.
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         match &self.0 {
@@ -125,14 +125,14 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// Whether the octets are borrowed: false for owned octets, the empty default
-    /// included.
+    /// Returns `true` if the octets are borrowed.
     pub fn is_borrowed(&self) -> bool {
         matches!(self.0, Repr::Borrowed(_))
     }
 
-    /// The octets for as long as what they are borrowed from, when they are borrowed:
-    /// the slice outlives this value.
+    /// Returns the borrowed slice, or `None` if the octets are owned.
+    ///
+    /// The slice can outlive this value.
     pub fn as_borrowed(&self) -> Option<&'a [u8]> {
         match self.0 {
             Repr::Borrowed(octets) => Some(octets),
@@ -140,9 +140,9 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// The same octets, owned and kept as long as they are needed: `Octets<'static>`
-    /// is the type to write in a struct. They are copied when they were borrowed, in
-    /// place up to 22 octets.
+    /// Returns an owned copy, for a struct that keeps it.
+    ///
+    /// Octets that are already owned are moved, not copied.
     #[doc(alias("to_owned", "owned", "keep"))]
     pub fn into_owned(self) -> Octets<'static> {
         match self.0 {
@@ -152,7 +152,9 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// The octets as a vector: they are copied unless they are on the heap.
+    /// Converts the octets into a vector.
+    ///
+    /// This allocates unless the octets are on the heap already.
     pub fn into_vec(self) -> Vec<u8> {
         match self.0 {
             Repr::Heap { spare, octets } => {
@@ -164,8 +166,7 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// The octets, to change them in place: they are copied first when they were
-    /// borrowed.
+    /// Returns the octets as a mutable slice. Borrowed octets are copied first.
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         if let Repr::Borrowed(octets) = self.0 {
             *self = copied(octets);
@@ -180,9 +181,8 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// Make the value `length` octets long, which is no less than it is, and give the
-    /// octets that are added, for the caller to write. Octets on the heap that are too
-    /// many for their room get twice their room, as those of a vector.
+    // Grows to `length` octets and returns the new ones. The capacity at least
+    // doubles.
     fn lengthen(&mut self, length: usize) -> &mut [u8] {
         let current = self.len();
         let in_place = match &self.0 {
@@ -223,19 +223,17 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// Add an octet at the end. Borrowed octets are copied first, as for each method
-    /// that writes.
+    /// Appends an octet. Borrowed octets are copied first.
     pub fn push(&mut self, octet: u8) {
         self.lengthen(self.len() + 1).fill(octet);
     }
 
-    /// Add octets at the end.
+    /// Appends a slice. Borrowed octets are copied first.
     pub fn extend_from_slice(&mut self, more: &[u8]) {
         self.lengthen(self.len() + more.len()).copy_from_slice(more);
     }
 
-    /// Make the value `length` octets long: octets beyond are taken off, as
-    /// [`truncate`](Self::truncate) does, and `octet` fills what is missing.
+    /// Changes the length. New octets are set to `octet`.
     pub fn resize(&mut self, length: usize, octet: u8) {
         match length < self.len() {
             true => self.truncate(length),
@@ -243,8 +241,8 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// Keep the first `length` octets: a value that is shorter is left as it is. A
-    /// borrowed value stays borrowed.
+    /// Shortens the octets to `length`. Does nothing if they are shorter
+    /// already.
     pub fn truncate(&mut self, length: usize) {
         if self.len() <= length {
             return;
@@ -259,23 +257,20 @@ impl<'a> Octets<'a> {
         }
     }
 
-    /// Take every octet off: the value is the empty default.
+    /// Removes all octets.
     pub fn clear(&mut self) {
         *self = Self::EMPTY;
     }
 }
 
-/// How a decode makes the octets of the values that it reads, from the octets `'i` that
-/// it reads, for values of `'o`: [`Borrowing`] borrows them, and [`Copying`] copies each
-/// as it reads it, in place up to 22 octets, for a value that borrows nothing. A decode
-/// is one function, generic over this choice: a value decoded by `Copying` is the value
-/// that `Borrowing` gives, made owned, without the value that borrows.
+/// Chooses whether decoding borrows octets ([`Borrowing`]) or copies them
+/// ([`Copying`]).
 pub trait MakeOctets<'i, 'o> {
-    /// The octets of a value, which the decode reads in `octets`.
+    /// Creates the octets of a value from the buffer.
     fn octets(octets: &'i [u8]) -> Octets<'o>;
 }
 
-/// A decode that borrows the octets of its values from the octets that it reads.
+/// Decoded values borrow the buffer.
 #[derive(Debug, Clone, Copy)]
 pub enum Borrowing {}
 
@@ -286,8 +281,7 @@ impl<'a> MakeOctets<'a, 'a> for Borrowing {
     }
 }
 
-/// A decode that copies the octets of its values as it reads them: its values borrow
-/// nothing.
+/// Decoded values own their octets.
 #[derive(Debug, Clone, Copy)]
 pub enum Copying {}
 
@@ -304,9 +298,8 @@ fn copied(slice: &[u8]) -> Octets<'static> {
     if length > INLINE {
         return heap(slice.into());
     }
-    // A few octets are copied as one or two groups of a constant length, which
-    // overlap: a copy of a length that is not known when this is compiled is a call,
-    // which costs more than the octets.
+    // Two overlapping copies of a constant length are faster than a call to
+    // `memcpy`.
     let mut octets = [0; INLINE];
     if length >= 16 {
         octets[..16].copy_from_slice(&slice[..16]);
@@ -338,7 +331,7 @@ impl Deref for Octets<'_> {
     }
 }
 
-/// Writing through it copies borrowed octets first.
+/// Borrowed octets are copied first.
 impl DerefMut for Octets<'_> {
     #[inline]
     fn deref_mut(&mut self) -> &mut [u8] {
@@ -367,7 +360,7 @@ impl<'s> IntoIterator for &'s Octets<'_> {
     }
 }
 
-/// Owned octets, in place up to 22.
+/// Collects owned octets.
 impl FromIterator<u8> for Octets<'_> {
     fn from_iter<I: IntoIterator<Item = u8>>(octets: I) -> Self {
         let mut octets = octets.into_iter();
@@ -524,7 +517,8 @@ impl PartialEq<Octets<'_>> for Vec<u8> {
     }
 }
 
-/// An absent octet reads 0, and writing one past the end adds octets of 0 up to it.
+/// Reading past the end returns 0. Writing past the end grows the value with
+/// zeros.
 impl super::Storage for Octets<'_> {
     #[inline]
     fn octet(&self, at: usize) -> u8 {
@@ -549,15 +543,13 @@ impl super::IntoOwned for Octets<'_> {
     }
 }
 
-/// The octets in hexadecimal, in lower case, and `[]` for none.
+/// Writes hexadecimal digits, or `[]` if there are no octets.
 impl fmt::Debug for Octets<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         hexadecimal(self, formatter)
     }
 }
 
-/// `octets` in hexadecimal, in lower case, and `[]` when there is none, so that a
-/// struct never shows a field without a value.
 fn hexadecimal(octets: &[u8], formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     if octets.is_empty() {
         return formatter.write_str("[]");
@@ -565,9 +557,11 @@ fn hexadecimal(octets: &[u8], formatter: &mut fmt::Formatter<'_>) -> fmt::Result
     (octets.iter()).try_for_each(|octet| write!(formatter, "{octet:02x}"))
 }
 
-/// The octets after the fields of a value, which a later release adds and a receiver
-/// ignores: none in almost every value, so that they take the size of a pointer in the
-/// value and nothing of the heap until there are some.
+/// Octets that follow the last known field of a value.
+///
+/// A newer release of a protocol may add fields to a value. Decoding keeps them
+/// here, so that encoding writes them back. Almost every value has none, which
+/// takes one pointer of memory and no allocation.
 ///
 /// ```
 /// use oxirush_utils::fields::Extra;
@@ -583,9 +577,6 @@ fn hexadecimal(octets: &[u8], formatter: &mut fmt::Formatter<'_>) -> fmt::Result
 /// ```
 // The box keeps the value one pointer wide, where a `Vec` takes three.
 #[allow(clippy::box_collection)]
-///
-/// Two `Extra` compare and hash by their octets: one that holds an empty vector, after
-/// [`to_mut`](Self::to_mut), equals the default.
 #[derive(Clone, Default)]
 pub struct Extra(Option<Box<Vec<u8>>>);
 
@@ -616,16 +607,16 @@ impl core::hash::Hash for Extra {
 }
 
 impl Extra {
-    /// No octet.
+    /// No octets.
     pub const EMPTY: Self = Self(None);
 
-    /// The octets.
+    /// Returns the octets as a slice.
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         self.0.as_deref().map_or(&[], Vec::as_slice)
     }
 
-    /// The octets, to change them.
+    /// Returns the octets as a mutable vector.
     pub fn to_mut(&mut self) -> &mut Vec<u8> {
         self.0.get_or_insert_with(Default::default)
     }
@@ -647,7 +638,7 @@ impl AsRef<[u8]> for Extra {
     }
 }
 
-/// No octet is held as none: an `Extra` of no octet allocates nothing.
+/// An empty vector is dropped.
 impl From<Vec<u8>> for Extra {
     #[inline]
     fn from(octets: Vec<u8>) -> Self {
@@ -700,15 +691,14 @@ impl<const N: usize> PartialEq<[u8; N]> for Extra {
 
 crate::owned_as_itself!(Extra);
 
-/// The octets in hexadecimal, in lower case, and `[]` for none.
+/// Writes hexadecimal digits, or `[]` if there are no octets.
 impl fmt::Debug for Extra {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         hexadecimal(self, formatter)
     }
 }
 
-/// The bits of an octet of two values of disjoint bits, each in its place: those of the
-/// fields of a header, of a value and its spare bits, of a type and a length.
+/// Combines two values that use different bits of an octet.
 #[inline]
 pub const fn together(high: u8, low: u8) -> u8 {
     high | low
@@ -780,7 +770,6 @@ mod tests {
 
     #[test]
     fn the_inline_form_takes_24_octets() {
-        // What a `Cow` takes on a target of 64 bits; on one of 32, a `Cow` takes 12
         assert_eq!(core::mem::size_of::<Octets<'_>>(), 24);
         if cfg!(target_pointer_width = "64") {
             assert_eq!(core::mem::size_of::<Cow<'_, [u8]>>(), 24);
@@ -830,13 +819,11 @@ mod tests {
         assert_eq!(format!("{octets:?} {:?}", Extra::default()), "[] []");
         assert_eq!(received, [1, 2, 3]);
 
-        // Truncated, a borrowed value stays borrowed
         let mut borrowed = Octets::from(&received);
         borrowed.truncate(2);
         assert!(borrowed.is_borrowed());
         assert_eq!(borrowed, [1, 2]);
 
-        // Collected, as many octets as a slice
         for length in [0, 1, 7, 22, 23, 300] {
             let collected: Octets<'_> = (0..length).map(|octet| octet as u8).collect();
             assert_eq!(collected.len(), length);
@@ -862,23 +849,19 @@ mod tests {
             octets.push(at as u8);
             moves += usize::from(at >= INLINE && octets.as_ptr() != before);
         }
-        // 22 octets doubled up to 64,000, where a `Vec` moves as often
         assert!(moves <= 12, "{moves}");
         let expected: Vec<u8> = (0..64_000usize).map(|at| at as u8).collect();
         assert_eq!(octets, expected);
-        // A copy and a vector have the octets alone
         assert!(matches!(octets.clone().0, Repr::Heap { spare: 0, .. }));
         assert_eq!(octets.clone(), octets);
         assert_eq!(octets.clone().into_owned().into_vec(), expected);
         assert_eq!(octets.as_mut_slice().len(), 64_000);
         octets.truncate(30);
         assert_eq!(octets, expected[..30]);
-        // The room holds nothing that was there before
         octets.extend_from_slice(&[1; 40]);
         octets.resize(80, 9);
         assert_eq!(octets[30..70], [1; 40]);
         assert_eq!(octets[70..], [9; 10]);
-        // Fewer octets on the heap stay where they are
         let before = octets.as_ptr();
         octets.truncate(23);
         assert_eq!(octets.as_ptr(), before);

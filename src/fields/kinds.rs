@@ -1,4 +1,4 @@
-//! The kinds of fields.
+//! The types that a field of a value can have.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -9,53 +9,54 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 use super::text_from_tree;
 use super::{Borrowing, Deviate, FieldError, Finding, MakeOctets, Octets, Path, together};
 
-/// A field of a layout: its octets, read in network order.
+/// A type that a field of a value can have.
+///
+/// Numbers are in network byte order.
 pub trait Field<'a>: Sized {
-    /// How many octets it has, when they are fixed.
+    /// The size in octets, if it is fixed.
     const OCTETS: Option<usize> = None;
-    /// The cells narrower than an octet that it lays out, which the test `spec` compares
-    /// with the figure: none for a field of whole octets.
+    /// The parts that are smaller than an octet, for a test of the layout.
     const CELLS: &'static [NarrowCell] = &[];
-    /// Read the field, and step over it, with the octets that it holds made by `M`:
-    /// borrowed from `octets`, or copied.
+    /// Reads the field and advances `octets`.
+    ///
+    /// `M` chooses whether the field borrows the buffer or copies from it.
+    /// Returns `None` if there are not enough octets.
     fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self>;
-    /// Read the field, which borrows its octets, and step over it.
+    /// Reads the field, borrowing its octets, and advances `octets`.
     #[inline]
     fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Self::read_with::<Borrowing>(octets)
     }
-    /// Write the field, which fits its bits: [`put`] refuses one that does not.
+    /// Writes the field, even if it does not [fit](Self::fits). [`put`] checks
+    /// first.
     fn write(&self, out: &mut Vec<u8>);
-    /// Its length.
+    /// Returns the number of octets that `write` adds.
     fn size(&self) -> usize;
-    /// What it breaks of the clause of its layout: a value that its table does not name.
+    /// Adds the problems of the field to `found`.
     #[inline]
     fn check<D: Deviate>(&self, _path: &Path<'_>, _clause: &'static str, _found: &mut Vec<D>) {}
-    /// Whether its length, its number or its type fit the bits that say them: [`put`],
-    /// which writes each field of a value, refuses one that does not, and `check()`
-    /// reports it.
+    /// Returns `true` if the value can be encoded.
+    ///
+    /// For example, the octets after a one-octet length must not exceed 255.
     #[inline]
     fn fits(&self) -> bool {
         true
     }
-    /// Whether it reads the octets up to the end of the IE, which then has no unknown
-    /// octets after it.
+    /// Whether the field takes all the octets up to the end of the IE.
     const TO_THE_END: bool = false;
 }
 
-/// The tree of a field: what a value writes in its tree for it, and reads from it.
+/// A field that has a tree.
 #[cfg(feature = "tree")]
 pub trait FieldTree<'a>: Field<'a> {
-    /// Its tree.
+    /// Returns the tree of the field.
     fn to_tree(&self) -> crate::tree::Value;
-    /// Put its tree in the tree of its value, as the member `name`: a spare field only
-    /// where it is set.
+    /// Adds the field to the tree of its value.
     #[inline]
     fn put_member(&self, members: &mut crate::tree::Members, name: &'static str) {
         members.put(name, self.to_tree());
     }
-    /// Read it from the member `name` of the tree of its value: a spare field is 0 where
-    /// the tree leaves it out.
+    /// Reads the field from the tree of its value.
     #[inline]
     fn read_member(
         read: &crate::tree::Read<'_>,
@@ -64,33 +65,32 @@ pub trait FieldTree<'a>: Field<'a> {
     ) -> Result<Self, crate::tree::Refused> {
         reading.member(read, name, Self::from_tree)
     }
-    /// Read it from its tree.
+    /// Reads the field from its own tree.
     fn from_tree(
         value: &crate::tree::Value,
         reading: &mut crate::tree::Reading,
     ) -> Result<Self, crate::tree::Refused>;
-    /// What its tree takes, which a path below it is judged by where a value lacks it, and
-    /// in either form of a tree of two.
+    /// Describes the trees that the field accepts.
     const TAKES: &'static crate::tree::Takes;
 }
 
-/// The names of the fields of a value read by hand, `FIELDS`, and the members of its tree,
-/// `MEMBERS`: its fields and its unknown octets.
+/// Creates the constants `FIELDS` and `MEMBERS` from the names of the fields.
+///
+/// Use it for a value that you do not write with [`layout!`](crate::layout).
 #[macro_export]
 macro_rules! field_names {
     ($($name:literal),* $(,)?) => {
-        /// The names of its fields.
         pub(crate) const FIELDS: &'static [&'static str] = &[$($name),*];
-        /// The members that its tree may have: its fields and its unknown octets.
         pub(crate) const MEMBERS: &'static [&'static str] = &[$($name,)* $crate::fields::UNKNOWN_OCTETS];
     };
 }
 
-/// The rule of the fields at the end of a value that are read where octets remain after
-/// those before it, as the fields that a later release adds: a field is there
-/// where a later one, or unknown octets (`extra`), are, which would read as it. Of
-/// `fields`, each by its name and whether the value has it, the first that is missing so;
-/// `None` for none.
+/// Finds a missing optional field at the end of a value.
+///
+/// `fields` has the name of each field and whether it is present. Trailing
+/// fields are only optional from the right, so a field must be present if a
+/// later one is, or if `extra` is not empty. Returns the first field that
+/// breaks this.
 #[inline]
 pub fn trailing(fields: &[(&'static str, bool)], extra: &[u8]) -> Option<&'static str> {
     let last = fields.iter().rposition(|(_, there)| *there);
@@ -102,9 +102,11 @@ pub fn trailing(fields: &[(&'static str, bool)], extra: &[u8]) -> Option<&'stati
     missing.map(|(name, _)| *name)
 }
 
-/// Write `field`, named `name`, of a value of the IE `ie`: refused where its length, its
-/// number or its type do not fit the bits that say them ([`Field::fits`]). Each value
-/// writes each of its fields so.
+/// Writes a field of an IE.
+///
+/// # Errors
+///
+/// The field does not [fit](Field::fits).
 #[inline]
 pub fn put<'a, F: Field<'a>>(
     field: &F,
@@ -119,41 +121,39 @@ pub fn put<'a, F: Field<'a>>(
     Ok(())
 }
 
-/// How a value is laid out, as the crate reads it: what the test `spec` compares with the
-/// figure of its clause.
+/// The layout of a value, for a test that compares it with the specification.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct Layout {
-    /// The fields before its flags, in order.
+    /// The fields before the flags.
     pub head: &'static [Member],
-    /// Its flags, and the fields of its octets of bits.
+    /// The flags and other bit fields.
     pub bits: &'static [Bits],
-    /// The fields after them, in order.
+    /// The fields after the flags.
     pub fields: &'static [Member],
-    /// The names of the fields that it reads from octets, or `None` where they do not
-    /// decode: the conditions of its fields as its reader takes them.
+    /// Returns the fields present in some octets, or `None` if they do not
+    /// decode.
     pub read: fn(&[u8]) -> Option<Vec<&'static str>>,
 }
 
-/// A cell of bits of a figure as a test reads it from the document: its octet, from 0 for
-/// the first octet of the value, its name, its lowest bit, from 1, and how many bits it has.
+/// A bit field as the specification draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FigureCell {
-    /// Its octet, from 0 for the first octet of the value.
+    /// The octet, from 0.
     pub octet: usize,
-    /// Its name in the figure.
+    /// The name.
     pub name: String,
-    /// Its lowest bit, from 1.
+    /// The lowest bit, from 1.
     pub bit: u8,
-    /// How many bits it has.
+    /// The width in bits.
     pub width: u8,
 }
 
 impl Layout {
-    /// How its bits differ from the cells of bits of its figure, each in words: a cell of
-    /// the figure that it lays out elsewhere or not at all, and one of its fields of bits
-    /// that the figure does not have there. None for a layout that has each cell where its
-    /// figure has it. A name compares in any case and with any punctuation.
+    /// Compares the bit fields with those of the specification.
+    ///
+    /// Returns one message for each difference. Names are compared without case
+    /// and punctuation.
     pub fn differences(&self, figure: &[FigureCell]) -> Vec<String> {
         let same = |a: &str, b: &str| {
             let letters = |name: &str| {
@@ -205,54 +205,53 @@ impl Layout {
     }
 }
 
-/// A field of bits: where it is.
+/// A bit field of a layout.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bits {
-    /// Its name in the figure.
+    /// The name in the specification.
     pub name: &'static str,
-    /// Its name in the crate, which the conditions of the fields after it say.
+    /// The name in the code.
     pub ident: &'static str,
-    /// Its octet, from 0 for the first octet of the value.
+    /// The octet, from 0.
     pub octet: usize,
-    /// Its lowest bit, from 1.
+    /// The lowest bit, from 1.
     pub bit: u8,
-    /// How many bits it has.
+    /// The width in bits.
     pub width: u8,
 }
 
-/// A field of octets: its octets when they are fixed, its cells narrower than an octet,
-/// and when it is there.
+/// A field of whole octets of a layout.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Member {
-    /// Its name in the figure.
+    /// The name in the specification.
     pub name: &'static str,
-    /// How many octets it has, when they are fixed.
+    /// The size in octets, if it is fixed.
     pub octets: Option<usize>,
-    /// The cells narrower than an octet that it lays out.
+    /// The parts that are smaller than an octet.
     pub cells: &'static [NarrowCell],
-    /// When it is there, as the crate writes it of the flags: `true` for always.
+    /// The condition for the field to be present, or `true`.
     pub condition: &'static str,
 }
 
-/// A cell of a figure narrower than an octet that a field lays out: a value of the low
-/// bits of its octet, whose others are spare, or a part of a field of its own layout.
+/// A part of a field that is smaller than an octet.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NarrowCell {
-    /// Its name in the figure: `None` for the field itself.
+    /// The name, or `None` if it is the field itself.
     pub name: Option<&'static str>,
-    /// Its octet, from 0 for the first of the field.
+    /// The octet within the field, from 0.
     pub octet: usize,
-    /// Its lowest bit, from 1.
+    /// The lowest bit, from 1.
     pub bit: u8,
-    /// How many bits it has.
+    /// The width in bits.
     pub width: u8,
 }
 
-/// A rule of a clause on which flags of a value go together, which `broken` breaks:
-/// `rule` says how, in words.
+/// Adds a finding if `broken` is `true`.
+///
+/// `rule` describes the rule in words.
 #[inline]
 pub fn flag_rule<D: Deviate>(
     broken: bool,
@@ -266,7 +265,7 @@ pub fn flag_rule<D: Deviate>(
     }
 }
 
-/// The octets of a field whose octets are fixed, or 0.
+/// Returns the fixed size, or 0 if the size varies.
 #[inline]
 pub const fn octets_of(octets: Option<usize>) -> usize {
     match octets {
@@ -320,7 +319,7 @@ macro_rules! number_field {
 }
 number_field!(u8, u16, u32, u64);
 
-/// The signed numbers of a layout, in two's complement.
+// Two's complement.
 macro_rules! signed_field {
     ($($t:ty),*) => {$(
         impl<'a> Field<'a> for $t {
@@ -360,43 +359,45 @@ macro_rules! signed_field {
 }
 signed_field!(i32, i64);
 
-/// An enumeration of the tables of values, as a [`Narrow`] field reads it.
+/// A table of values that is smaller than an octet.
+///
+/// [`named_values!`](crate::named_values) implements it.
 pub trait Narrowable: Copy + for<'x> Field<'x> {
-    /// The width of its field, in bits.
+    /// The width in bits.
     const BITS: u32;
-    /// The value of a number.
+    /// Returns the value for a number.
     fn from_value(value: u8) -> Self;
-    /// The number.
+    /// Returns the number.
     fn value(self) -> u8;
 }
 
-/// The tree of a value of a few bits in a [`Narrow`] field.
+/// A [`Narrowable`] value that has a tree.
 #[cfg(feature = "tree")]
 pub trait NarrowTree: Narrowable + for<'x> FieldTree<'x> {
-    /// What its tree takes in a [`Narrow`] field: a value of its bits.
+    /// Describes the trees that the value accepts.
     const NARROW: &'static crate::tree::Takes;
 }
 
-/// A value of the low bits of its octet, whose other bits are spare, as the Time Unit of
-/// a Packet Rate and the Node Type of an FQ-CSID of PFCP (TS 29.244 §8.2.63, §8.2.43). Its
-/// tree is the value, or `{"value": ..., "Spare": ...}` for spare bits that are set.
+/// A value in the low bits of an octet, with the spare bits above it.
+///
+/// The tree is the value, or `{"value": ..., "Spare": ...}` if a spare bit is
+/// set.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Narrow<E> {
     /// The value.
     pub value: E,
-    /// The other bits of the octet, which are spare: zero from a sender.
+    /// The spare bits. A sender sets them to 0.
     pub spare: u8,
 }
 
 impl<E> Narrow<E> {
-    /// The value, without spare bits.
+    /// Creates a value with the spare bits at 0.
     #[inline]
     pub fn new(value: E) -> Self {
         Self { value, spare: 0 }
     }
 }
 
-/// The bits of the octet of a [`Narrow`] value that are its value.
 #[inline]
 const fn mask<E: Narrowable>() -> u8 {
     ((1u16 << E::BITS) - 1) as u8
@@ -496,12 +497,11 @@ impl<'a, E: NarrowTree> FieldTree<'a> for Narrow<E> {
     }
 }
 
-/// A number of the low `BITS` bits of its octet, as a [`Narrow`] field reads it.
+/// A number in the low `BITS` bits of an octet.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Number<const BITS: u32>(pub u8);
 
-/// A number of the six low bits of its octet, whose two others are spare: as a QFI, or the
-/// Paging Policy Indication value and the DSCP value of PFCP (TS 29.244 §8.2.27, §8.2.214).
+/// A 6-bit number, such as a QFI or a DSCP value.
 pub type SixBits = Narrow<Number<6>>;
 
 #[cfg(feature = "tree")]
@@ -521,7 +521,6 @@ impl<const BITS: u32> Narrowable for Number<BITS> {
     }
 }
 
-/// A whole octet; [`Narrow`] keeps its spare bits apart.
 impl<'a, const BITS: u32> Field<'a> for Number<BITS> {
     const OCTETS: Option<usize> = Some(1);
 
@@ -555,7 +554,7 @@ impl<'a, const BITS: u32> FieldTree<'a> for Number<BITS> {
     }
 }
 
-/// A number of five octets: a bitrate of MBR and GBR, in kbps.
+/// A 40-bit number, such as a bit rate.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct U40(pub u64);
 
@@ -607,13 +606,12 @@ impl<'a> FieldTree<'a> for U40 {
     }
 }
 
-/// A VLAN tag of three octets, as the C-TAG and S-TAG of PFCP have it (TS 29.244 §8.2.56).
+/// A VLAN tag.
 pub type VlanTag = [u8; 3];
 
-/// Sixteen octets that their clause does not split: an NF Instance ID (a UUID).
+/// A 16-octet value, such as a UUID.
 pub type OctetArray16 = [u8; 16];
 
-/// Octets of a fixed number, as they are.
 impl<'a, const N: usize> Field<'a> for [u8; N] {
     const OCTETS: Option<usize> = Some(N);
 
@@ -650,17 +648,15 @@ impl<'a, const N: usize> FieldTree<'a> for [u8; N] {
 /// A MAC address.
 pub type Mac = [u8; 6];
 
-/// Octets after a length of one octet.
+/// Octets after a one-octet length.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lv8<'a>(pub Octets<'a>);
 
-/// Octets after a length of two octets.
+/// Octets after a two-octet length.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lv16<'a>(pub Octets<'a>);
 
-/// The [`Field`] of a type of octets after a length of `$length`: `octets`, whose tree is the
-/// octets in hexadecimal, or `name(FIELDS, TAKES)`, whose tree is the name of its labels
-/// ([`name_tree`]) with `FIELDS` the member of its octets that are no name.
+// The tree is the octets in hexadecimal, or a name with `name(FIELDS, TAKES)`.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __length_value {
@@ -675,7 +671,7 @@ macro_rules! __length_value {
             }
             #[inline]
             fn write(&self, out: &mut $crate::__alloc::vec::Vec<u8>) {
-                // encode() refuses a value longer than its length can say.
+                // `fits` rejects a value that is too long.
                 let length = <$length>::try_from(self.0.len()).unwrap_or(<$length>::MAX);
                 out.extend_from_slice(&length.to_be_bytes());
                 out.extend_from_slice(&self.0);
@@ -726,8 +722,7 @@ macro_rules! __length_value {
 crate::__length_value!(Lv8 u8, octets);
 crate::__length_value!(Lv16 u16, octets);
 
-/// The octets up to the end of the IE: the last field of a layout whose length its clause
-/// does not give.
+/// All octets up to the end of the IE.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rest<'a>(pub Octets<'a>);
 
@@ -765,13 +760,13 @@ impl<'a> FieldTree<'a> for Rest<'a> {
     }
 }
 
-/// A percentage, from 0 to 100: a receiver takes another value as 0, as PFCP has it (TS
-/// 29.244 §8.2.34, §8.2.126, §8.2.196).
+/// A percentage from 0 to 100.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Percent(pub u8);
 
 impl Percent {
-    /// The percentage as a receiver takes it: 0 for a value above 100.
+    /// Returns the percentage that a receiver uses: 0 if the value is above
+    /// 100.
     #[inline]
     pub const fn effective(self) -> u8 {
         match self.0 {
@@ -827,8 +822,9 @@ impl<'a> FieldTree<'a> for Percent {
     }
 }
 
-/// An octet that is spare: zero from a sender, kept as it is. A tree has it where it is
-/// set, as `"Spare": 8`, and is 0 without it.
+/// A spare octet. A sender sets it to 0.
+///
+/// The tree shows it only if it is not 0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Spare(pub u8);
 
@@ -886,7 +882,7 @@ impl<'a> FieldTree<'a> for Spare {
     }
 }
 
-/// A number of one octet, then that many values.
+/// Values after a one-octet count.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Counted<T>(pub Vec<T>);
 
@@ -902,8 +898,7 @@ impl<'a, T: Field<'a>> Field<'a> for Counted<T> {
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
-        // More values than the number can say are written with the number cut: check()
-        // reports it.
+        // `fits` rejects a list that is too long.
         out.push(u8::try_from(self.0.len()).unwrap_or(u8::MAX));
         for value in &self.0 {
             value.write(out);
@@ -952,7 +947,7 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Counted<T> {
     }
 }
 
-/// Values up to the end of the IE, each after the other, without their number.
+/// Values up to the end of the IE, without a count.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Each<T>(pub Vec<T>);
 
@@ -1006,9 +1001,9 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Each<T> {
     }
 }
 
-/// A list of entries behind a two-octet length that counts the octets of all the entries.
-/// The PFD Contents of PFCP have it for their additional flow descriptions, URLs and
-/// domain names (TS 29.244 Figures 8.2.39-2 to 8.2.39-4). In a tree, it is a list.
+/// Values after a two-octet length.
+///
+/// The length counts octets, not values.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entries16<T>(pub Vec<T>);
 
@@ -1026,7 +1021,7 @@ impl<'a, T: Field<'a>> Field<'a> for Entries16<T> {
     }
     #[inline]
     fn write(&self, out: &mut Vec<u8>) {
-        // put() refuses entries longer than their length can say.
+        // `fits` rejects a list that is too long.
         let length = self.size() - 2;
         out.extend_from_slice(&u16::try_from(length).unwrap_or(u16::MAX).to_be_bytes());
         for entry in &self.0 {
@@ -1069,13 +1064,15 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
     }
 }
 
-/// A PLMN of three octets, the MCC and the MNC in the order of TS 24.008 clause 10.5.1.3:
-/// `"208-93"` in a tree, or the octets of digits that are not decimal.
+/// A PLMN in the encoding of NAS.
+///
+/// The tree is text such as `"208-93"`, or the octets in hexadecimal if a digit
+/// is invalid.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlmnId(pub [u8; 3]);
 
 impl PlmnId {
-    /// The PLMN, when its digits are decimal.
+    /// Returns the PLMN, or `None` if a digit is invalid.
     #[inline]
     pub fn plmn(self) -> Option<crate::identity::Plmn> {
         crate::identity::Plmn::from_nas_octets(self.0).ok()
@@ -1092,7 +1089,6 @@ impl From<crate::identity::Plmn> for PlmnId {
 impl<'a> Field<'a> for PlmnId {
     const OCTETS: Option<usize> = Some(3);
 
-    /// Its digits, by two in an octet (TS 24.008 clause 10.5.1.3).
     const CELLS: &'static [NarrowCell] = &[
         NarrowCell {
             name: Some("MCC digit 2"),
@@ -1172,7 +1168,7 @@ impl<'a> FieldTree<'a> for PlmnId {
     }
 }
 
-/// A number of three octets.
+/// A 24-bit number.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct U24(pub u32);
 
@@ -1263,9 +1259,7 @@ macro_rules! address_field {
 }
 address_field!(Ipv4Addr, 4, Ipv4; Ipv6Addr, 16, Ipv6);
 
-/// An IPv4 address that a value always has, as the DNS Server Address and the NBNS Server
-/// Address of PFCP (TS 29.244 §8.2.193, §8.2.194), `0.0.0.0` by default. Its tree is the
-/// address, as text.
+/// An IPv4 address, `0.0.0.0` by default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ipv4Address(pub Ipv4Addr);
 
@@ -1316,7 +1310,9 @@ impl<'a> FieldTree<'a> for Ipv4Address {
     }
 }
 
-/// What the labels of an FQDN break of RFC 1035, written as a DNS message writes them: `None` for labels of 1 to 63 octets, each after its length.
+/// Returns why the labels are not a valid FQDN, or `None` if they are valid.
+///
+/// Each label is 1 to 63 octets, after its length (RFC 1035).
 #[inline]
 pub fn fqdn_broken(labels: &[u8]) -> Option<&'static str> {
     match labels {
@@ -1328,8 +1324,6 @@ pub fn fqdn_broken(labels: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Whether octets are labels of an FQDN as RFC 1035 writes them, without the last zero
-/// octet: each of 1 to 63 octets, after its length, and [`FQDN_OCTETS`] at most.
 #[inline]
 fn fqdn_valid(mut octets: &[u8]) -> bool {
     if octets.len() > FQDN_OCTETS {
@@ -1344,13 +1338,9 @@ fn fqdn_valid(mut octets: &[u8]) -> bool {
     octets.is_empty()
 }
 
-/// The most octets of the labels of an FQDN, without the trailing zero byte: 255 with it
-/// (RFC 1035 §2.3.4).
+/// The maximum length of an FQDN in octets, without the trailing zero.
 pub const FQDN_OCTETS: usize = 254;
 
-/// The labels of an FQDN as RFC 1035 writes them, without the last zero octet: `None`
-/// for octets that are not labels of 1 to 63 octets, each after its length, or that are
-/// more than [`FQDN_OCTETS`].
 #[inline]
 fn fqdn_labels(mut octets: &[u8]) -> Option<Vec<&[u8]>> {
     if octets.len() > FQDN_OCTETS {
@@ -1365,10 +1355,7 @@ fn fqdn_labels(mut octets: &[u8]) -> Option<Vec<&[u8]>> {
     (octets.is_empty() && !labels.is_empty()).then_some(labels)
 }
 
-/// Whether octets are base64-encoded characters, as the `byte` format of OpenAPI that TS
-/// 29.571 clause 5.5.2 names has them (IETF RFC 4648 clause 4): groups of four characters
-/// of the alphabet, the last with one or two `=` of padding where the octets end short of
-/// three.
+/// Returns `true` if the octets are padded base64 text.
 #[inline]
 pub fn base64(octets: &[u8]) -> bool {
     let padding = octets
@@ -1383,9 +1370,8 @@ pub fn base64(octets: &[u8]) -> bool {
             .all(|octet| octet.is_ascii_alphanumeric() || matches!(octet, b'+' | b'/'))
 }
 
-/// Whether a text is a URL by its generic syntax (IETF RFC 3986 clause 3): a scheme, of a
-/// letter and of letters, digits, `+`, `-` and `.`, a colon, and visible characters of
-/// ASCII after it.
+/// Returns `true` if the text has the form of a URL: a scheme, a colon and
+/// visible ASCII characters.
 #[inline]
 pub fn url(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once(':') else {
@@ -1401,24 +1387,22 @@ pub fn url(text: &str) -> bool {
         && rest.bytes().all(|c| c.is_ascii_graphic())
 }
 
-/// Whether a text is a SIP URI by its scheme (IETF RFC 3261 clause 19.1.1): `sip:` or
-/// `sips:`, in letters of any case, and what a URL has after it.
+/// Returns `true` if the text has the form of a SIP URI, starting with `sip:`
+/// or `sips:`.
 #[inline]
 pub fn sip_uri(text: &str) -> bool {
     let scheme = text.split(':').next().unwrap_or_default();
     (scheme.eq_ignore_ascii_case("sip") || scheme.eq_ignore_ascii_case("sips")) && url(text)
 }
 
-/// Whether octets are a field name of HTTP, a token (IETF RFC 9110 clauses 5.1 and 5.6.2):
-/// one or more letters, digits and ``!#$%&'*+-.^_`|~``.
+/// Returns `true` if the octets are a valid HTTP field name.
 #[inline]
 pub fn http_field_name(octets: &[u8]) -> bool {
     let token = |octet: &u8| octet.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(octet);
     !octets.is_empty() && octets.iter().all(token)
 }
 
-/// Whether octets are a field value of HTTP (IETF RFC 9110 clause 5.5): visible characters
-/// and the octets above them, with spaces and tabs between them, and none before or after.
+/// Returns `true` if the octets are a valid HTTP field value.
 #[inline]
 pub fn http_field_value(octets: &[u8]) -> bool {
     let blank = |octet: &u8| matches!(octet, b' ' | b'\t');
@@ -1428,10 +1412,9 @@ pub fn http_field_value(octets: &[u8]) -> bool {
         && !octets.last().is_some_and(blank)
 }
 
-/// Whether labels are a full APN or DNN, of a Network Identifier and an Operator
-/// Identifier (TS 23.003 clauses 9.1.1 and 9.1.2): the Operator Identifier "is composed of
-/// three labels. The last label (or domain) shall be "gprs"", in letters of any case,
-/// after the "at least one label" of the Network Identifier.
+/// Returns `true` if the labels are an APN or DNN with its operator identifier.
+///
+/// The operator identifier is three labels, of which the last is `gprs`.
 #[inline]
 pub fn full_apn(octets: &[u8]) -> bool {
     fqdn_labels(octets).is_some_and(|labels| {
@@ -1442,8 +1425,10 @@ pub fn full_apn(octets: &[u8]) -> bool {
     })
 }
 
-/// The labels of `name`, each after its length: `None` for an empty label, a label of
-/// more than 63 octets, or more than [`FQDN_OCTETS`] of labels.
+/// Encodes a name such as `smf.example` as labels.
+///
+/// Returns `None` if a label is empty or longer than 63 octets, or if the name
+/// is too long.
 #[inline]
 pub fn fqdn_of(name: &str) -> Option<Vec<u8>> {
     if name.len() + 1 > FQDN_OCTETS {
@@ -1460,9 +1445,9 @@ pub fn fqdn_of(name: &str) -> Option<Vec<u8>> {
     Some(labels)
 }
 
-/// The name of labels, with dots: `None` for labels that are not each of 1 to 63 octets
-/// of UTF-8 without a dot, or more than [`FQDN_OCTETS`], which the name would not give
-/// back.
+/// Decodes labels into a name such as `smf.example`.
+///
+/// Returns `None` if the labels are invalid, are not UTF-8 or contain a dot.
 #[inline]
 pub fn fqdn_name(octets: &[u8]) -> Option<String> {
     let mut text = String::new();
@@ -1478,24 +1463,24 @@ pub fn fqdn_name(octets: &[u8]) -> Option<String> {
     Some(text)
 }
 
-/// An FQDN as a DNS message writes it (RFC 1035 §3.1), without the trailing zero byte:
-/// its labels, each after its length, the rest of the IE, as the SMF Set ID of PFCP has
-/// it (TS 29.244 §8.2.131). Its tree is the name, `"smf.example"`, or `{"octets": ...}`
-/// for octets that are no such labels.
+/// A domain name encoded as DNS labels, up to the end of the IE.
+///
+/// The tree is the name, such as `"smf.example"`, or `{"octets": ...}` if the
+/// labels are invalid.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fqdn<'a>(pub Octets<'a>);
 
 impl<'a> Fqdn<'a> {
-    /// The labels of a name, `smf.example`: `None` for a name with an empty label, a
-    /// label of more than 63 octets, or of more than 253 octets, whose labels are more
-    /// than 255 with the trailing zero byte (RFC 1035 §2.3.4).
+    /// Encodes a name such as `smf.example`.
+    ///
+    /// Returns `None` if a label is empty or longer than 63 octets, or if the
+    /// name is longer than 253 octets.
     #[inline]
     pub fn new(name: &str) -> Option<Self> {
         fqdn_of(name).map(|labels| Self(labels.into()))
     }
 
-    /// The name, its labels with dots: `None` for octets that are no labels of 1 to 63
-    /// octets of UTF-8 without a dot, which the name would not give back.
+    /// Returns the name, or `None` if the labels are invalid.
     #[inline]
     pub fn name(&self) -> Option<String> {
         fqdn_name(&self.0)
@@ -1560,10 +1545,9 @@ impl<'a> FieldTree<'a> for Fqdn<'a> {
     }
 }
 
-// ── Secrets ────────────────────────────────────────────────────────────────
-
-/// Octets of a key or a password that are no text, which `Debug` does not print: their
-/// length alone.
+/// A secret after a one-octet length.
+///
+/// `Debug` prints only its length.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretLv8<'a>(pub Octets<'a>);
 
@@ -1621,8 +1605,9 @@ impl<'a> FieldTree<'a> for SecretLv8<'a> {
     }
 }
 
-/// The octets of a key up to the end of the IE, which `Debug` does not print: their
-/// length alone. The last field of a layout, as [`Rest`] is.
+/// A secret up to the end of the IE.
+///
+/// `Debug` prints only its length.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretRest<'a>(pub Octets<'a>);
 
@@ -1668,9 +1653,10 @@ impl<'a> FieldTree<'a> for SecretRest<'a> {
     }
 }
 
-/// A passphrase after a length of one octet, a UTF8String, which `Debug` does not print,
-/// nor an error of its tree, as the Shared Secret of PFCP (TS 29.244 §8.2.276).
-/// Its tree is the text, or `{"octets": ...}` for octets that are no UTF-8.
+/// A secret UTF-8 text after a one-octet length.
+///
+/// `Debug` prints only its length, and errors never show the text. The tree
+/// does contain it.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretTextLv8<'a>(pub Octets<'a>);
 
@@ -1726,21 +1712,21 @@ impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
     }
 }
 
-/// Digits after a length of one octet, as TBCD: an IMSI, an IMEI or an MSISDN, as TS
-/// 29.274 §8.3, §8.10 and §8.11 write them. Its tree is the digits, or `{"octets": ...}`
-/// for octets that are no TBCD string.
+/// TBCD digits after a one-octet length, such as an IMSI or an MSISDN.
+///
+/// The tree is the digits, or `{"octets": ...}` if they are not TBCD.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct DigitsLv8<'a>(pub Octets<'a>);
 
 impl<'a> DigitsLv8<'a> {
-    /// The digits, as `tbcd::encode` gives back their octets.
+    /// Returns the digits, or `None` if they are not TBCD.
     #[inline]
     pub fn digits(&self) -> Option<alloc::string::String> {
         let text = crate::identity::tbcd::decode(&self.0).ok()?;
         (crate::identity::tbcd::encode(&text).ok()? == *self.0).then_some(text)
     }
 
-    /// How many digits it has, when they are TBCD digits of 0 to 9 alone.
+    /// Returns the number of digits, or `None` if one is not 0 to 9.
     #[inline]
     pub fn decimal(&self) -> Option<usize> {
         let digits = self.digits()?;
@@ -1750,11 +1736,11 @@ impl<'a> DigitsLv8<'a> {
             .then_some(digits.len())
     }
 
-    /// The octets of `digits`.
+    /// Encodes digits.
     ///
     /// # Errors
     ///
-    /// A character that TBCD does not have.
+    /// `digits` has a character that TBCD cannot hold.
     #[inline]
     pub fn new(digits: &str) -> Result<Self, crate::identity::Error> {
         crate::identity::tbcd::encode(digits).map(|octets| Self(octets.into()))
@@ -1771,24 +1757,24 @@ impl fmt::Debug for DigitsLv8<'_> {
     }
 }
 
-/// Digits as TBCD up to the end of the IE: an IMSI, an MSISDN or an MEI of GTPv2-C (TS
-/// 29.274 §8.3, §8.10, §8.11). Its tree is the digits, or `{"octets": ...}` for octets that
-/// are no TBCD string.
+/// TBCD digits up to the end of the IE, such as an IMSI or an MSISDN.
+///
+/// The tree is the digits, or `{"octets": ...}` if they are not TBCD.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Digits<'a>(pub Octets<'a>);
 
 impl<'a> Digits<'a> {
-    /// The digits, as `tbcd::encode` gives back their octets.
+    /// Returns the digits, or `None` if they are not TBCD.
     #[inline]
     pub fn digits(&self) -> Option<alloc::string::String> {
         DigitsLv8(Octets::borrowed(&self.0)).digits()
     }
 
-    /// The octets of `digits`.
+    /// Encodes digits.
     ///
     /// # Errors
     ///
-    /// A character that TBCD does not have.
+    /// `digits` has a character that TBCD cannot hold.
     #[inline]
     pub fn new(digits: &str) -> Result<Self, crate::identity::Error> {
         crate::identity::tbcd::encode(digits).map(|octets| Self(octets.into()))
@@ -1854,14 +1840,14 @@ impl<'a> FieldTree<'a> for Digits<'a> {
     }
 }
 
-/// Text after a length of one octet, a UTF8String: as a NAI, a SUPI, a GPSI or a PEI, and
-/// the Key ID of a Key ID and Shared Secret of PFCP (TS 29.244 §8.2.276). Its tree is the text, or
-/// `{"octets": ...}` for octets that are no UTF-8.
+/// UTF-8 text after a one-octet length, such as a SUPI or a URL.
+///
+/// The tree is the text, or `{"octets": ...}` if it is not UTF-8.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextLv8<'a>(pub Octets<'a>);
 
 impl<'a> TextLv8<'a> {
-    /// The text.
+    /// Returns the text, or `None` if it is not UTF-8.
     #[inline]
     pub fn text(&self) -> Option<&str> {
         core::str::from_utf8(&self.0).ok()
@@ -1957,15 +1943,14 @@ impl<'a> TextLv8<'a> {
     }
 }
 
-/// Text after a length of two octets, a UTF8String: as a Flow Description, the URL and the
-/// Domain Name of PFD Contents, and the Redirect Server Addresses of a Redirect Information
-/// of PFCP (TS 29.244 §8.2.39, §8.2.20). Its tree is the text, or `{"octets": ...}` for octets that are
-/// no UTF-8.
+/// UTF-8 text after a two-octet length, such as a flow description.
+///
+/// The tree is the text, or `{"octets": ...}` if it is not UTF-8.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextLv16<'a>(pub Octets<'a>);
 
 impl<'a> TextLv16<'a> {
-    /// The text.
+    /// Returns the text, or `None` if it is not UTF-8.
     #[inline]
     pub fn text(&self) -> Option<&str> {
         core::str::from_utf8(&self.0).ok()
@@ -1992,8 +1977,6 @@ mod tests {
     #[cfg(feature = "tree")]
     use alloc::string::ToString;
 
-    /// A Number of six bits is, as a field of its own, its whole octet, which a Narrow parts
-    /// into the number and the spare bits.
     #[test]
     #[inline]
     fn a_number_of_six_bits_as_a_field() {
@@ -2012,7 +1995,6 @@ mod tests {
         );
     }
 
-    /// A finding as a protocol's check writes it, with its clause.
     #[derive(Debug, PartialEq)]
     struct Found(Option<&'static str>, Finding);
 
@@ -2022,8 +2004,6 @@ mod tests {
         }
     }
 
-    /// An IPv4 address that a value always has is its four octets, and its tree the
-    /// address as text.
     #[test]
     fn an_ipv4_address_is_four_octets() {
         let address = Ipv4Address::from(Ipv4Addr::new(10, 0, 0, 1));
@@ -2045,8 +2025,6 @@ mod tests {
         }
     }
 
-    /// A passphrase after a length of one octet: 255 octets at most, which `Debug` and the
-    /// error of its tree do not print.
     #[test]
     fn a_secret_text_after_its_length() {
         let secret = SecretTextLv8(Octets::from(b"abc"));
@@ -2091,10 +2069,6 @@ mod tests {
     }
 }
 
-// ── Owned forms ────────────────────────────────────────────────────────────
-
-/// The [`IntoOwned`](super::IntoOwned) of the kinds of octets, and the alias of each, which
-/// borrows nothing.
 macro_rules! owned_octets {
     ($($ty:ident $owned:ident),* $(,)?) => {$(
         impl super::IntoOwned for $ty<'_> {
@@ -2106,7 +2080,7 @@ macro_rules! owned_octets {
         }
 
         impl $ty<'_> {
-            #[doc = concat!("The same value, which borrows nothing and is kept as long as it is needed: a `", stringify!($ty), "<'static>`, which is the type to write in a struct. What the value borrowed from the octets that it was decoded from is copied.")]
+            #[doc = concat!("Copies the borrowed octets and returns a `", stringify!($ty), "<'static>`.")]
             #[doc(alias("to_owned", "owned", "keep"))]
             #[inline]
             pub fn into_owned(self) -> $ty<'static> {
@@ -2114,7 +2088,7 @@ macro_rules! owned_octets {
             }
         }
 
-        #[doc = concat!("`", stringify!($ty), "` that borrows nothing; see `into_owned`.")]
+        #[doc = concat!("A [`", stringify!($ty), "`] that owns its octets, for a struct that keeps it.")]
         pub type $owned = $ty<'static>;
     )*};
 }
@@ -2124,7 +2098,6 @@ owned_octets!(
     Digits OwnedDigits, TextLv8 OwnedTextLv8, TextLv16 OwnedTextLv16,
 );
 
-/// A list of fields owns what its entries own.
 macro_rules! owned_lists {
     ($($ty:ident),*) => {$(
         impl<T: super::IntoOwned> super::IntoOwned for $ty<T> {

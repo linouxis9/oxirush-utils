@@ -15,16 +15,14 @@
    limitations under the License.
 */
 
-//! The algorithm identity of NAS and AS security, which 5GS and EPS number alike.
+//! The identities of the security algorithms of 5GS and EPS.
 
-/// A security algorithm by its identity: the null algorithm, SNOW 3G, AES or ZUC (3GPP
-/// TS 33.501 clause 5.11.1, TS 33.401 clause 5.1.3).
+/// A security algorithm.
 ///
-/// Ciphering and integrity number their algorithms alike, in 5GS and in EPS: 128-NEA2,
-/// 128-NIA2, 128-EEA2 and 128-EIA2 are all AES, the identity 2. A NAS message carries the
-/// identity in three bits, and a number that is no algorithm here is given back as it
-/// is: 4 to 7 are reserved. The enum is exhaustive, so that a match on it handles each
-/// algorithm: one that a later release defines comes with a new version of the crate.
+/// 5GS and EPS, ciphering and integrity all use the same numbers. For example,
+/// `Aes` is 128-NEA2, 128-NIA2, 128-EEA2 and 128-EIA2.
+///
+/// `try_from` returns the number back as the error if it is above 3.
 ///
 /// ```
 /// use oxirush_utils::identity::Algorithm;
@@ -35,19 +33,20 @@
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Algorithm {
-    /// The null algorithm, the identity 0: NEA0 and NIA0, EEA0 and EIA0. Its integrity is
-    /// for unauthenticated emergency sessions only (TS 33.501 clause 5.5.2).
+    /// 0: no protection (NEA0, NIA0, EEA0, EIA0).
+    ///
+    /// Null integrity is only for unauthenticated emergency sessions.
     Null,
-    /// SNOW 3G, the identity 1: 128-NEA1 and 128-NIA1, 128-EEA1 and 128-EIA1.
+    /// 1: SNOW 3G.
     Snow3g,
-    /// AES, the identity 2: AES-CTR for ciphering and AES-CMAC for integrity.
+    /// 2: AES, in counter mode for ciphering and CMAC for integrity.
     Aes,
-    /// ZUC, the identity 3.
+    /// 3: ZUC.
     Zuc,
 }
 
 impl TryFrom<u8> for Algorithm {
-    /// The number, which is no algorithm here.
+    /// The number that names no algorithm.
     type Error = u8;
 
     fn try_from(identity: u8) -> Result<Self, u8> {

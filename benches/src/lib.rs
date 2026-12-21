@@ -15,56 +15,31 @@
    limitations under the License.
 */
 
-//! What the benchmarks of oxirush-utils measure: the operations of the table
-//! of benches/README.md, each a call on its input. The two programs of `benches/`
-//! share them:
-//!
-//! - `tree` times each call with criterion, and profiles it with pprof;
-//! - `allocations` counts the allocations of one call of each.
-//!
-//! A tree of the crate is measured beside a `serde_json::Value` of the default
-//! features on the same JSON, and the identities alone. In this directory:
-//!
-//! ```sh
-//! cargo bench --bench tree                      # the time, with criterion
-//! cargo bench --bench tree -- read-tree         # those whose name has it
-//! cargo bench --bench allocations               # the allocations of a call
-//! cargo bench --bench tree -- --profile-time 10 read-tree/oxirush-utils
-//! go tool pprof -top target/criterion/read-tree/oxirush-utils/profile/profile.pb
-//! ```
-//!
-//! `--profile-time` runs the benchmark under [pprof](https://crates.io/crates/pprof)
-//! and writes a CPU profile that `go tool pprof` reads; with `PROFILE=flamegraph`
-//! in the environment it writes `flamegraph.svg` beside it instead.
+//! The operations that the benchmarks measure. See `benches/README.md`.
 
 use oxirush_utils::identity::{Guti5g, Imsi, ImsiSuci, Plmn};
 use oxirush_utils::tree::{self, Family, Map, Next, Place, Step, Value};
 use std::hint::black_box;
 
-/// One operation of one implementation: the row of benches/README.md is its
-/// `group`, and `implementation` is `oxirush-utils` or `serde_json`.
+/// One operation: a row of `benches/README.md`.
 pub struct Operation {
     pub group: &'static str,
     pub implementation: &'static str,
-    /// A call of a few milliseconds, which criterion samples fewer times.
+    /// Whether a call takes milliseconds.
     pub long: bool,
     pub call: Box<dyn FnMut()>,
 }
 
-/// The tree of an NGAP INITIAL CONTEXT SETUP REQUEST, as oxirush-ngap writes it.
+/// The tree of an NGAP INITIAL CONTEXT SETUP REQUEST.
 pub const MESSAGE: &str = r#"{"message":"InitialContextSetupRequest","ies":[{"AMF-UE-NGAP-ID":3},{"RAN-UE-NGAP-ID":2},{"GUAMI":{"pLMNIdentity":"208-93","aMFRegionID":202,"aMFSetID":1020,"aMFPointer":1}},{"PDUSessionResourceSetupListCxtReq":[{"pDUSessionID":1,"s-NSSAI":{"sST":1,"sD":"0000ff"},"pDUSessionResourceSetupRequestTransfer":{"PDUSessionAggregateMaximumBitRate":{"pDUSessionAggregateMaximumBitRateDL":1000000000,"pDUSessionAggregateMaximumBitRateUL":1000000000}}}]},{"AllowedNSSAI":[{"s-NSSAI":{"sST":1,"sD":"0000ff"}}]},{"UESecurityCapabilities":{"nRencryptionAlgorithms":{"value":"e000","length":16},"nRintegrityProtectionAlgorithms":{"value":"e000","length":16},"eUTRAencryptionAlgorithms":{"value":"e000","length":16},"eUTRAintegrityProtectionAlgorithms":{"value":"e000","length":16}}},{"SecurityKey":"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"},{"NAS-PDU":"7e02a3b4c5d6017e0042010177000bf202f8394001ca00006cf15400"}]}"#;
 
-/// The members of the wide object: 4096 names, the most that an object of a tree that is
-/// read has.
+/// The number of members of the large object.
 pub const MEMBERS: usize = 4096;
 
-/// The number of entries of the long list. A path selects at most 65,536 values.
+/// The number of entries of the long list.
 pub const ENTRIES: usize = 65_535;
 
-/// A family that behaves like those of the protocol crates: a segment selects the list
-/// entries whose `tag` it names (as an information element is selected by name), and a
-/// member that an object lacks is a valueless place added with `absent_once` (as an
-/// optional member of a type).
+/// Selects list entries by their `tag`, as a protocol crate does with IEs.
 struct Tags;
 
 impl Family for Tags {
@@ -94,8 +69,7 @@ impl Family for Tags {
     }
 }
 
-/// A list of [`ENTRIES`] entries tagged `a` and `b` alternately. The first half of the
-/// entries has a member `sd`, the second half does not.
+/// A list of [`ENTRIES`] entries. Only the first half has a member `sd`.
 pub fn long_list() -> Value {
     let entry = |at: usize| {
         let mut entry = Map::new();
@@ -108,17 +82,17 @@ pub fn long_list() -> Value {
     Value::Array((0..ENTRIES).map(entry).collect())
 }
 
-/// What `REGISTRATION ACCEPT` of Open5GS had as its 5G-GUTI.
+/// A 5G-GUTI from Open5GS.
 pub const GUTI: [u8; 11] = [
     0xf2, 0x02, 0xf8, 0x39, 0x02, 0x00, 0x40, 0xc0, 0x00, 0x06, 0xcf,
 ];
 
-/// What PacketRusher sent as its SUCI, under the null scheme.
+/// A SUCI from PacketRusher, with the null scheme.
 pub const SUCI: [u8; 13] = [
     0x01, 0x02, 0xf8, 0x39, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
 ];
 
-/// The operations, in the order of the table of benches/README.md.
+/// Returns all operations.
 pub fn operations() -> Vec<Operation> {
     let mut operations = Vec::new();
     let mut add = |group, implementation, long, call: Box<dyn FnMut()>| {
@@ -130,7 +104,7 @@ pub fn operations() -> Vec<Operation> {
         })
     };
 
-    // A tree of a message: read, written, and a value of it selected.
+    // A message.
     add(
         "read-tree",
         "oxirush-utils",
@@ -183,7 +157,7 @@ pub fn operations() -> Vec<Operation> {
         }),
     );
 
-    // An object of 4096 members, put one after the other and read as text.
+    // A large object.
     let names: Vec<String> = (0..MEMBERS).map(|index| format!("m{index}")).collect();
     let ours = names.clone();
     add(
@@ -243,10 +217,7 @@ pub fn operations() -> Vec<Operation> {
         }),
     );
 
-    // A list of 65,535 entries: select a member that half of the entries lack, set it in
-    // every entry, remove every other entry, and insert an entry before each one. The
-    // three edits work on a copy of the list made inside the call, so the copy alone is
-    // measured too.
+    // A long list. The edits work on a copy, so the copy is measured too.
     let list = long_list();
     let selected = list.clone();
     add(
@@ -300,7 +271,7 @@ pub fn operations() -> Vec<Operation> {
         }),
     );
 
-    // Octets in hexadecimal, of a key, of a NAS message and of a frame.
+    // Hexadecimal text.
     for (length, write, read) in [
         (32, "hex-32", "unhex-32"),
         (285, "hex-285", "unhex-285"),
@@ -326,7 +297,7 @@ pub fn operations() -> Vec<Operation> {
         );
     }
 
-    // The identities.
+    // Identities.
     add(
         "plmn-from-text",
         "oxirush-utils",
@@ -371,7 +342,7 @@ pub fn operations() -> Vec<Operation> {
     operations
 }
 
-/// The text of an object whose members are `names`, each with the value 0.
+/// JSON of an object with these members, all 0.
 pub fn wide(names: &[String]) -> String {
     let members: Vec<String> = names.iter().map(|name| format!("\"{name}\":0")).collect();
     format!("{{{}}}", members.join(","))

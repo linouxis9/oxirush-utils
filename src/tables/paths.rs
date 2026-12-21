@@ -15,19 +15,17 @@
    limitations under the License.
 */
 
-//! The trees of the scopes of a protocol and the paths of the tree of its messages, which
-//! `select` reads and `set` edits.
+//! The JSON trees of messages, and paths into them.
 //!
-//! A scope is an object whose members are its IEs by the names of its table, in the order
-//! of the table; a row that is a list is a list, in the order of the wire. A path writes a
-//! `/` of a name `~1`, as a JSON pointer does. An IE that the scope keeps as octets is
-//! `{"octets": ...}` under the name of its row, of its type, or its number, with the
-//! members that the protocol gives it.
+//! A scope is an object. Its members are the IEs, named as in its table and in
+//! the order of the table. A row that may repeat is a list. An IE kept as
+//! octets is `{"octets": ...}`, under the name of its row or type, or its
+//! number.
 //!
-//! A tree is the message in the order of its tables: a message whose IEs came in another
-//! order has the same tree as one in the order of its tables, and from any tree, in
-//! whatever order its rows are written, the scope encodes the latter. The octets keep the
-//! order of the wire: decoding and encoding them is byte-exact.
+//! A path is a JSON pointer, so a `/` in a name is written `~1`.
+//!
+//! The tree does not keep the original order of the IEs, unless the protocol
+//! asks for it with [`TreeProtocol::WIRE_ORDER`].
 
 use alloc::borrow::Cow;
 use alloc::string::String;
@@ -42,47 +40,42 @@ use super::{
     Row, Scope, Table, each_entry, keep_order,
 };
 
-/// The key of an IE of a scope's protocol.
 type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 
-/// What a protocol gives the trees and the paths of its messages.
+/// A protocol whose messages have a tree.
 pub trait TreeProtocol: RegistryTree {
-    /// The name that a path gives the IEs of a message: `pfcp` for `/pfcp`.
+    /// The first segment of a path to an IE, such as `pfcp`.
     const ROOT: &'static str;
     /// The members of the tree of a message.
     const MESSAGE_MEMBERS: &'static [&'static str];
-    /// The fields of the header in the tree of a message.
+    /// The members of the tree of a header.
     const HEADER_MEMBERS: &'static [&'static str];
-    /// What an IE that a scope keeps as its octets takes, and each entry of a list of them.
+    /// Describes the tree of an IE kept as octets.
     const KEPT: &'static Takes;
-    /// Whether the key of an IE is its type alone: the IEs of a type that a row has then go
-    /// by the name of the row, which a name of the type is refused for. A protocol whose
-    /// key has more (an instance) refuses an IE written under the name of its type whose
-    /// key is a row's, once it is read.
+    /// Whether the type alone is the key of an IE.
     const BY_TYPE: bool = true;
-    /// Whether the tree of a scope writes its rows in the order of the wire, each where
-    /// its first IE is, and a scope read from a tree keeps the order that the tree writes:
-    /// of a protocol whose senders write the IEs of a scope in orders of their own, whose
-    /// trees then encode back to their octets. Otherwise a tree is in the order of the
-    /// table, and a scope read from it encodes in that order.
+    /// Whether trees keep the original order of the IEs.
+    ///
+    /// If `false`, trees and the messages read from them use the order of the
+    /// table.
     const WIRE_ORDER: bool = false;
-    /// Its IE types, in the order of their numbers.
+    /// Returns the IE types, sorted by number.
     fn ie_types() -> &'static [IeTypeInfo<Self>];
-    /// Its message types.
+    /// Returns the message types.
     fn message_types() -> &'static [MessageTypeInfo<Self>];
-    /// The IE type of a key.
+    /// Returns the type of the IE with this key.
     fn ie_type(key: Self::Key) -> u16;
-    /// The key of an IE of `ie_type` of no row, as a path names it by its type.
+    /// Returns the key for an IE without a row.
     fn key_of(ie_type: u16) -> Self::Key;
-    /// Whether an IE of `ie_type` may hold a key, at any depth: its tree is read as a
-    /// secret.
+    /// Returns `true` if the IE may contain a secret key.
+    ///
+    /// Errors never show the value of such an IE.
     fn holds_secret(ie_type: u16) -> bool;
-    /// The name of an IE in the tree of a scope of `table`: the name of its row, of its
-    /// type, or its number.
+    /// Returns the name of an IE in the tree.
     fn tree_name(key: Self::Key, table: Option<&Table<Self>>) -> String;
-    /// The tree of an IE that a scope keeps as octets.
+    /// Returns the tree of an IE kept as octets.
     fn raw_tree(ie: &Self::Raw<'_>) -> Value;
-    /// The IE of `ie_type` that a scope keeps as octets, from its tree.
+    /// Reads an IE kept as octets from its tree.
     fn read_raw<'a>(
         ie_type: u16,
         value: &Value,
@@ -90,10 +83,9 @@ pub trait TreeProtocol: RegistryTree {
     ) -> Result<Self::Raw<'a>, Refused>;
 }
 
-/// The row of a table at a path and the IE type of its IEs, as [`row_at`] gives them.
+/// The row and the IE type at a path. See [`row_at`].
 pub type RowAt<P> = Option<(&'static Row<P>, &'static IeTypeInfo<P>)>;
 
-/// The IE type of `ie_type` of the protocol.
 fn info<P: TreeProtocol>(ie_type: u16) -> Option<&'static IeTypeInfo<P>> {
     let types = P::ie_types();
     types
@@ -102,24 +94,22 @@ fn info<P: TreeProtocol>(ie_type: u16) -> Option<&'static IeTypeInfo<P>> {
         .map(|at| &types[at])
 }
 
-/// The row of `table` of `ie_type`, of any instance.
 fn row_of_type<P: TreeProtocol>(table: &Table<P>, ie_type: u16) -> Option<&'static Row<P>> {
     let rows: &'static [Row<P>] = table.rows;
     rows.iter().find(|row| P::ie_type(row.ie_type) == ie_type)
 }
 
-/// Whether `name` is a field of the header of a message.
 fn is_header_field<P: TreeProtocol>(name: &str) -> bool {
     P::HEADER_MEMBERS
         .iter()
         .any(|field| tree::same_name(field, name))
 }
 
-/// The tree hook of a scope, which the table macro writes.
+/// A scope that has a tree. The [`table!`](crate::table) macro implements it.
 pub trait TreeScope<'a>: Scope<'a> {
-    /// The tree of the `nth` value of the field of `ie_type`.
+    /// Returns the tree of value `nth` of a field.
     fn field_tree(&self, ie_type: Key<'a, Self>, nth: usize) -> Option<Value>;
-    /// Read a value of the field of `ie_type` from its tree, and add it to the field.
+    /// Reads a value from its tree and adds it to its field.
     fn read_field(
         &mut self,
         ie_type: Key<'a, Self>,
@@ -128,12 +118,12 @@ pub trait TreeScope<'a>: Scope<'a> {
     ) -> Result<(), Refused>;
 }
 
-/// The tree of the `nth` value of a field.
+/// Returns the tree of value `nth` of a field.
 pub fn field_tree<T: tree::Tree, F: FieldValues<T>>(field: &F, nth: usize) -> Option<Value> {
     field.values().get(nth).map(tree::Tree::to_tree)
 }
 
-/// Read a value of a field from its tree, and add it to the field.
+/// Reads a value from its tree and adds it to a field.
 pub fn read_field<T: tree::Tree, F: FieldValues<T>>(
     field: &mut F,
     value: &Value,
@@ -143,8 +133,7 @@ pub fn read_field<T: tree::Tree, F: FieldValues<T>>(
     Ok(())
 }
 
-/// Put `value` under `name`: a list for a row that is a list, and for an IE that is
-/// there more times than its row allows.
+// An IE that repeats more often than its row allows is a list too.
 fn put(members: &mut Map, name: Cow<'static, str>, list: bool, value: Value) {
     match members.get_mut(&name) {
         Some(Value::Array(entries)) => entries.push(value),
@@ -163,9 +152,9 @@ fn put(members: &mut Map, name: Cow<'static, str>, list: bool, value: Value) {
     }
 }
 
-/// The tree of a scope, in the order of its table. The values of a row, and the IEs of
-/// its type that the scope keeps as octets, keep the order of the wire among themselves
-/// among themselves; the IEs of no row come last, in the order of the wire.
+/// Returns the tree of a scope.
+///
+/// Unknown IEs come last.
 pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(scope: &S) -> Value {
     let table = S::table();
     let raws = scope.raw();
@@ -196,8 +185,6 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
     Value::Object(members)
 }
 
-/// The members of the tree of a scope in the order of the wire: each where its first IE
-/// is.
 #[cold]
 fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: Map) -> Map {
     let table = S::table();
@@ -235,29 +222,24 @@ fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: M
     ordered
 }
 
-/// Whether an entry is written as octets.
 fn is_octets(value: &Value) -> bool {
     value
         .as_object()
         .is_some_and(|members| tree::member(members, "octets").is_some())
 }
 
-/// What a reading names an IE of no row by: the name of its type, or `IE` for a type of
-/// no release.
 fn label_of<P: TreeProtocol>(ie_type: u16) -> &'static str {
     info::<P>(ie_type).map_or("IE", |info| info.name)
 }
 
-/// The error of `from_value` of a message in `tree`, at the path of the place that it
-/// refuses, which [`select`] takes: each name as the tree writes it, a `/` of it as `~1`,
-/// and the protocol's root (`/pfcp`) for the IEs of the message. A reading names what it
-/// reads by the names of the types, joined by `/`, which are matched with the names of the
-/// tree one by one.
+/// Adds the full path to an error of [`tree::from_value`].
+///
+/// You can pass that path to [`select`].
 pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error {
     let mut path = String::new();
     let (mut place, mut rest) = (Some(tree), error.at());
     while !rest.is_empty() {
-        // The longest of the names that the rest starts with, that the place has.
+        // Names may contain a `/`, so take the longest one that matches.
         let ends = rest
             .match_indices('/')
             .map(|(end, _)| end)
@@ -281,7 +263,7 @@ pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error
             .rev()
             .find_map(|end| Some((end, named(end)?)));
         let Some((end, (name, held))) = found else {
-            // What the tree does not have, as a member that is missing: the names as read.
+            // The rest is not in the tree, such as a missing member.
             for name in rest.split('/') {
                 path.push('/');
                 path.push_str(&tree::escape(name));
@@ -304,15 +286,11 @@ pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error
     tree::Error::new(error.kind(), path, error.reason())
 }
 
-/// Whether the member `name` of a tree is what a reading names `label`: the same name, or
-/// an IE of no row by its number or the name of its type.
 fn names<P: TreeProtocol>(name: &str, label: &str) -> bool {
     tree::same_name(name, label)
         || type_of_name::<P>(name).is_some_and(|ie_type| label_of::<P>(ie_type) == label)
 }
 
-/// The IE type that a name is, where its scope has no row of that name: the name of an IE
-/// type of the table of IE types, or a number.
 fn type_of_name<P: TreeProtocol>(name: &str) -> Option<u16> {
     if let Ok(number) = name.parse::<u16>() {
         return Some(number);
@@ -323,9 +301,10 @@ fn type_of_name<P: TreeProtocol>(name: &str) -> Option<u16> {
         .map(|info| info.ie_type)
 }
 
-/// A scope from its tree, which encodes in the order of its table whatever the order in
-/// which the tree writes its rows: the values of a row, and the IEs of its type written
-/// as octets, in the order written; the IEs of no row last.
+/// Reads a scope from its tree.
+///
+/// The IEs are encoded in the order of the table, whatever the order of the
+/// tree. Unknown IEs come last. [`TreeProtocol::WIRE_ORDER`] changes this.
 pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
     value: &Value,
     reading: &mut Reading,
@@ -336,7 +315,6 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     let table = S::table();
     let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
     let mut scope = S::default();
-    // Each IE where its row puts it: the position of the row, or after them all.
     let mut placed: Vec<(usize, Placed<P::Key>)> = Vec::new();
     let mut kept: Vec<(usize, P::Raw<'a>)> = Vec::new();
     let mut rows_written: Vec<(usize, &str)> = Vec::new();
@@ -356,14 +334,12 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
                 );
                 return Err(reading.refuse(ErrorKind::Value, why));
             }
-            // An IE that may hold a key, at any depth, is read as a secret: a refusal
-            // shows nothing that is written of it.
+            // An error must not show a secret.
             match P::holds_secret(ie_type) {
                 true => reading.secret(|reading| read_ies(&mut scope, row, ie_type, held, reading)),
                 false => read_ies(&mut scope, row, ie_type, held, reading),
             }
         })?;
-        // Where the tree writes it, of a protocol that keeps the order of the tree.
         let position = match P::WIRE_ORDER {
             true => index,
             false => at.unwrap_or(usize::MAX),
@@ -382,7 +358,7 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
             }
         }
     }
-    // The order of the table; within a row, and after the rows, the order written.
+    // A stable sort: the entries of a row keep their order.
     placed.sort_by_key(|(position, _)| *position);
     kept.sort_by_key(|(position, _)| *position);
     scope.raw_mut().extend(kept.into_iter().map(|(_, ie)| ie));
@@ -393,8 +369,6 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     Ok(scope)
 }
 
-/// The row, by its position, and the IE type that a name of the tree of a scope writes:
-/// the name of a row, written once, or of an IE type of no row, or its number.
 fn written_ie<'w, P: TreeProtocol>(
     table: &Table<P>,
     names: &[&str],
@@ -435,8 +409,7 @@ fn written_ie<'w, P: TreeProtocol>(
     Ok((at, ie_type))
 }
 
-/// The IEs that a tree writes under the name of `row`, or of an IE type of no row, in the
-/// order written: `None` for a value, which the scope takes, and the IEs written as octets.
+// `None` stands for a value, `Some` for an IE kept as octets.
 fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
     scope: &mut S,
     row: Option<&Row<P>>,
@@ -461,8 +434,8 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
             read.push(Some(raw));
             return Ok(());
         }
-        // A row that is there once has one value; the IEs of its type that the scope keeps
-        // as octets come before or after it.
+        // A row that cannot repeat has one value, but may also have IEs kept as
+        // octets.
         if !list && read.iter().any(Option::is_none) {
             return Err(reading.refuse(
                 ErrorKind::Value,
@@ -485,7 +458,6 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
     Ok(read)
 }
 
-/// Why a name is no IE of a table: the nearest names, or the row whose role it is.
 fn no_such_ie<P: TreeProtocol>(table: &Table<P>, names: &[&str], written: &str) -> String {
     if let Some(row) = table.rows.iter().find(|row| {
         row.roles
@@ -510,26 +482,17 @@ fn no_such_ie<P: TreeProtocol>(table: &Table<P>, names: &[&str], written: &str) 
     )
 }
 
-/// What the tree of the field `name` of a value of `info` may hold below it.
 fn below_member<P: TreeProtocol>(info: &IeTypeInfo<P>, name: &str) -> &'static Takes {
     (info.takes())
         .and_then(|takes| takes.member(name))
         .unwrap_or(&Takes::Octets(None))
 }
 
-/// The rules of the paths of a protocol, which `select` and `set` share: its root is short for
-/// the IEs of the message, and each segment is checked against the tables and the members
-/// of the trees of the values (`IeTypeInfo::members`), then the tree is walked by the
-/// plain rule. A row that a scope lacks, an IE of no row by its number or the name of its
-/// type, and a member that a value lacks, select nothing, where another name is an error;
-/// below what is not there, nothing is selected, whatever the path names. A value or a
-/// field that its tree writes as a scalar has the member that the scalar is, and the
-/// others of its object, which select nothing; `set` writes the object to give one of them
-/// a value.
+/// The path rules of a protocol, used by [`select`] and [`set`].
 pub struct Paths<P>(core::marker::PhantomData<P>);
 
 impl<P> Paths<P> {
-    /// The rules of the paths of `P`.
+    /// Creates the rules.
     pub const fn new() -> Self {
         Self(core::marker::PhantomData)
     }
@@ -555,24 +518,21 @@ impl<P> core::fmt::Debug for Paths<P> {
     }
 }
 
-/// What [`Paths`] knows of a place of the tree of a message: the tables of the IEs that it
-/// holds, or the members of the value that it is.
+/// What a place in the tree of a message holds.
 pub enum Of<P: Protocol + 'static> {
-    /// Nothing: a place of the plain rule.
+    /// A place without rules of its own.
     Nothing,
     /// A message.
     Message(&'static MessageTypeInfo<P>),
-    /// The header of a message: its fields, which are scalars.
+    /// The header of a message.
     Header,
-    /// The IEs of a message or of a grouped IE, of the table of their place.
+    /// The IEs of a message or a grouped IE.
     Ies(&'static Table<P>),
-    /// The values of a row, as a row that is a list has them, and one that is there more
-    /// times than it allows.
+    /// The values of a row.
     List(&'static Row<P>),
-    /// A value of an IE type that is no grouped IE: the members that its tree may have.
+    /// A value.
     Value(&'static IeTypeInfo<P>),
-    /// A field of a value, or of the header, an entry of a list of them, or a member of a
-    /// field: what its tree may hold below it.
+    /// A field of a value or of the header.
     Takes(&'static Takes),
 }
 
@@ -584,7 +544,7 @@ impl<P: Protocol> Clone for Of<P> {
 
 impl<P: Protocol> Copy for Of<P> {}
 
-// A derived Default would bound `P`.
+// `derive(Default)` would require `P: Default`.
 #[allow(clippy::derivable_impls)]
 impl<P: Protocol> Default for Of<P> {
     fn default() -> Self {
@@ -593,7 +553,7 @@ impl<P: Protocol> Default for Of<P> {
 }
 
 impl<P: TreeProtocol> core::fmt::Debug for Of<P> {
-    /// The names of the tables and the types, not their rows.
+    /// Writes the names of the tables and types only.
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         match self {
             Self::Nothing => f.write_str("Nothing"),
@@ -607,7 +567,6 @@ impl<P: TreeProtocol> core::fmt::Debug for Of<P> {
     }
 }
 
-/// The row of `name` of `table`, as the tree names it.
 fn row_named<P: TreeProtocol>(table: &'static Table<P>, name: &str) -> Option<&'static Row<P>> {
     table
         .rows
@@ -615,7 +574,6 @@ fn row_named<P: TreeProtocol>(table: &'static Table<P>, name: &str) -> Option<&'
         .find(|row| tree::same_name(row.name, name))
 }
 
-/// What `value` is, of a row: the list of its values, or its value.
 fn of_row<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P> {
     match value.map_or(row.is_list(), Value::is_array) {
         true => Of::List(row),
@@ -623,9 +581,6 @@ fn of_row<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P>
     }
 }
 
-/// What `value` is, of a row: the IEs of a grouped IE, of the table of its place, or a
-/// value with the flags and fields of its figure. An IE that the scope keeps as its octets
-/// has none of them.
 fn of_value<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P> {
     let Some(info) = info::<P>(P::ie_type(row.ie_type)) else {
         return Of::Nothing;
@@ -637,8 +592,6 @@ fn of_value<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<
     }
 }
 
-/// The IE type of no row of `table` that `name` writes, as [`scope_from_tree`] reads it:
-/// its number, or the name of its type.
 fn of_no_row<P: TreeProtocol>(table: &Table<P>, name: &str) -> Option<u16> {
     let ie_type = type_of_name::<P>(name)?;
     row_of_type::<P>(table, ie_type)
@@ -647,10 +600,8 @@ fn of_no_row<P: TreeProtocol>(table: &Table<P>, name: &str) -> Option<u16> {
 }
 
 impl<P: TreeProtocol> Paths<P> {
-    /// At a value or a field that its tree writes as a scalar: the member that the scalar
-    /// is selects it, another member of its object selects nothing, or, for an edit, has
-    /// the scalar opened into its object, with the scalar as its member, and another name
-    /// is none, in the words of the reading of a message from its tree.
+    // A path may name a member of a value that the tree shows as a scalar. An
+    // edit turns the scalar into an object first.
     fn at_scalar<'v>(
         &self,
         place: &Place<'v, Of<P>>,
@@ -694,11 +645,8 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
         Root::new(P::ROOT, &["ies"], false)
     }
 
-    /// What is not there selects nothing, whatever the path names below it: a row or a
-    /// member that a value lacks, `null`, an entry past the end of a list. An edit has
-    /// nothing to edit there: it opens the rows and the entries on its way (`room`), and
-    /// writes a value that a message lacks whole. At a scalar, as `Paths::at_scalar` has
-    /// it.
+    // A valid name that is absent selects nothing. An edit creates the rows on
+    // its way.
     fn step<'v>(
         &self,
         place: &Place<'v, Of<P>>,
@@ -722,8 +670,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
             return Err(tree::Error::new(ErrorKind::NothingSelected, "", reason));
         };
         match shape {
-            // An IE of no row, by its number or the name of its type: each member that
-            // names it so, or the name that the tree prints, where `set` adds it.
+            // An unknown IE, by its number or the name of its type.
             Of::Ies(table) if row_named::<P>(table, segment).is_none() => {
                 let Some(ie_type) = of_no_row::<P>(table, segment) else {
                     return Ok(Step::Plain);
@@ -750,8 +697,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
         }
     }
 
-    /// The message of the name that the tree says: a message type of no table, which the
-    /// tree says by its number, has its IEs as octets.
+    // A message of an unknown type has its IEs as octets.
     fn start(&self, tree: &Value, _rooted: bool) -> Of<P> {
         let name = tree
             .as_object()
@@ -774,7 +720,6 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
         match *shape {
             Of::Message(info) if tree::same_name(name, "ies") => Of::Ies(info.table),
             Of::Message(_) if tree::same_name(name, "header") => Of::Header,
-            // The name of the message and the fields of the header are scalars.
             Of::Message(_) => Of::Takes(&Takes::Text),
             Of::Header if is_header_field::<P>(name) => Of::Takes(&Takes::Number(u64::MAX)),
             Of::Ies(_) => Of::Takes(P::KEPT),
@@ -794,7 +739,6 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
     fn entry(&self, shape: &Of<P>, value: Option<&Value>) -> Of<P> {
         match *shape {
             Of::List(row) => of_value::<P>(row, value),
-            // An entry of a list of a field is of the kind of the field.
             Of::Takes(Takes::List(entry)) => Of::Takes(entry),
             Of::Takes(takes) => Of::Takes(takes),
             _ => Of::Nothing,
@@ -825,10 +769,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
     }
 }
 
-/// Why `name` is nothing at a place of `of`, in the words of
-/// the reading of a message from its tree: the row whose IE type it is, which
-/// goes by its name, the nearest names of the table, or the members of the value. `None`
-/// for a place that the paths know nothing of.
+// Uses the same words as reading a message from its tree.
 fn no_such_member<P: TreeProtocol>(of: Of<P>, name: &str) -> Option<String> {
     let members = |members: &[&str]| match members {
         [] => alloc::format!("{name:?} is not a member that its type has: it has none"),
@@ -859,11 +800,8 @@ fn no_such_member<P: TreeProtocol>(of: Of<P>, name: &str) -> Option<String> {
     })
 }
 
-/// What an edit opens at a place so that `segment` goes into it: a list with one more
-/// entry for the position of its length, empty, and a message without IEs or without a
-/// header, or an object of IEs without the list or the grouped IE of the row, or with it
-/// `null`, with them empty. `None` where the place has what the segment names, or is not there to open, as
-/// its holder is opened first.
+// Returns what an edit creates at a place, or `None` if nothing is missing
+// there.
 fn room<P: TreeProtocol>(
     value: Option<&Value>,
     of: Of<P>,
@@ -875,7 +813,6 @@ fn room<P: TreeProtocol>(
     };
     match (value?, of) {
         (Value::Array(entries), _) if list && tree::position(segment) == Some(entries.len()) => {
-            // An IE is an object that the edit fills; a field, a value that it writes.
             let entry = match of {
                 Of::List(_) => Value::Object(Map::new()),
                 _ => Value::Null,
@@ -912,20 +849,16 @@ fn room<P: TreeProtocol>(
     }
 }
 
-/// The values at `path` in the tree of a message. A row of a table that a message or a
-/// grouped IE lacks, an IE of no row by its number or the name of its type, as
-/// the reading of a message from its tree reads it, and a member that a value
-/// or the header lacks of those that its tree may have, select nothing; a name that is
-/// none of them is an error. Below what is not there, and below an entry past the end of
-/// a list, nothing is selected, whatever the path names: a misspelt name there is not
-/// told. A value or a field whose tree is a scalar or an object takes the same names in
-/// either form.
+/// Returns the values at `path` in the tree of a message.
+///
+/// An IE or a member that is valid but absent selects nothing. Names below it
+/// are not checked.
+///
+/// An IE without a row is named by its number or the name of its type.
 ///
 /// # Errors
 ///
-/// Those of `oxirush_utils::tree::select_in`: `NoSuchMember` for a name that the value at
-/// its place does not have and that its table or the members of its tree do not name
-/// either.
+/// A name is not valid at its place.
 pub fn select<'v, P: TreeProtocol>(
     tree: &'v Value,
     path: &str,
@@ -933,15 +866,14 @@ pub fn select<'v, P: TreeProtocol>(
     tree::select_in(&Paths::<P>::new(), tree, path)
 }
 
-/// The row of a table and the IE type of the IE at `path` in the tree of a message, or of
-/// the list of them that a row is: the row that the tables of the message name at the
-/// path, which the message may lack, as may the grouped IEs above it. `None` for a path of
-/// the header, of a member of a value, or of an IE of no row.
+/// Returns the row and the IE type at `path`, whether or not the message has
+/// the IE.
 ///
+/// Returns `None` for the header, a member of a value, or an IE without a row.
 ///
 /// # Errors
 ///
-/// Those of [`select`].
+/// Same as [`select`].
 pub fn row_at<P: TreeProtocol>(tree: &Value, path: &str) -> Result<RowAt<P>, tree::Error> {
     select::<P>(tree, path)?;
     let row = match tree::Family::start(&Paths::<P>::new(), tree, true) {
@@ -951,9 +883,6 @@ pub fn row_at<P: TreeProtocol>(tree: &Value, path: &str) -> Result<RowAt<P>, tre
     Ok(row.and_then(|row| Some((row, info::<P>(P::ie_type(row.ie_type))?))))
 }
 
-/// The row that `segments` name from the message of `table`: of the IEs of the message,
-/// the protocol's root or `/ies`, then a row of each table on the way, an entry of a list or `*` after
-/// a row, and a row of the table of its place after a grouped IE.
 fn row_of_path<P: TreeProtocol>(
     mut table: &'static Table<P>,
     segments: &[String],
@@ -978,23 +907,21 @@ fn row_of_path<P: TreeProtocol>(
     row
 }
 
-/// Give the place at `path` the value `value`: a path that [`select`] takes, with the rows
-/// of grouped IEs and the lists that it lacks on the way added, an entry of a list at the
-/// position of its length too. A member of the object of a value or a field that the tree
-/// writes as a scalar writes the object, with the scalar as its member if it is one:
-/// `{"value": "minute", "Spare": 8}` from `"minute"`. The tree is left as it was when the
-/// edit fails.
+/// Sets the value at `path` in the tree of a message.
 ///
-/// A value that a message lacks is written whole: a path below it is refused
-/// (`set(&mut tree, ".../Maximum Bitrate", tree!({"UL MBR": 5, "DL MBR": 6}))`). `set`
-/// checks the names of the path, and not the value, which
-/// the reading of a message from its tree reads.
+/// Missing grouped IEs and lists on the way are created. An index equal to the
+/// length of a list appends to it. A value that is absent must be set as a
+/// whole, not member by member.
+///
+/// `set` checks the path, not the value. The value is checked when the message
+/// is read from the tree.
 ///
 /// # Errors
 ///
-/// Those of `oxirush_utils::tree::set_in`: `NoSuchMember` for a name that [`select`]
-/// refuses, the last of the path too, and `NothingSelected` for a path below what the tree
-/// does not have.
+/// The tree does not change if `set` fails.
+///
+/// - `NoSuchMember`: a name is not valid at its place.
+/// - `NothingSelected`: the path goes below a value that is absent.
 pub fn set<P: TreeProtocol>(
     tree: &mut Value,
     path: &str,

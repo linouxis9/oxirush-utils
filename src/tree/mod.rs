@@ -15,15 +15,10 @@
    limitations under the License.
 */
 
-//! One tree for the messages of every family: the tree of a value as JSON, the forms of
-//! its plain values, and paths into it.
+//! JSON trees of messages, with paths to select and edit values.
 //!
-//! A tree is a [`Value`]: JSON whose objects keep their members in the order in which
-//! they are written, which [`tree!`](crate::tree!) writes in the code as
-//! `serde_json::json!` does. A type gives its tree and is read from one through [`Tree`],
-//! with [`Members`] to write its members and [`Reading`] to read them; a refusal says the
-//! member and why. [`select`], [`paths`], [`set`], [`remove`] and [`insert`] take a path
-//! into a tree.
+//! A tree is a [`Value`]: JSON whose objects keep the order of their members.
+//! The [`tree!`](crate::tree!) macro writes one in code.
 //!
 //! ```
 //! use oxirush_utils::tree;
@@ -33,10 +28,10 @@
 //!     "requested-nssai": [{"sst": 1}, {"sst": 2, "sd": "0000ff"}],
 //! });
 //!
-//! // Each slice, by a path that names its members however they are written
+//! // Select the SST of every slice
 //! assert_eq!(tree::select(&message, "/Requested NSSAI/*/sst")?, [&tree!(1), &tree!(2)]);
 //!
-//! // An edit is done whole, or not at all
+//! // Edit
 //! tree::set(&mut message, "/requested-nssai/0/sd", "000001")?;
 //! tree::remove(&mut message, "/requested-nssai/1")?;
 //! println!("{message}");
@@ -47,47 +42,53 @@
 //! {"message-type":"registration-request","requested-nssai":[{"sst":1,"sd":"000001"}]}
 //! ```
 //!
-//! # The forms
+//! - Implement [`Tree`] to convert your own type.
+//! - Use [`select`] and [`paths`] to read a tree.
+//! - Use [`set`], [`insert`] and [`remove`] to edit a tree.
 //!
-//! | Value | Form |
+//! # How values are written
+//!
+//! | Value | Tree |
 //! |-------|------|
-//! | Octets | A string of hexadecimal digits, written in lower case and read in either: `"02f839"`. No prefix, no separator |
-//! | A whole number | A JSON number, exact from -2^63 to 2^64 - 1. A string of digits and a number with a fraction are refused |
-//! | A named value | Its name, read [however it is written](same_name) |
-//! | One of several alternatives | Its name, or `{"name": content}` for one that has content: `{"pLMNWide": null}` for an alternative of the type NULL of ASN.1, whose one value is `null` |
-//! | A string of bits | Its octets, or `{"value": octets, "length": bits}` where its type does not say its length |
-//! | A value with members | An object, with its members in the order of the specification |
-//! | A member that is absent | Left out. `null` is read as absent, and selects nothing, but where the type of the place is NULL: `null` is its value there, which a path selects ([`Family::null_is_value`]) |
+//! | Octets | Hexadecimal text: `"02f839"` |
+//! | Whole number | A JSON number from -2^63 to 2^64 - 1 |
+//! | Named value | Its name |
+//! | Choice | Its name, or `{"name": content}` |
+//! | Bit string | Its octets, or `{"value": octets, "length": bits}` if the length varies |
+//! | Value with members | An object |
+//! | Absent member | Left out, or `null` |
 //!
-//! # The order of the members
-//!
-//! The members of an object of a tree keep the order in which they were written, which
-//! is that of the specification: [`Map`] is a list of members, which a member that is
-//! taken out leaves in their order. The crate turns on no feature of `serde_json` that
-//! orders a map, so the `serde_json::Map` of a program keeps the order that the program
-//! chose, and a tree is
-//! the same whatever a build enables. A tree converts to and from a `serde_json::Value`:
-//! a `serde_json::Map` sorts its members by their names, unless a crate of the program
-//! turns on `serde_json/preserve_order`.
+//! Names match without regard to case, spaces and hyphens. See [`same_name`].
 //!
 //! # Paths
 //!
-//! A path is the segments of a JSON pointer (RFC 6901): `/` before each, `~1` for a `/`
-//! and `~0` for a `~` in a segment. A segment is the name of a member, the position of
-//! an entry of a list as decimal writes it, `*` for each member or each entry, or, as
-//! the last segment of an [`insert`], `-` for the end of a list. The empty path is the
-//! tree itself. A path has 4096 octets and 64 segments at most, and selects 65,536 values
-//! at most, as many as the longest list of the application protocols has.
+//! A path is a JSON pointer (RFC 6901), such as `/slices/0/sst`. Each segment
+//! is one of these:
 //!
-//! A family of messages whose trees are more than objects and lists says so through
-//! [`Family`]: its root, an entry that a name selects, a member that is absent and
-//! could be there, a value that it shows opened ([`open_in`]). The functions that end
-//! with `_in` take one.
+//! | Segment | Selects |
+//! |---------|---------|
+//! | A name | A member of an object |
+//! | A number | An entry of a list, from 0 |
+//! | `*` | Every member or entry |
+//! | `-` | The end of a list, for [`insert`] only |
 //!
-//! An edit is done in the place of the tree, whole or not at all: what it changes is
-//! kept and put back when a later place cannot take it, and nothing of the tree is
-//! copied, so that an edit of one value of a tree of 65,535 entries takes what the
-//! walk to it takes.
+//! Write `~1` for a `/` and `~0` for a `~` inside a segment. The empty path is
+//! the whole tree.
+//!
+//! A path has at most 4096 octets and 64 segments, and selects at most 65,536
+//! values.
+//!
+//! An edit either succeeds completely or leaves the tree unchanged.
+//!
+//! A protocol can add rules of its own with [`Family`]. The functions whose
+//! names end in `_in` take a family.
+//!
+//! # Order of members
+//!
+//! [`Map`] keeps the order of its members, whatever features of `serde_json`
+//! are enabled. A `serde_json::Map` sorts its members unless your build enables
+//! `serde_json/preserve_order`, so converting to `serde_json::Value` can lose
+//! the order.
 
 mod error;
 mod forms;
@@ -108,7 +109,7 @@ pub use path::{AsPath, Path, escape, position, segments};
 pub use takes::Takes;
 pub use value::{Entry, Map, Number, Value};
 
-// The `vec!` of `alloc`, which `tree!` writes a list with in a crate without `std`.
+// `tree!` needs `vec!` in a crate without `std`.
 #[doc(hidden)]
 pub use alloc::vec as __vec;
 pub use walk::{

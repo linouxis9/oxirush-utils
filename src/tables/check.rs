@@ -15,10 +15,7 @@
    limitations under the License.
 */
 
-//! What a scope breaks of its table: the IEs that it needs, may have and may repeat on
-//! the interface of the context, the IEs that it keeps as octets, and the conditions that
-//! it shows, each a [`TableFinding`] that the protocol makes its deviation, with its clause
-//! and the Cause of the answer ([`Checking`]).
+//! Checks a scope against its table.
 
 use alloc::format;
 use alloc::string::String;
@@ -27,60 +24,55 @@ use alloc::vec::Vec;
 use super::{Presence, Protocol, Raw, Row, Scope, Table, kept_positions, value_positions};
 use crate::fields::{Path, Segment};
 
-/// What a check of a table finds, by the key of its IE.
+/// A problem found in a scope. Each variant has the key of the IE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableFinding<K> {
-    /// A mandatory IE is not there.
+    /// A mandatory IE is missing.
     MandatoryMissing(K),
-    /// A mandatory IE is there, and its value does not decode as its type.
+    /// A mandatory IE does not decode.
     MandatoryIncorrect(K),
-    /// A conditional IE is not there where the scope shows that its condition holds.
+    /// A conditional IE is missing although its condition holds.
     ConditionalMissing(K),
-    /// A mandatory IE, or a conditional one where the scope shows that its condition
-    /// holds, of a null length.
+    /// A required IE is empty.
     NullLength(K),
-    /// A conditional IE that is there, and whose value does not decode as its type.
+    /// A conditional IE does not decode.
     ConditionalIncorrect(K),
-    /// An optional IE whose value does not decode as its type.
+    /// An optional IE does not decode.
     Incorrect(K),
-    /// An IE that is there more times than its table allows.
+    /// An IE appears too often.
     Repeated(K),
-    /// An IE that is there where the condition beside it, which the scope shows, has it
-    /// absent.
+    /// An IE is present although its condition forbids it.
     Excluded(K),
-    /// An IE that its table has, but not on the interface.
+    /// The IE does not exist on this interface.
     NotOnInterface(K),
-    /// An IE in a response with a rejection Cause, which may not carry it.
+    /// A response that rejects a request may not carry this IE.
     WithRejection(K),
-    /// An IE whose Length is not the length of its content.
+    /// The length of the IE is wrong.
     InvalidLength(K),
 }
 
-/// What a protocol gives the checks of its tables: its context, its deviation, and the
-/// rules that are its own.
+/// A protocol whose scopes can be checked.
 pub trait Checking: Protocol {
-    /// A deviation.
+    /// The error type of the checks.
     type Deviation;
-    /// Where a scope is checked: the interface, and what the message says of the answer.
+    /// The context of a check, such as the interface.
     type Context: Copy;
 
-    /// The interfaces of the context.
+    /// Returns the interfaces of a context.
     fn interfaces(context: Self::Context) -> Self::Interfaces;
-    /// The deviation of `finding` at `path` in a scope of `table`, with its clause and the
-    /// Cause of the answer that the context gives it.
+    /// Creates the error for a finding at `path`.
     fn deviation(
         path: &dyn core::fmt::Display,
         table: &'static Table<Self>,
         finding: TableFinding<Self::Key>,
         context: Self::Context,
     ) -> Self::Deviation;
-    /// The IEs of a row that a message needs in the context.
+    /// Returns how many IEs of a row are required.
     fn mandatory(row: &Row<Self>, context: Self::Context) -> usize;
-    /// Whether a response of the context may not have `count` IEs of the row, as one that
-    /// rejects the request.
+    /// Returns `true` if a rejection may not have `count` IEs of this row.
     fn rejected(table: &'static str, row: &Row<Self>, count: usize, context: Self::Context)
     -> bool;
-    /// What else the protocol checks of a row that has `count` values on the interface.
+    /// Adds checks of a row that are specific to the protocol.
     fn check_row_more(
         table: &'static str,
         row: &Row<Self>,
@@ -89,44 +81,40 @@ pub trait Checking: Protocol {
         context: Self::Context,
         found: &mut Vec<Self::Deviation>,
     );
-    /// The deviation of an IE of no row of `table` that the scope keeps as octets, which
-    /// frames: `None` for one that breaks nothing. The table says which rows there are, for
-    /// a protocol whose key holds more than a row's, as the spare bits beside an instance.
+    /// Returns the error for an unknown IE, or `None` to accept it.
     fn of_no_row(
         path: &str,
         table: &'static Table<Self>,
         ie: &Self::Raw<'_>,
     ) -> Option<Self::Deviation>;
-    /// Whether an IE kept as octets has a null length.
+    /// Returns `true` if the length of the IE is 0.
     fn is_null(ie: &Self::Raw<'_>) -> bool;
-    /// Whether the Length of an IE kept as octets is that of its content.
+    /// Returns `true` if the length of the IE matches its content.
     fn frames(ie: &Self::Raw<'_>) -> bool;
-    /// Let an IE kept as octets have the Length of its content.
+    /// Corrects the length of the IE.
     fn clear_length(ie: &mut Self::Raw<'_>);
-    /// The name of an IE in the tree of a scope of `table`: the name of its row, of its
-    /// type, or its number.
+    /// Returns the name of an IE in the tree of its scope.
     fn name_of(key: Self::Key, table: Option<&Table<Self>>) -> String;
-    /// The IE whose Length runs past the grouped IE of `row` whose content is `octets`:
-    /// the first whose Length runs past the others, or the grouped IE itself where fewer
-    /// octets than an IE header are left. `None` for an IE of another row, and for IEs
-    /// that frame.
+    /// Finds the first IE with a wrong length inside a grouped IE.
+    ///
+    /// Returns `None` if `ie` does not belong to `row` or all lengths are
+    /// correct.
     fn unframed_within(row: &Row<Self>, ie: &Self::Raw<'_>) -> Option<Self::Key>;
 }
 
-/// The key of an IE of a scope's protocol.
 type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 
-/// The presence of a row on the interface of the context. One that the interface does not
-/// have is taken as optional: its IEs are discarded, and what they break has no Cause.
+/// Returns the presence of a row, which is optional if the interface lacks the
+/// row.
 pub fn presence<P: Checking>(row: &Row<P>, context: P::Context) -> P::Presence {
     row.on(P::interfaces(context))
         .and_then(|on| on.presence)
         .unwrap_or(P::Presence::OPTIONAL)
 }
 
-/// Check a row that has `count` values, or IEs kept as octets alone when 0: whether the
-/// interface has it, whether a rejection may carry it, and whether the table allows that
-/// many. Whether the interface has it.
+/// Checks that a row may have `count` IEs.
+///
+/// Returns `true` if the interface has the row.
 #[inline]
 pub fn check_row<P: Checking>(
     table: &'static Table<P>,
@@ -138,7 +126,7 @@ pub fn check_row<P: Checking>(
 ) -> bool {
     let rejected = P::rejected(table.id, row, count, context);
     let on = row.on(P::interfaces(context));
-    // The receiver discards each IE of a row that is not on the interface.
+    // A receiver discards an IE that its interface does not have.
     let off = on.is_none();
     let over = on.is_some_and(|on| !on.most.allows(count));
     if rejected || off || over {
@@ -177,9 +165,7 @@ fn row_deviations<P: Checking>(
     }
 }
 
-/// Check the values of the row at `at` of a scope: the row, then each value, at its
-/// position in the tree, which the IEs of the row that the scope keeps as octets share,
-/// with `check` the check of a value at its path and in its presence.
+/// Checks the row at index `at` and each of its values.
 #[inline(always)]
 pub fn check_values<'a, S: Scope<'a>, T>(
     scope: &S,
@@ -203,10 +189,8 @@ pub fn check_values<'a, S: Scope<'a>, T>(
     let table = S::table();
     let row = &table.rows[at];
     if !check_row(table, row, values.len(), path, context, found) {
-        // The receiver discards each IE of the row, whatever it holds.
         return;
     }
-    // Of the values alone, their positions; with kept IEs of the row, theirs in the tree.
     let kept = scope.raw().iter().any(|ie| ie.key() == row.ie_type);
     let positions = match kept {
         false => Vec::new(),
@@ -226,9 +210,9 @@ pub fn check_values<'a, S: Scope<'a>, T>(
     }
 }
 
-/// Check a scope against its table: its mandatory IEs on the interface, the IEs that it
-/// keeps as octets (repeated, incorrect, of no row of the table, of no release), then
-/// each row that has values, and each value, with `values` the check of its values.
+/// Checks a scope against its table.
+///
+/// `values` checks the values of the fields.
 pub fn check_scope<'a, S: Scope<'a>>(
     scope: &S,
     path: &Path<'_>,
@@ -256,9 +240,6 @@ pub fn check_scope<'a, S: Scope<'a>>(
     values(scope, path, context, found);
 }
 
-/// A mandatory row that has fewer values than it needs: missing, there and incorrect, or
-/// there with a null length, which its receiver takes. Of a row there once, the first IE
-/// is the one handled.
 #[cold]
 #[inline(never)]
 fn mandatory_missing<'a, S: Scope<'a>>(
@@ -272,8 +253,7 @@ fn mandatory_missing<'a, S: Scope<'a>>(
     S::P: Checking,
 {
     let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.ie_type);
-    // An IE of the row that does not frame, or whose IEs do not, is told as such
-    // ([`raw_deviations`]).
+    // `raw_deviations` reports a wrong length.
     if kept.clone().any(|ie| {
         !<S::P as Checking>::frames(ie) || <S::P as Checking>::unframed_within(row, ie).is_some()
     }) {
@@ -298,7 +278,6 @@ fn mandatory_missing<'a, S: Scope<'a>>(
     };
     let finding = match () {
         _ if scope.count(row.ie_type) + nulls >= needed => TableFinding::NullLength(row.ie_type),
-        // Missing where its table has it, or there and incorrect.
         _ if incorrect => TableFinding::MandatoryIncorrect(row.ie_type),
         _ => TableFinding::MandatoryMissing(row.ie_type),
     };
@@ -310,16 +289,11 @@ fn mandatory_missing<'a, S: Scope<'a>>(
     ));
 }
 
-/// Whether the octets of an IE kept as octets decode as the value of its row.
 fn decodes<'a, S: Scope<'a>>(scope: &S, ie: &<S::P as Protocol>::Raw<'a>) -> bool {
     scope.decodes(ie.key(), ie.content())
 }
 
-/// The IEs that a scope keeps as octets: of no row, repeated, or incorrect: a conditional
-/// one semantically invalid, an optional one taken as absent. Of a row there once, the
-/// first IE is the one handled, and the others are repetitions; an IE of a null length is
-/// no error. A row of kept IEs alone is checked as one of values ([`check_row`]): on the
-/// interface, and in a rejection.
+// Checks the IEs kept as octets. An empty IE is not an error here.
 #[cold]
 #[inline(never)]
 fn raw_deviations<'a, S: Scope<'a>>(
@@ -333,7 +307,6 @@ fn raw_deviations<'a, S: Scope<'a>>(
     let table = S::table();
     let raws = scope.raw();
     let positions = kept_positions(scope);
-    // The rows of the kept IEs met so far: a few, whatever the number of the IEs.
     let mut handled: Vec<Key<'a, S>> = Vec::new();
     for (at, ie) in raws.iter().enumerate() {
         let Some(row) = table.row_of(ie.key()) else {
@@ -362,8 +335,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
             row: row.name,
             nth: positions[at],
         };
-        // One that does not frame, whose receiver frames the IEs after it amiss, of the
-        // interface or not
+        // With a wrong length, a receiver misreads every IE after it.
         if !<S::P as Checking>::frames(ie) {
             let finding = TableFinding::InvalidLength(row.ie_type);
             found.push(<S::P as Checking>::deviation(
@@ -371,8 +343,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
             ));
             continue;
         }
-        // The receiver discards each IE of a row that is not on the interface, which its
-        // row tells.
+        // A receiver discards an IE that its interface does not have.
         if row.on(<S::P as Checking>::interfaces(context)).is_none() {
             continue;
         }
@@ -381,7 +352,6 @@ fn raw_deviations<'a, S: Scope<'a>>(
             false => alone,
             true => !null && !decodes(scope, ie),
         };
-        // A grouped IE that its receiver handles, whose IEs run past it.
         if let Some(inner) = first
             .then(|| <S::P as Checking>::unframed_within(row, ie))
             .flatten()
@@ -393,17 +363,15 @@ fn raw_deviations<'a, S: Scope<'a>>(
             continue;
         }
         let finding = match (first, null) {
-            // A null length says what its row allows it to.
+            // An empty IE is judged by its row.
             (true, true) => continue,
-            // An incorrect mandatory IE is reported as such.
             (true, false)
                 if <S::P as Checking>::mandatory(row, context) > scope.count(row.ie_type) =>
             {
                 continue;
             }
-            // One of a mandatory list beyond those that it needs, or a verifiable
-            // conditional IE: semantically invalid, as one that decodes and breaks a rule.
-            // An optional one is taken as absent.
+            // A receiver treats a malformed optional IE as absent, any other as
+            // invalid.
             (true, false) => {
                 let key = row.ie_type;
                 let presence = presence(row, context);
@@ -424,11 +392,10 @@ fn raw_deviations<'a, S: Scope<'a>>(
     }
 }
 
-/// The scope as its receiver reads its octets, which a check checks: `None` for a scope
-/// that is as they read ([`Scope::plain`]). One whose octets do not decode, as the Length
-/// of an IE that it keeps as octets does not frame, has those Lengths told in `found`
-/// (`unframed`), and is read with them cleared. One that does not encode is taken with
-/// them cleared.
+/// Returns the scope as a receiver would decode it.
+///
+/// Returns `None` if that is the scope itself. IEs with a wrong length are
+/// reported in `found` and read with the correct length.
 pub fn as_read<'a, S: Scope<'a> + Clone>(
     scope: &S,
     path: &Path<'_>,
@@ -452,8 +419,6 @@ where
     Some(cleared.reread().unwrap_or(cleared))
 }
 
-/// The IEs that a scope keeps as octets whose Length is not that of their content, which do
-/// not frame, each at its path.
 fn unframed<'a, S: Scope<'a>>(
     scope: &S,
     path: &Path<'_>,
@@ -477,8 +442,7 @@ fn unframed<'a, S: Scope<'a>>(
     }
 }
 
-/// The path of the IE `at` that a scope keeps as octets: at the position of its row, or
-/// by its name in the tree and its position among those of its type there.
+/// Returns the path of an IE kept as octets.
 pub fn kept_path<'a, S: Scope<'a>>(
     scope: &S,
     positions: &[Option<usize>],
@@ -507,8 +471,9 @@ where
     }
 }
 
-/// The scope without the values of the rows of `off`, the bits of their positions: what a
-/// receiver reads of it on an interface that lacks them. `None` for none.
+/// Returns a copy without some rows, or `None` if `off` is 0.
+///
+/// `off` has one bit per row to remove, by index.
 pub fn taken<'a, S: Scope<'a> + Clone>(scope: &S, off: u128) -> Option<S> {
     if off == 0 {
         return None;
@@ -521,16 +486,12 @@ pub fn taken<'a, S: Scope<'a> + Clone>(scope: &S, off: u128) -> Option<S> {
     Some(taken)
 }
 
-/// Whether each interface of the context has a row, which the condition beside it then
-/// needs.
 fn on_each<P: Checking>(row: &Row<P>, context: P::Context) -> bool {
     row.on(P::interfaces(context))
         .is_some_and(|on| on.presence.is_some())
 }
 
-/// A C row that is not there where the condition that its table writes beside it holds,
-/// on the interface: missing, or of a null length. One that is there and incorrect is
-/// answered as such.
+/// Reports a conditional IE that is missing although its condition holds.
 pub fn condition_missing<'a, S: Scope<'a>>(
     scope: &S,
     at: usize,
@@ -563,8 +524,7 @@ pub fn condition_missing<'a, S: Scope<'a>>(
     ));
 }
 
-/// A row that is there, on the interface, where the condition that its table writes beside
-/// it has it absent: an IE of a null length too.
+/// Reports an IE that is present although its condition forbids it.
 pub fn condition_absent<'a, S: Scope<'a>>(
     scope: &S,
     at: usize,

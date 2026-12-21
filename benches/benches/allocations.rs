@@ -15,16 +15,14 @@
    limitations under the License.
 */
 
-//! The allocations of one call of each operation, after a first call that is
-//! not counted, and the octets that they ask for. The numbers are exact, and
-//! the same on every run: an allocator that counts stands in for the system
-//! allocator in this program, which makes no measure of time.
+//! Counts the allocations of one call of each operation, and the octets
+//! allocated.
 
 use oxirush_utils_benches::operations;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-/// An allocator that counts.
+/// A global allocator that counts.
 struct Counting;
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 static OCTETS: AtomicUsize = AtomicUsize::new(0);

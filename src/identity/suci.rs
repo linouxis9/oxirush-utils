@@ -15,9 +15,7 @@
    limitations under the License.
 */
 
-//! The SUCI of an IMSI as a value, with its routing indicator and its protection scheme,
-//! and the SUCI of either form. What conceals an identity and what reads a concealed one
-//! are no part of it.
+//! The SUCI, its routing indicator and its protection scheme.
 
 use super::digits::decimal;
 #[cfg(feature = "alloc")]
@@ -33,10 +31,15 @@ use alloc::{string::String, vec::Vec};
 use core::fmt;
 use core::str::FromStr;
 
-/// The protection scheme of a SUCI, by its identifier (3GPP TS 24.501 table 9.11.3.4.1,
-/// TS 33.501 annex C.1): 0 is the null scheme, 1 and 2 the profiles A and B of ECIES,
-/// and 12 to 15 are schemes of the home operator. 3 to 11 are reserved for schemes of a
-/// later version, and are no scheme here.
+/// The protection scheme of a SUCI (TS 33.501 annex C.1).
+///
+/// | Identifier | Scheme |
+/// |------------|--------|
+/// | 0 | Null: the identity is not concealed |
+/// | 1 | ECIES profile A |
+/// | 2 | ECIES profile B |
+/// | 3 to 11 | Reserved |
+/// | 12 to 15 | Defined by the home operator |
 ///
 /// ```
 /// use oxirush_utils::identity::ProtectionScheme;
@@ -58,11 +61,11 @@ impl ProtectionScheme {
     /// ECIES profile B.
     pub const PROFILE_B: Self = Self(2);
 
-    /// The scheme of an identifier.
+    /// Creates a scheme from its identifier.
     ///
     /// # Errors
     ///
-    /// `identifier` is 3 to 11, which are reserved, or above 15.
+    /// `identifier` is 3 to 11, or above 15.
     pub fn new(identifier: u8) -> Result<Self, Error> {
         let member = "protection-scheme";
         match identifier {
@@ -79,17 +82,17 @@ impl ProtectionScheme {
         }
     }
 
-    /// The identifier: 0, 1, 2 or 12 to 15.
+    /// Returns the identifier.
     pub fn identifier(self) -> u8 {
         self.0
     }
 
-    /// Whether it is the null scheme.
+    /// Returns `true` for the null scheme.
     pub fn is_null(self) -> bool {
         self.0 == 0
     }
 
-    /// Whether it is a scheme of the home operator: 12 to 15.
+    /// Returns `true` for a scheme of the home operator (12 to 15).
     pub fn is_of_the_operator(self) -> bool {
         self.0 >= 12
     }
@@ -107,9 +110,10 @@ impl fmt::Debug for ProtectionScheme {
     }
 }
 
-/// The routing indicator of a SUCI: one to four decimal digits, each of which counts
-/// (3GPP TS 23.003 clause 2.2B): `012` is not `12`, and `0` is the one that says no
-/// indicator is configured.
+/// A routing indicator of 1 to 4 decimal digits.
+///
+/// Leading zeros count: `012` is not `12`. The default is `0`, which means that
+/// no routing indicator is configured.
 ///
 /// ```
 /// use oxirush_utils::identity::RoutingIndicator;
@@ -122,17 +126,17 @@ impl fmt::Debug for ProtectionScheme {
 /// ```
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RoutingIndicator {
-    /// The digits as ASCII, then `0`.
+    // ASCII, padded with `0`.
     digits: [u8; 4],
     length: u8,
 }
 
 impl RoutingIndicator {
-    /// The routing indicator of its digits.
+    /// Creates a routing indicator from its digits.
     ///
     /// # Errors
     ///
-    /// `digits` are not one to four decimal digits.
+    /// `digits` is not 1 to 4 decimal digits.
     pub fn new(digits: &str) -> Result<Self, Error> {
         decimal("routing-indicator", digits, 1, 4)?;
         let mut all = [b'0'; 4];
@@ -143,15 +147,14 @@ impl RoutingIndicator {
         })
     }
 
-    /// The digits.
+    /// Returns the digits.
     pub fn as_str(&self) -> &str {
-        // The digits are ASCII.
         core::str::from_utf8(&self.digits[..usize::from(self.length)]).unwrap_or_default()
     }
 
-    /// The two octets of the routing indicator in a 5GS mobile identity: its digits in
-    /// BCD, the first in the low half of the first octet, and `1111` for each digit that
-    /// it does not have (3GPP TS 24.501 table 9.11.3.4.1).
+    /// Encodes the routing indicator as a 5GS mobile identity does.
+    ///
+    /// Missing digits are written as `0xf`.
     pub fn to_nas_octets(&self) -> [u8; 2] {
         let half = |index: usize| match index < usize::from(self.length) {
             true => self.digits[index] - b'0',
@@ -160,12 +163,12 @@ impl RoutingIndicator {
         [half(1) << 4 | half(0), half(3) << 4 | half(2)]
     }
 
-    /// The routing indicator that two octets hold.
+    /// Decodes a routing indicator from a 5GS mobile identity.
     ///
     /// # Errors
     ///
-    /// The first half octet is no digit, a half octet after a digit is neither a digit
-    /// nor `1111`, or a digit follows a `1111`.
+    /// There is no digit, a half octet is neither a digit nor `0xf`, or a digit
+    /// comes after `0xf`.
     pub fn from_nas_octets(octets: [u8; 2]) -> Result<Self, Error> {
         let member = "routing-indicator";
         let halves = [
@@ -193,7 +196,7 @@ impl RoutingIndicator {
 }
 
 impl Default for RoutingIndicator {
-    /// `0`: what a mobile sends when none is configured.
+    /// Returns `0`: no routing indicator is configured.
     fn default() -> Self {
         Self {
             digits: [b'0'; 4],
@@ -222,22 +225,21 @@ impl FromStr for RoutingIndicator {
     }
 }
 
-/// The SUCI of an IMSI (3GPP TS 23.003 clause 2.2B): the PLMN of the home network, the
-/// routing indicator, the protection scheme, the identifier of the public key of the
-/// home network, and the scheme output, which is the MSIN under the null scheme and
-/// octets that only the home network reads otherwise.
+/// The SUCI of an IMSI (TS 23.003 clause 2.2B).
 ///
-/// It is the value of the parts and of their two forms: the 5GS mobile identity of
-/// TS 24.501 figure 9.11.3.4.3, and the text of its parts with a hyphen between them,
-/// after `suci`, as the service-based interfaces write a SUCI (`SupiOrSuci` in the
-/// OpenAPI of TS 29.571). Concealing an IMSI and reading a concealed one need keys, and
-/// are no part of this crate. A SUCI in the form of a NAI, which a SUPI that is no IMSI
-/// has, is not this type.
+/// With the null scheme it holds the MSIN in clear. With any other scheme it
+/// holds the output of the scheme, which only the home network can decrypt.
+/// This crate does not encrypt or decrypt.
+///
+/// The text form is that of the service-based interfaces, such as
+/// `suci-0-208-93-0-0-0-0000000001`.
+///
+/// For a SUPI that is not an IMSI, see [`NaiSuci`].
 ///
 /// ```
 /// use oxirush_utils::identity::{ImsiSuci, Plmn, RoutingIndicator};
 ///
-/// // The example of TS 23.003 clause 2.2B: IMSI 234150999999999, routing indicator 678
+/// // IMSI 234150999999999 with routing indicator 678
 /// let plmn = Plmn::new("234", "15")?;
 /// let suci = ImsiSuci::null(plmn, RoutingIndicator::new("678")?, "0999999999")?;
 /// assert_eq!(suci.to_string(), "suci-0-234-15-678-0-0-0999999999");
@@ -256,19 +258,18 @@ pub struct ImsiSuci {
     routing_indicator: RoutingIndicator,
     scheme: ProtectionScheme,
     key_id: u8,
-    /// The MSIN as ASCII digits under the null scheme, and the scheme output otherwise.
+    // The MSIN in ASCII, or the output of the scheme.
     output: Vec<u8>,
 }
 
 #[cfg(feature = "alloc")]
 impl ImsiSuci {
-    /// The SUCI of an IMSI that is not concealed: the null scheme, the key identifier
-    /// 0, and the MSIN as the scheme output.
+    /// Creates a SUCI with the null scheme, which leaves the MSIN in clear.
     ///
     /// # Errors
     ///
-    /// `msin` is not decimal digits, has none, or makes an IMSI of more than 15 digits
-    /// with the PLMN.
+    /// `msin` is empty, is not decimal digits, or makes the IMSI longer than 15
+    /// digits.
     pub fn null(
         plmn: Plmn,
         routing_indicator: RoutingIndicator,
@@ -284,18 +285,19 @@ impl ImsiSuci {
         })
     }
 
-    /// The SUCI of an IMSI that a scheme conceals: the scheme, the identifier of the
-    /// public key of the home network that it used, and its output.
+    /// Creates a SUCI from the output of a protection scheme.
+    ///
+    /// `key_id` identifies the public key of the home network. For an ECIES
+    /// profile, `output` is the ephemeral public key, the ciphertext and the
+    /// MAC tag, in that order.
+    ///
+    /// This function does not encrypt anything.
     ///
     /// # Errors
     ///
-    /// `scheme` is the null scheme, `key_id` is 0, which a SUCI has "if and only if"
-    /// its scheme is the null one (TS 23.003 clause 2.2B), or 255, which is reserved
-    /// (TS 24.501 table 9.11.3.4.1), or `output` has another length than its scheme
-    /// gives it: for profile A, 32 octets of public key, the ciphertext of the MSIN in
-    /// packed BCD and 8 of MAC tag; for profile B, 33 of public key; for a scheme of the
-    /// operator, 3000 octets at most beside the MSIN (TS 33.501 annex C.1). Open5GS takes
-    /// the key identifiers 1 to 254, and the UDM of free5GC refuses 0.
+    /// - `scheme` is the null scheme.
+    /// - `key_id` is 0 or 255.
+    /// - `output` has the wrong length for `scheme`.
     pub fn concealed(
         plmn: Plmn,
         routing_indicator: RoutingIndicator,
@@ -310,8 +312,6 @@ impl ImsiSuci {
         }
     }
 
-    /// The SUCI of an IMSI that a scheme conceals, whatever the length of its output:
-    /// [`concealed`](Self::concealed) without the check of that length.
     fn of_any_output(
         plmn: Plmn,
         routing_indicator: RoutingIndicator,
@@ -336,37 +336,34 @@ impl ImsiSuci {
         })
     }
 
-    /// Why the output of a scheme that conceals has another length than its scheme gives
-    /// it; `None` for one of its length. The output of a profile of ECIES is the
-    /// ephemeral public key, the ciphertext of the scheme input and the MAC tag, and that
-    /// of a scheme of the operator 3000 octets at most beside its input (TS 33.501 annex
-    /// C.1). The input is the MSIN in packed BCD (annex C.3.1): one octet for two of its
-    /// digits.
+    // The input of a scheme is the MSIN, two digits an octet (TS 33.501 annex
+    // C.3.1).
     fn output_length(&self) -> Option<Error> {
         output_length(self.plmn, self.scheme, self.output.len())
     }
 
-    /// The PLMN of the home network.
+    /// Returns the PLMN of the home network.
     pub fn plmn(&self) -> Plmn {
         self.plmn
     }
 
-    /// The routing indicator.
+    /// Returns the routing indicator.
     pub fn routing_indicator(&self) -> RoutingIndicator {
         self.routing_indicator
     }
 
-    /// The protection scheme.
+    /// Returns the protection scheme.
     pub fn protection_scheme(&self) -> ProtectionScheme {
         self.scheme
     }
 
-    /// The identifier of the public key of the home network: 0 under the null scheme.
+    /// Returns the identifier of the home network public key, 0 with the null
+    /// scheme.
     pub fn home_network_public_key_identifier(&self) -> u8 {
         self.key_id
     }
 
-    /// The MSIN, under the null scheme.
+    /// Returns the MSIN, or `None` if it is concealed.
     pub fn msin(&self) -> Option<&str> {
         match self.scheme.is_null() {
             true => core::str::from_utf8(&self.output).ok(),
@@ -374,22 +371,19 @@ impl ImsiSuci {
         }
     }
 
-    /// The output of a scheme that conceals: the octets that the home network reads.
+    /// Returns the output of the scheme, or `None` with the null scheme.
     pub fn concealed_output(&self) -> Option<&[u8]> {
         (!self.scheme.is_null()).then_some(&self.output[..])
     }
 
-    /// The IMSI, under the null scheme.
+    /// Returns the IMSI, or `None` if it is concealed.
     pub fn imsi(&self) -> Option<Imsi> {
         let mut digits = String::from(self.plmn.digits());
         digits.push_str(self.msin()?);
         Imsi::new(&digits).ok()
     }
 
-    /// The octets of the SUCI as a 5GS mobile identity: `01`, the PLMN in the order of
-    /// NAS, the routing indicator, the protection scheme, the key identifier, and the
-    /// scheme output, which is the MSIN as a TBCD string under the null scheme (3GPP
-    /// TS 24.501 clause 9.11.3.4, figures 9.11.3.4.3 and 9.11.3.4.3a).
+    /// Encodes the SUCI as a 5GS mobile identity (TS 24.501 clause 9.11.3.4).
     pub fn to_nas_octets(&self) -> Vec<u8> {
         let mut octets = Vec::with_capacity(8 + self.output.len());
         octets.push(0x01);
@@ -397,21 +391,22 @@ impl ImsiSuci {
         octets.extend_from_slice(&self.routing_indicator.to_nas_octets());
         octets.extend_from_slice(&[self.scheme.0, self.key_id]);
         match self.msin() {
-            // The digits of an MSIN are those of a TBCD string.
             Some(msin) => octets.extend(tbcd::encode(msin).unwrap_or_default()),
             None => octets.extend_from_slice(&self.output),
         }
         octets
     }
 
-    /// The SUCI that `octets` hold as a 5GS mobile identity.
+    /// Decodes the SUCI of an IMSI from a 5GS mobile identity.
     ///
     /// # Errors
     ///
-    /// There are fewer than nine octets, the first is not `01`, the PLMN, the routing
-    /// indicator or the MSIN are not their digits, bits 8 to 5 of the octet of the
-    /// scheme are not zero, the scheme is a reserved one, or the key identifier is not
-    /// one of the scheme.
+    /// - `octets` is shorter than 9 octets.
+    /// - The first octet is not `0x01`.
+    /// - The PLMN, the routing indicator or the MSIN is invalid.
+    /// - The scheme is reserved, or a spare bit is set.
+    /// - The key identifier or the length of the output does not match the
+    ///   scheme.
     pub fn from_nas_octets(octets: &[u8]) -> Result<Self, Error> {
         let (suci, faults) = Self::from_nas_octets_tolerant(octets)?;
         match faults.first() {
@@ -420,25 +415,18 @@ impl ImsiSuci {
         }
     }
 
-    /// [`from_nas_octets`](Self::from_nas_octets), for octets as other implementations
-    /// send them: the value, and what a sender by the clause would have written
-    /// otherwise.
+    /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but accepts
+    /// some deviations.
     ///
-    /// Four departures are read, each a fault: a spare bit of the first octet that is
-    /// 1, a spare bit of the octet of the scheme that is 1 (3GPP TS 24.007 clause
-    /// 11.1.4: a receiver accepts a spare bit as 0 or as 1; Open5GS reads neither bit 4
-    /// of the first octet nor the spare half of the scheme), a SUPI format of 4 to 7,
-    /// which TS 24.501 table 9.11.3.4.1 has a receiver interpret as IMSI, as free5GC
-    /// does, and a scheme output of a scheme that conceals of another length than its
-    /// scheme gives it. That output is opaque to every node but the home network,
-    /// whose de-concealment decides (TS 33.501 annex C.3.3; TS 33.514 clause 4.2.1.3
-    /// has it refuse an uncompressed ephemeral key of profile B): the value holds it
-    /// as it was received, and writes it back, so that a node passes it on.
+    /// These are reported in the list of deviations:
+    ///
+    /// - a spare bit set in the first octet or in the octet of the scheme
+    /// - a reserved SUPI format (4 to 7), read as an IMSI
+    /// - an output of the wrong length for its scheme
     ///
     /// # Errors
     ///
-    /// Octets that are no SUCI of an IMSI however they are read: another type of
-    /// identity, the SUPI format of a NAI, and what the parts refuse.
+    /// `octets` is not the SUCI of an IMSI, or one of its parts is invalid.
     pub fn from_nas_octets_tolerant(octets: &[u8]) -> Result<Tolerated<Self>, Error> {
         let (read, mut faults) = Read::of(octets)?;
         let Read {
@@ -457,8 +445,8 @@ impl ImsiSuci {
             false => {
                 let output = output.to_vec();
                 let suci = Self::of_any_output(plmn, routing_indicator, scheme, key_id, output)?;
-                // The output is opaque to every node but the home network, whose
-                // de-concealment decides: one of another length is read, as a fault.
+                // Only the home network can judge the output, so a wrong length
+                // is not an error.
                 if let Some(fault) = suci.output_length() {
                     faults.push(fault);
                 }
@@ -468,12 +456,15 @@ impl ImsiSuci {
         Ok((suci, faults))
     }
 
-    /// The faults that [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant)
-    /// gives, and its error, without the SUCI: it allocates nothing.
+    /// Checks octets like
+    /// [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant), without
+    /// creating the SUCI.
+    ///
+    /// This does not allocate.
     ///
     /// # Errors
     ///
-    /// Those of [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
+    /// Same as [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
     pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
         let (read, mut faults) = Read::of(octets)?;
         match read.scheme.is_null() {
@@ -502,8 +493,6 @@ impl ImsiSuci {
     }
 }
 
-/// The parts of the octets of the SUCI of an IMSI, as a receiver reads them, with the
-/// scheme output that they borrow.
 #[cfg(feature = "alloc")]
 struct Read<'a> {
     plmn: Plmn,
@@ -515,7 +504,6 @@ struct Read<'a> {
 
 #[cfg(feature = "alloc")]
 impl<'a> Read<'a> {
-    /// The parts, and the departures that a receiver reads as faults.
     fn of(octets: &'a [u8]) -> Result<(Self, Faults), Error> {
         let member = "suci";
         let [first, p1, p2, p3, r1, r2, scheme, key_id, output @ ..] = octets else {
@@ -525,7 +513,6 @@ impl<'a> Read<'a> {
             return Err(Error::length(member, "octets", octets.len(), 9, usize::MAX));
         }
         let mut faults = Faults::new();
-        // The type of identity is that of a SUCI, and the SUPI format that of an IMSI.
         let (format, kind) = ((first >> 4) & 0x07, first & 0x07);
         if kind != 1 || matches!(format, 1..=3) {
             let fault = Fault::Octet {
@@ -560,7 +547,6 @@ impl<'a> Read<'a> {
 }
 
 #[cfg(feature = "alloc")]
-/// The key identifier of the null scheme, which is 0.
 fn null_key(key_id: u8) -> Result<(), Error> {
     if key_id != 0 {
         let expected = "0 for the null scheme";
@@ -572,7 +558,6 @@ fn null_key(key_id: u8) -> Result<(), Error> {
 }
 
 #[cfg(feature = "alloc")]
-/// The key identifier of a scheme that conceals, which is 1 to 254.
 fn concealing_key(key_id: u8) -> Result<(), Error> {
     if matches!(key_id, 0 | 255) {
         let expected = "1 to 254 for a scheme that conceals";
@@ -584,8 +569,6 @@ fn concealing_key(key_id: u8) -> Result<(), Error> {
 }
 
 #[cfg(feature = "alloc")]
-/// Why the output of `scheme` has another length than `length`, for a SUCI of the PLMN
-/// `plmn`: see [`ImsiSuci::output_length`].
 fn output_length(plmn: Plmn, scheme: ProtectionScheme, length: usize) -> Option<Error> {
     let input = (15 - plmn.digits().len()).div_ceil(2);
     let (shortest, longest) = match scheme {
@@ -604,11 +587,10 @@ fn output_length(plmn: Plmn, scheme: ProtectionScheme, length: usize) -> Option<
 
 #[cfg(feature = "alloc")]
 impl fmt::Display for ImsiSuci {
-    /// `suci-0-`, then the MCC, the MNC, the routing indicator, the scheme, the key
-    /// identifier and the scheme output, with a hyphen between them, by the pattern of
-    /// `SupiOrSuci` in the OpenAPI of 3GPP TS 29.571: the scheme is one hexadecimal
-    /// digit, so that the first scheme of the operator is `c`, the key identifier is in
-    /// decimal, and the scheme output is the MSIN, or octets in hexadecimal.
+    /// Writes the text form of the service-based interfaces (`SupiOrSuci` in TS
+    /// 29.571).
+    ///
+    /// The scheme is one hexadecimal digit, and the key identifier is decimal.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (plmn, routing, scheme, key) = (
             self.plmn,
@@ -638,8 +620,9 @@ impl fmt::Debug for ImsiSuci {
 impl FromStr for ImsiSuci {
     type Err = Error;
 
-    /// The SUCI that is written as [`Display`](fmt::Display) writes one. The
-    /// hexadecimal digits are read in either case.
+    /// Parses the text form that [`Display`](fmt::Display) writes.
+    ///
+    /// Hexadecimal digits may be in either case.
     fn from_str(text: &str) -> Result<Self, Error> {
         let expected = "suci-0-, the MCC, the MNC, the routing indicator, the scheme as one \
                         hexadecimal digit, the key identifier in decimal and the scheme output, \
@@ -655,7 +638,7 @@ impl FromStr for ImsiSuci {
             _ => return Err(form),
         };
         let scheme = ProtectionScheme::new(scheme as u8)?;
-        // A number in decimal is written in one way: without a zero before it.
+        // Rejects a leading zero, so that each number has one text form.
         let key_id = part()?;
         let decimal = key_id.bytes().all(|digit| digit.is_ascii_digit())
             && (key_id == "0" || !key_id.starts_with('0'));
@@ -690,14 +673,10 @@ impl FromStr for ImsiSuci {
     }
 }
 
-/// A SUCI as a 5GS mobile identity carries it (3GPP TS 24.501 clause 9.11.3.4): that of
-/// an IMSI, or the SUCI in the form of a NAI of a network specific identifier, a GCI or
-/// a GLI.
+/// A SUCI of any type of SUPI.
 ///
-/// It prints as the service-based interfaces write a SUCI (`SupiOrSuci` in the OpenAPI
-/// of TS 29.571): `suci-`, the SUPI type, the MCC and the MNC of an IMSI or the realm of
-/// a NAI, the routing indicator, the scheme as one hexadecimal digit, the key identifier
-/// and the scheme output, with a hyphen between them.
+/// The text form is that of the service-based interfaces, such as
+/// `suci-0-208-93-0-0-0-0000000001`.
 ///
 /// ```
 /// use oxirush_utils::identity::{ImsiSuci, NaiSuci, Plmn, RoutingIndicator, Suci, SupiType};
@@ -706,13 +685,13 @@ impl FromStr for ImsiSuci {
 /// let suci = Suci::Imsi(ImsiSuci::null(plmn, RoutingIndicator::default(), "0000000001")?);
 /// assert_eq!(suci.to_string(), "suci-0-208-93-0-0-0-0000000001");
 ///
-/// // The SUPI format of the first octet says which form the octets hold
+/// // The first octet says whether it is an IMSI or an NAI
 /// let nai: NaiSuci = "type1.rid678.schid0.useriduser17@example.com".parse()?;
 /// let read = Suci::from_nas_octets(&nai.to_nas_octets()?)?;
 /// assert_eq!(read.supi_type(), SupiType::NetworkSpecific);
 /// assert_eq!(read.to_string(), "suci-1-example.com-678-0-0-user17");
 ///
-/// // The SUCI of an IMSI in the form of a NAI, in the home network domain
+/// // The same SUCI as an NAI
 /// assert_eq!(
 ///     suci.to_nai()?.to_string(),
 ///     "type0.rid0.schid0.userid0000000001@5gc.mnc093.mcc208.3gppnetwork.org"
@@ -725,13 +704,13 @@ impl FromStr for ImsiSuci {
 pub enum Suci {
     /// The SUCI of an IMSI.
     Imsi(ImsiSuci),
-    /// The SUCI in the form of a NAI.
+    /// A SUCI in NAI format.
     Nai(NaiSuci),
 }
 
 #[cfg(feature = "alloc")]
 impl Suci {
-    /// The type of the SUPI that the SUCI conceals.
+    /// Returns the type of the SUPI.
     pub fn supi_type(&self) -> SupiType {
         match self {
             Self::Imsi(_) => SupiType::Imsi,
@@ -739,7 +718,7 @@ impl Suci {
         }
     }
 
-    /// The routing indicator.
+    /// Returns the routing indicator.
     pub fn routing_indicator(&self) -> RoutingIndicator {
         match self {
             Self::Imsi(suci) => suci.routing_indicator(),
@@ -747,7 +726,7 @@ impl Suci {
         }
     }
 
-    /// The protection scheme.
+    /// Returns the protection scheme.
     pub fn protection_scheme(&self) -> ProtectionScheme {
         match self {
             Self::Imsi(suci) => suci.protection_scheme(),
@@ -755,8 +734,8 @@ impl Suci {
         }
     }
 
-    /// The identifier of the public key of the home network: 0 under the null scheme.
-    /// With the scheme, it names the private key that reads the SUCI.
+    /// Returns the identifier of the home network public key, 0 with the null
+    /// scheme.
     pub fn home_network_public_key_identifier(&self) -> u8 {
         match self {
             Self::Imsi(suci) => suci.home_network_public_key_identifier(),
@@ -764,12 +743,11 @@ impl Suci {
         }
     }
 
-    /// The octets of the SUCI as a 5GS mobile identity.
+    /// Encodes the SUCI as a 5GS mobile identity (TS 24.501 clause 9.11.3.4).
     ///
     /// # Errors
     ///
-    /// A SUCI in the form of a NAI whose SUPI is an IMSI, as [`NaiSuci::to_nas_octets`]
-    /// refuses it.
+    /// The SUCI is the NAI form of an IMSI. See [`NaiSuci::to_nas_octets`].
     pub fn to_nas_octets(&self) -> Result<Vec<u8>, Error> {
         match self {
             Self::Imsi(suci) => Ok(suci.to_nas_octets()),
@@ -777,12 +755,13 @@ impl Suci {
         }
     }
 
-    /// The SUCI that `octets` hold as a 5GS mobile identity: in the form of a NAI for the
-    /// SUPI format of one, and of an IMSI otherwise.
+    /// Decodes a SUCI from a 5GS mobile identity.
+    ///
+    /// The SUPI format in the first octet selects the variant.
     ///
     /// # Errors
     ///
-    /// What [`ImsiSuci::from_nas_octets`] or [`NaiSuci::from_nas_octets`] refuses.
+    /// Same as [`ImsiSuci::from_nas_octets`] or [`NaiSuci::from_nas_octets`].
     pub fn from_nas_octets(octets: &[u8]) -> Result<Self, Error> {
         let (suci, faults) = Self::from_nas_octets_tolerant(octets)?;
         match faults.first() {
@@ -791,12 +770,15 @@ impl Suci {
         }
     }
 
-    /// [`from_nas_octets`](Self::from_nas_octets), for octets as other implementations
-    /// send them, by the tolerant readers of the two forms.
+    /// Decodes like [`from_nas_octets`](Self::from_nas_octets), but accepts
+    /// some deviations.
+    ///
+    /// See [`ImsiSuci::from_nas_octets_tolerant`] and
+    /// [`NaiSuci::from_nas_octets_tolerant`] for what is accepted.
     ///
     /// # Errors
     ///
-    /// Octets that are no SUCI however they are read.
+    /// `octets` is not a SUCI.
     pub fn from_nas_octets_tolerant(octets: &[u8]) -> Result<Tolerated<Self>, Error> {
         match octets.first().map(|first| (first >> 4) & 0x07) {
             Some(1..=3) => {
@@ -810,14 +792,16 @@ impl Suci {
         }
     }
 
-    /// The faults that [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant)
-    /// gives, and its error, without the SUCI: that of an IMSI is checked without an
-    /// allocation, and that of a NAI is read.
+    /// Checks octets like
+    /// [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant), without
+    /// returning the SUCI.
+    ///
+    /// This does not allocate for the SUCI of an IMSI.
     ///
     /// ```
     /// use oxirush_utils::identity::Suci;
     ///
-    /// // The null scheme, the MSIN 0000000001 of the PLMN 208 93
+    /// // PLMN 208-93 and MSIN 0000000001, with the null scheme
     /// let octets = [0x01, 0x02, 0xf8, 0x39, 0xf0, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10];
     /// assert!(Suci::check_nas_octets_tolerant(&octets)?.is_empty());
     /// # Ok::<(), oxirush_utils::identity::Error>(())
@@ -825,7 +809,7 @@ impl Suci {
     ///
     /// # Errors
     ///
-    /// Those of [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
+    /// Same as [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
     pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
         match octets.first().map(|first| (first >> 4) & 0x07) {
             Some(1..=3) => NaiSuci::from_nas_octets_tolerant(octets).map(|(_, faults)| faults),
@@ -833,12 +817,13 @@ impl Suci {
         }
     }
 
-    /// The SUCI in the form of a NAI: itself, or that of an IMSI in the home network
-    /// domain of its PLMN (3GPP TS 23.003 clause 28.7.3).
+    /// Converts the SUCI to NAI format.
+    ///
+    /// The realm of the SUCI of an IMSI comes from its PLMN.
     ///
     /// # Errors
     ///
-    /// The output of a scheme of the operator is longer than a NAI holds.
+    /// The output of an operator's scheme is too long for an NAI.
     pub fn to_nai(&self) -> Result<NaiSuci, Error> {
         let suci = match self {
             Self::Nai(suci) => return Ok(suci.clone()),

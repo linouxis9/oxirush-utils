@@ -1,16 +1,17 @@
 # Security policy
 
-## Reporting a vulnerability
+## Report a vulnerability
 
-Report a vulnerability in private, through **Report a vulnerability** on the
+Use **Report a vulnerability** on the
 [Security tab](https://github.com/linouxis9/oxirush-utils/security) of the
-repository. Please do not open a public issue for it.
+repository. Please do not open a public issue.
 
-Say what the input is and what happens: the octets, the text, the tree or the
-path, and the version or the commit of the crate. Input that makes a reader or
-a path panic, loop or allocate without bound is a vulnerability, and so is an
-identity that is written as octets which its reader gives another value for.
+Include the input that causes the problem, what happens, and the version of the
+crate.
+
+Input that causes a panic, an endless loop or unbounded memory use is a
+vulnerability. So is an identity that reads back as a different one.
 
 ## Supported versions
 
-The latest version on crates.io receives the fixes.
+Only the latest version on crates.io receives fixes.

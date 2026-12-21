@@ -15,18 +15,22 @@
    limitations under the License.
 */
 
-//! The tables of a protocol of type, length and value: for a message or a grouped IE, the
-//! IEs that it can have, each with its presence, how many times it may be there and the
-//! interfaces that have it; and what a typed scope does with them, written once for every
-//! table of every protocol.
+//! Tools for writing the codec of a TLV protocol from its tables of IEs.
 //!
-//! A protocol says what is its own through [`Protocol`]: the key of an IE in its scope
-//! (its type, or its type and its instance), its framing, the IEs that a scope keeps as
-//! octets, its presences and its interfaces.
+//! You describe each message and grouped IE as a table: which IEs it has,
+//! whether they are mandatory, and how often they may repeat. The macros write
+//! the structs, the codec, the checks and the trees:
 //!
-//! The macros [`table!`](crate::table), [`ies!`](crate::ies) and
-//! [`messages!`](crate::messages) expand in the protocol's own crate: they name its modules
-//! by `crate::` paths.
+//! - [`ies!`](crate::ies) lists the IE types.
+//! - [`table!`](crate::table) writes a message or a grouped IE.
+//! - [`messages!`](crate::messages) lists the message types.
+//!
+//! A protocol crate implements [`Protocol`] and calls the macros. The macros
+//! refer to modules of that crate, so read
+//! [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) for a complete
+//! example.
+//!
+//! A *scope* is a message or a grouped IE: something that contains IEs.
 
 use alloc::vec::Vec;
 use core::fmt::Debug;
@@ -51,89 +55,86 @@ pub use check::{
 pub use registry::RegistryTree;
 pub use registry::{Form, IeTypeInfo, MessageTypeInfo};
 
-/// What a protocol gives the tables: the key of an IE, its framing, its kept IEs, its
-/// presences and its interfaces.
+/// A TLV protocol.
 pub trait Protocol: Debug + Sized + 'static {
-    /// What identifies an IE in its scope: its type, or its type and its instance.
+    /// Identifies an IE in its scope: its type, or its type and instance.
     type Key: Copy + Eq + Debug;
-    /// An IE that a scope keeps as octets.
+    /// An IE kept as octets.
     type Raw<'a>: Raw<Key = Self::Key, Error = Self::Error>;
-    /// Why a message or an IE does not encode.
+    /// The error of encoding.
     type Error;
-    /// Why the IEs of a scope do not frame.
+    /// The error of an IE whose length is wrong.
     type Fault;
-    /// The presence of a row in its table.
+    /// The type for "mandatory", "optional" and so on.
     type Presence: Presence;
-    /// The interfaces of a row: one, or a set of them.
+    /// An interface, or a set of interfaces.
     type Interfaces: Interfaces;
 
-    /// The IEs of `octets`, each its key and its content, until one that does not frame.
+    /// Splits octets into IEs. Stops after the first IE whose length is wrong.
     fn ies(octets: &[u8]) -> impl Iterator<Item = Result<(Self::Key, &[u8]), Self::Fault>>;
-    /// Whether a scope reads an IE of `key` and `content` as the value of a row: not one
-    /// that it keeps as octets whatever its table, as one of a null length.
+    /// Returns `false` if an IE must be kept as octets, whatever its row.
     fn placeable(key: Self::Key, content: &[u8]) -> bool;
-    /// The IE that a scope keeps as octets, of `key` and `content`, whose octets `M`
-    /// makes: borrowed, or copied.
+    /// Creates an IE kept as octets.
     fn raw<'i, 'o, M: crate::fields::MakeOctets<'i, 'o>>(
         key: Self::Key,
         content: &'i [u8],
     ) -> Self::Raw<'o>;
 }
 
-/// An IE that a scope keeps as octets.
+/// An IE kept as octets, because its scope does not know it or cannot decode
+/// it.
 pub trait Raw {
-    /// Its key.
+    /// The key of the IE.
     type Key;
-    /// Why it does not encode.
+    /// The error of encoding.
     type Error;
-    /// Its key.
+    /// Returns the key.
     fn key(&self) -> Self::Key;
-    /// Write it.
+    /// Writes the IE with its header.
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), Self::Error>;
-    /// How many octets it writes, its header included.
+    /// Returns the size with the header.
     fn encoded_len(&self) -> usize;
-    /// Its content, which a scope reads as the value of its row.
+    /// Returns the content without the header.
     fn content(&self) -> &[u8];
 }
 
-/// The presence of an IE in its table.
+/// Whether a sender must include an IE.
 pub trait Presence: Copy + Eq + Debug {
-    /// The presence of a row that the sender may include: of a row that an interface does
-    /// not have, whose IEs are discarded.
+    /// The presence of an optional IE.
     const OPTIONAL: Self;
-    /// Whether the sender always includes it.
+    /// Returns `true` if a sender always includes the IE.
     fn is_mandatory(self) -> bool;
-    /// Its rank from the strongest: the weakest of several is the one of the highest rank.
+    /// Orders presences from the strongest (lowest) to the weakest.
     fn rank(self) -> u8;
 }
 
-/// The interfaces of a row: one, or a set of them.
+/// An interface, or a set of interfaces.
 pub trait Interfaces: Copy + Eq + Debug {
-    /// No interface.
+    /// The empty set.
     const NONE: Self;
-    /// Whether it has one of `other`.
+    /// Returns `true` if the sets have an interface in common.
     fn has(self, other: Self) -> bool;
-    /// Whether it has each of `other`.
+    /// Returns `true` if this set contains all of `other`.
     fn covers(self, other: Self) -> bool;
-    /// It with `other`.
+    /// Returns the union of the sets.
     fn union(self, other: Self) -> Self;
-    /// Each interface of the set, one by one.
+    /// Returns each interface of the set.
     fn each(self) -> impl Iterator<Item = Self>;
 }
 
-/// How many IEs of a row a scope may have.
+/// How often an IE may appear in a scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Repeat {
-    /// One: the receiver handles the first and ignores the others.
+    /// Once. A receiver uses the first and ignores the others.
     Once,
-    /// As many as there are: "several IEs with the same IE type may be present".
+    /// Any number of times.
     Any,
-    /// At most this many.
+    /// Up to this many times.
     AtMost(u8),
 }
 
 impl Repeat {
-    /// Whether `count` IEs may be there.
+    /// Returns `true` if `count` IEs are allowed.
     pub const fn allows(self, count: usize) -> bool {
         match self {
             Self::Once => count <= 1,
@@ -143,74 +144,65 @@ impl Repeat {
     }
 }
 
-/// One row of a table: an IE that the scope can have, a field of the scope. A field that
-/// several rows of one key share, which the wire does not tell apart, is one row of
-/// those roles.
+/// A row of a table: an IE that a scope can have.
+///
+/// The specification sometimes has several rows with the same IE type. Those
+/// are one `Row` with several [roles](Self::roles).
 #[derive(Debug)]
 pub struct Row<P: Protocol> {
-    /// The name that the table gives the IE. A field that several rows share has the name
-    /// of the IE type, and `roles` the names of the rows.
+    /// The name of the IE.
     pub name: &'static str,
-    /// The key of its IEs: the IE type, or the IE type and its instance.
+    /// The key of the IE.
     pub ie_type: P::Key,
-    /// The rows of the table that the field is, each with its presence, its interfaces
-    /// and how many IEs of it may be there: the row itself, or each row that shares the
-    /// field. [`on`](Self::on) gives what they are on an interface.
+    /// The rows of the specification that this row stands for, usually one.
     pub roles: &'static [Role<P>],
-    /// The table of the content of a grouped IE in this place, for an IE type whose
-    /// content differs by place. `None` for another IE.
+    /// The table of a grouped IE, if its content depends on the parent.
     pub content: Option<&'static Table<P>>,
-    /// Whether the check of the scope evaluates a condition of this row from the other IEs
-    /// of the message.
+    /// Whether a check evaluates the condition of this row.
     pub checked: bool,
 }
 
-/// A row of a table, as the field of a scope has it: the one of a field of its own, or one
-/// of the rows that share a field, which the wire does not tell apart.
+/// A row as the specification writes it.
 #[derive(Debug)]
 pub struct Role<P: Protocol> {
-    /// The name that the table gives the row.
+    /// The name in the specification.
     pub name: &'static str,
-    /// Its presence.
+    /// The presence.
     pub presence: P::Presence,
-    /// How many IEs of it may be there.
+    /// How often the IE may appear.
     pub repeat: Repeat,
-    /// The interfaces that have it.
+    /// The interfaces that have the row.
     pub interfaces: P::Interfaces,
 }
 
-/// A table: of a message, or of the content of a grouped IE in one place.
+/// The table of a message or a grouped IE.
 #[derive(Debug)]
 pub struct Table<P: Protocol> {
-    /// Its number in the specification.
+    /// The number of the table in the specification.
     pub id: &'static str,
-    /// The name of the message or of the IE.
+    /// The name of the message or IE.
     pub name: &'static str,
-    /// The message type of a message, or the IE type of a grouped IE.
+    /// The message type or IE type.
     pub code: u16,
-    /// Its rows, in the order of the table.
+    /// The rows, in the order of the specification.
     pub rows: &'static [Row<P>],
-    /// The interfaces that have a constructor of their own, for a table whose mandatory
-    /// IEs differ between them: none for a table of one `new()`.
+    /// The interfaces with a constructor of their own. Empty if there is only
+    /// `new()`.
     pub constructors: P::Interfaces,
 }
 
-/// What a row is on an interface, or on a set of them, as [`Row::on`] gives it.
+/// The rules for a row on some interfaces. See [`Row::on`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct On<P: Protocol> {
-    /// Its presence: the weakest of its roles there; on a set of interfaces, the weakest on
-    /// each, and `None` where one of them lacks the row, which a message on the set may
-    /// have and needs on none, whatever the condition beside it.
+    /// The weakest presence, or `None` if one of the interfaces lacks the row.
     pub presence: Option<P::Presence>,
-    /// How many IEs of it a message needs: one for each of its mandatory roles there.
+    /// The minimum number of IEs.
     pub needed: usize,
-    /// How many IEs of it a message may have: as many as its roles there allow, `Once` for
-    /// one.
+    /// The maximum number of IEs.
     pub most: Repeat,
 }
 
-/// How many IEs `roles` allow together, `usize::MAX` for any number: what the field of a
-/// row holds, which the table macro asserts.
+/// Returns how many IEs the roles allow together, `usize::MAX` for any number.
 #[allow(dead_code)]
 pub const fn capacity<P: Protocol>(roles: &[Role<P>]) -> usize {
     let mut at = 0;
@@ -227,12 +219,12 @@ pub const fn capacity<P: Protocol>(roles: &[Role<P>]) -> usize {
 }
 
 impl<P: Protocol> Row<P> {
-    /// What the row is on `interfaces`: `None` where none of them has it, as its IEs are
-    /// discarded there. On a set of interfaces, a message may have the IEs of the roles of
-    /// any of them, and needs what each of them needs: the weakest presence of each, none
-    /// where one of them lacks the row, and the fewest IEs that one of them needs.
+    /// Returns the rules for this row on some interfaces.
+    ///
+    /// Returns `None` if none of them has the row. With several interfaces, the
+    /// rules are the least strict ones.
     pub fn on(&self, interfaces: P::Interfaces) -> Option<On<P>> {
-        // A row of one role, as most are: its presence where each of the interfaces has it
+        // Fast path: most rows have one role.
         match self.roles {
             [role] if role.interfaces.has(interfaces) => {
                 let each = role.interfaces.covers(interfaces);
@@ -249,8 +241,7 @@ impl<P: Protocol> Row<P> {
         }
     }
 
-    /// Whether the row is a list in the tree of its scope: of a role that may be there more
-    /// than once, or of roles that share the field.
+    /// Returns `true` if the row is a list in the tree of its scope.
     pub fn is_list(&self) -> bool {
         match self.roles {
             [role] => role.repeat != Repeat::Once,
@@ -259,15 +250,14 @@ impl<P: Protocol> Row<P> {
     }
 }
 
-/// What rows of `roles` are on `interfaces`, as [`Row::on`] says.
+/// Same as [`Row::on`], for a list of roles.
 #[doc(hidden)]
 pub fn on_roles<P: Protocol>(roles: &[Role<P>], interfaces: P::Interfaces) -> Option<On<P>> {
     if !roles.iter().any(|role| role.interfaces.has(interfaces)) {
         return None;
     }
     let rank = |presence: &P::Presence| presence.rank();
-    // Of each interface: the weakest presence of its roles, and the IEs of its mandatory
-    // roles.
+    // Per interface: the weakest presence, and the number of mandatory IEs.
     let each = interfaces.each().map(|one| {
         let there = roles.iter().filter(move |role| role.interfaces.has(one));
         let presence = there.clone().map(|role| role.presence).max_by_key(rank);
@@ -303,31 +293,29 @@ pub fn on_roles<P: Protocol>(roles: &[Role<P>], interfaces: P::Interfaces) -> Op
 }
 
 impl<P: Protocol> Table<P> {
-    /// The interfaces that its rows have.
+    /// Returns the interfaces that at least one row has.
     pub fn interfaces(&self) -> P::Interfaces {
         let roles = self.rows.iter().flat_map(|row| row.roles.iter());
         roles.fold(P::Interfaces::NONE, |all, role| all.union(role.interfaces))
     }
 
-    /// The row of `ie_type`.
+    /// Returns the row for a key.
     pub fn row_of(&self, ie_type: P::Key) -> Option<&'static Row<P>> {
         let rows: &'static [Row<P>] = self.rows;
         rows.iter().find(|row| row.ie_type == ie_type)
     }
 }
 
-/// The values of a field of a scope: one, in its place or boxed, or a list. The
-/// functions that each table writes for its rows call one generic function per kind of
-/// field and type of value, which all the tables share.
+/// A field of a scope: one value or a list.
 pub trait FieldValues<T> {
-    /// The values, in their order.
+    /// Returns the values.
     fn values(&self) -> &[T];
-    /// The first value: that of a field that is there once.
+    /// Returns the first value.
     #[inline(always)]
     fn first(&self) -> Option<&T> {
         self.values().first()
     }
-    /// Set the value, or add it to the list.
+    /// Sets the value, or appends it to the list.
     fn add(&mut self, value: T);
 }
 
@@ -378,19 +366,17 @@ impl<T> FieldValues<T> for crate::fields::List<T> {
     }
 }
 
-/// What holds the values of a row that is a list: a [`List`](crate::fields::List), which
-/// holds its first value in place, for values that borrow nothing, which are small, and a
-/// `Vec` for grouped IEs and values that borrow octets.
+/// A list of IEs: a [`List`](crate::fields::List) or a `Vec`.
 pub trait Entries<T>:
     Default + core::ops::Deref<Target = [T]> + core::ops::DerefMut + FieldValues<T>
 {
-    /// Add a value at the end.
+    /// Appends a value.
     fn push(&mut self, value: T);
-    /// Take the last value.
+    /// Removes the last value and returns it.
     fn pop(&mut self) -> Option<T>;
-    /// The values that the heap holds room for.
+    /// Returns the number of values that fit in the heap allocation.
     fn capacity(&self) -> usize;
-    /// Make room for `additional` values.
+    /// Reserves capacity for `additional` more values.
     fn reserve_exact(&mut self, additional: usize);
 }
 
@@ -432,106 +418,100 @@ impl<T> Entries<T> for crate::fields::List<T> {
     }
 }
 
-/// An entry of the `order` of a scope, the order of the wire, which a decoded message keeps
-/// when its IEs are not in the order of their tables, so that it encodes back byte for
-/// byte: the next value of a field, or the next IE of the scope's `raw`. A scope without
-/// an order is encoded in the order of its table, each IE of its `raw` after the values of
-/// its row and those of no row last; a value added to a scope of an order goes in the
-/// place of its row.
+/// The next IE in the original order of a decoded scope.
+///
+/// A scope keeps this order only if it differs from the order of its table. It
+/// lets a decoded message encode back to the same octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placed<K> {
-    /// The next value of the field of this key.
+    /// The next value of the field with this key.
     Field(K),
-    /// The next IE of the scope's raw IEs.
+    /// The next IE kept as octets.
     Raw,
 }
 
-/// What a typed scope did with an IE of its octets.
+/// What happened to an IE while decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placing {
-    /// It is the value of its field.
+    /// It was stored in its field.
     Placed,
-    /// Its row is there as many times as the table allows already.
+    /// Its row already has the maximum number of values.
     Repeated,
-    /// Its value does not decode as the type of its row.
+    /// It does not decode as the type of its row.
     Malformed,
-    /// The table has no row of its key.
+    /// The table has no row for it.
     Unexpected,
 }
 
-/// What the table macro writes for a message or a grouped IE, which the code of every
-/// scope takes: the fields by key, the raw IEs and the order.
+/// A message or a grouped IE. The [`table!`](crate::table) macro implements it.
 pub trait Scope<'a>: Default {
-    /// Its protocol.
+    /// The protocol.
     type P: Protocol;
-    /// The table of the scope.
+    /// Returns the table.
     fn table() -> &'static Table<Self::P>;
-    /// The position in the table of the row of `ie_type`.
+    /// Returns the index of the row for a key.
     fn position(ie_type: <Self::P as Protocol>::Key) -> Option<usize>;
-    /// Whether a list of the scope is of values large enough to be sized before it is
-    /// filled, by a first pass over the IEs.
+    /// Whether decoding reserves the lists before it fills them.
     const PRESIZE: bool;
-    /// Size the lists for the IEs of `octets`.
+    /// Reserves the lists for the IEs in `octets`.
     fn presize(&mut self, octets: &[u8]);
-    /// Read the content of an IE of `ie_type` into its field.
+    /// Decodes an IE into its field.
     fn place<'i, M: crate::fields::MakeOctets<'i, 'a>>(
         &mut self,
         ie_type: <Self::P as Protocol>::Key,
         body: &'i [u8],
     ) -> Placing;
-    /// Write the `nth` value of the field of `ie_type`: `false` for one that is not there.
+    /// Writes value `nth` of a field. Returns `false` if there is none.
     fn emit(
         &self,
         ie_type: <Self::P as Protocol>::Key,
         nth: usize,
         out: &mut Vec<u8>,
     ) -> Result<bool, <Self::P as Protocol>::Error>;
-    /// How many octets the IEs of the scope have, their headers included.
+    /// Returns the size of all IEs with their headers.
     fn encoded_len(&self) -> usize;
-    /// Write every field, in the order of the table.
+    /// Writes all fields in the order of the table.
     fn encode_fields(&self, out: &mut Vec<u8>) -> Result<(), <Self::P as Protocol>::Error>;
-    /// The octets that the scope takes beyond its own size: its lists and boxes, and the
-    /// IEs that it keeps as octets. 0 where its crate does not count them.
+    /// Returns the heap memory in use, or 0 if the crate does not measure it.
     fn held(&self) -> usize {
         0
     }
-    /// How many values the field of `ie_type` has.
+    /// Returns the number of values of a field.
     fn count(&self, ie_type: <Self::P as Protocol>::Key) -> usize;
-    /// Remove the values of the field of `ie_type`.
+    /// Removes the values of a field.
     fn clear(&mut self, ie_type: <Self::P as Protocol>::Key);
-    /// Whether `octets` decode as the value of the field of `ie_type`.
+    /// Returns `true` if `octets` decode as a value of the field.
     fn decodes(&self, ie_type: <Self::P as Protocol>::Key, octets: &[u8]) -> bool;
-    /// Whether its octets read as the scope: it keeps no IE as octets, has no more values
-    /// of a row than the row takes, and each value writes octets that read as it, here
-    /// and in each grouped IE that it holds. A null length reads as no value, and a raw IE
-    /// as what its octets are.
+    /// Returns `true` if encoding and decoding the scope would give the same
+    /// scope.
     fn plain(&self) -> bool;
-    /// Whether it has no IE: its octets are none.
+    /// Returns `true` if there are no IEs.
     fn is_empty(&self) -> bool;
-    /// The IEs that the scope keeps as octets.
+    /// Returns the IEs kept as octets.
     fn raw(&self) -> &[<Self::P as Protocol>::Raw<'a>];
-    /// The same, to change.
+    /// Returns the IEs kept as octets, to change them.
     fn raw_mut(&mut self) -> &mut Vec<<Self::P as Protocol>::Raw<'a>>;
-    /// The order of the wire, when it is not that of the table.
+    /// Returns the original order, or an empty slice if it is that of the
+    /// table.
     fn order(&self) -> &[Placed<<Self::P as Protocol>::Key>];
-    /// The same, to change.
+    /// Returns the original order, to change it.
     fn order_mut(&mut self) -> &mut Vec<Placed<<Self::P as Protocol>::Key>>;
-    /// The scope decoded from its own encoding, which borrows nothing: `None` for one
-    /// that does not encode or whose encoding does not decode.
+    /// Encodes the scope and decodes it again into an owned scope.
+    ///
+    /// Returns `None` if either step fails.
     fn reread(&self) -> Option<Self>;
 }
 
-/// A mandatory row that a scope lacks, as the accessor of the row that `table!` writes
-/// gives it: the scope, its table and the row.
+/// The error of an accessor when a mandatory IE is missing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Missing {
-    /// The name of the scope: its message or its grouped IE.
+    /// The name of the message or grouped IE.
     pub scope: &'static str,
-    /// The number of its table in the specification, or of its clause.
+    /// The number of its table or clause.
     pub id: &'static str,
-    /// The name of the row.
+    /// The name of the missing IE.
     pub row: &'static str,
-    /// Whether the table has the row mandatory.
+    /// Whether the table says that the IE is mandatory.
     pub mandatory: bool,
 }
 
@@ -553,13 +533,12 @@ impl core::fmt::Display for Missing {
 
 impl core::error::Error for Missing {}
 
-/// A message of another type than the one that a reader asks for, as the accessor of a
-/// message that [`messages!`](crate::messages) writes gives it: the names of both.
+/// The error of an accessor when a message has another type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WrongMessage {
-    /// The name of the message asked for.
+    /// The name of the expected message.
     pub expected: &'static str,
-    /// The name of the message, or `None` for a type that the tables do not have.
+    /// The name of the actual message, or `None` if its type is unknown.
     pub found: Option<&'static str>,
 }
 
@@ -574,15 +553,13 @@ impl core::fmt::Display for WrongMessage {
 
 impl core::error::Error for WrongMessage {}
 
-/// The key of an IE of a scope's protocol.
 type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
-/// Why a scope's protocol does not encode.
 type Error<'a, S> = <<S as Scope<'a>>::P as Protocol>::Error;
-/// Why a scope's IEs do not frame.
 type Fault<'a, S> = <<S as Scope<'a>>::P as Protocol>::Fault;
 
-/// Decode a grouped IE in a box that `slot`, which is empty, takes: `false`, and the slot
-/// left empty, for octets that are not one.
+/// Decodes a grouped IE into `slot`.
+///
+/// Returns `false` and leaves `slot` empty if the octets do not decode.
 pub fn decode_boxed<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     slot: &mut Option<alloc::boxed::Box<S>>,
     octets: &'i [u8],
@@ -595,7 +572,7 @@ pub fn decode_boxed<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     true
 }
 
-/// The scope of `octets`, whose octets `M` makes: borrowed, or copied.
+/// Decodes a scope. `M` chooses whether it borrows the octets.
 pub fn decode_scope<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     octets: &'i [u8],
 ) -> Result<S, Fault<'a, S>> {
@@ -604,9 +581,10 @@ pub fn decode_scope<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     Ok(scope)
 }
 
-/// The scope of `octets`, in `scope`, which is empty; its large lists sized first by a
-/// pass over its IEs where `presize` asks for it: a message, whose lists of grouped IEs
-/// are long, and not a grouped IE, whose lists are short or empty.
+/// Decodes a scope into `scope`, which must be empty.
+///
+/// `presize` reserves the lists with an extra pass over the IEs. This pays off
+/// for messages, not for grouped IEs.
 pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     scope: &mut S,
     octets: &'i [u8],
@@ -615,12 +593,10 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     if presizes::<S>(presize) {
         scope.presize(octets);
     }
-    // No order is kept while the IEs come in the order of the table, which encoding the
-    // scope without one gives back.
+    // Stays `None` while the IEs follow the order of the table.
     let mut order: Option<Vec<Placed<Key<'a, S>>>> = None;
     let mut last = (0, false);
-    // The rows there once whose first IE the scope keeps as octets, of a null length or
-    // not decoding: the receiver handles that first one, and ignores the others.
+    // A receiver uses the first IE of a row, even if it is empty or malformed.
     let mut kept_first: Vec<Key<'a, S>> = Vec::new();
     for ie in <S::P as Protocol>::ies(octets) {
         let (ie_type, body) = ie?;
@@ -629,7 +605,6 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             false if kept_first.contains(&ie_type) => Placing::Repeated,
             false => scope.place::<M>(ie_type, body),
         };
-        // No row is of a type that a scope never places, which a null length leaves out.
         if unread(placing, body) && once::<S>(ie_type) && !kept_first.contains(&ie_type) {
             kept_first.push(ie_type);
         }
@@ -651,7 +626,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             last = at;
             continue;
         }
-        // The first IE out of the order of the table: those before it were in that order.
+        // The first IE out of order: fill in the order of those before it.
         let raws = scope.raw();
         let before = match placed {
             Placed::Raw => &raws[..raws.len() - 1],
@@ -666,30 +641,23 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     Ok(())
 }
 
-/// Whether a scope sizes its lists first: a message whose lists are of large values.
 fn presizes<'a, S: Scope<'a>>(presize: bool) -> bool {
     presize && S::PRESIZE
 }
 
-/// Whether an IE of `body` that a scope placed so is kept as octets unread: of a null
-/// length, or that does not decode as its row's value.
 fn unread(placing: Placing, body: &[u8]) -> bool {
     placing == Placing::Malformed || body.is_empty()
 }
 
-/// Whether the row of `ie_type` in a scope is there once.
 fn once<'a, S: Scope<'a>>(ie_type: Key<'a, S>) -> bool {
     S::table().row_of(ie_type).is_some_and(|row| !row.is_list())
 }
 
-/// Where an IE goes in the order of a table: at the position of its row, an IE that the
-/// scope keeps as octets after the values of its row, and one of no row after every row.
+// IEs kept as octets come after the values of their row; unknown IEs come last.
 fn rank<'a, S: Scope<'a>>(ie_type: Key<'a, S>, kept: bool) -> (usize, bool) {
     (S::position(ie_type).unwrap_or(usize::MAX), kept)
 }
 
-/// The order of a scope that has `count` values of each row and keeps `raws`, in the order
-/// of its table: each row, its values then its kept IEs, and the kept IEs of no row last.
 fn in_table_order<P: Protocol>(
     table: &Table<P>,
     raws: &[P::Raw<'_>],
@@ -709,14 +677,11 @@ fn in_table_order<P: Protocol>(
     order
 }
 
-/// Keep `order` in `scope`, unless it is the order of the table, which the scope without
-/// one is encoded in: then nothing is kept, and a scope that is changed stays in that order.
+/// Sets the order of a scope, unless it is that of the table.
 pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<Key<'a, S>>>) {
     let table = S::table();
     let ordered = in_table_order(table, scope.raw(), |ie_type| scope.count(ie_type));
-    // The order of the table puts the kept IEs of each row with it, in the order of the
-    // rows, and those of no row last: kept IEs in another order need the order kept too,
-    // which says only where each kept IE is and not which.
+    // The order must also be kept if the raw IEs are not grouped by row.
     let position = |ie: &<S::P as Protocol>::Raw<'a>| {
         table.rows.iter().position(|row| row.ie_type == ie.key())
     };
@@ -731,18 +696,16 @@ pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<Key<'a, S>>
     };
 }
 
-/// An entry of a row in the tree of its scope: a value of its field, or an IE that the
-/// scope keeps as octets, by its position among them.
+/// An entry of a row in the tree of a scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
-    /// The value of this position in the field.
+    /// A value, with its index in the field.
     Value(usize),
-    /// The IE of this position in the scope's raw IEs.
+    /// An IE kept as octets, with its index in the raw IEs.
     Kept(usize),
 }
 
-/// The entries of the row of `ie_type`, as the tree of the scope lists them: in the order
-/// of the wire as far as the scope keeps one, then the values, then the kept IEs.
+/// Calls `each` for every entry of a row, in the order of the tree.
 pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, mut each: impl FnMut(Entry)) {
     let (raws, count) = (scope.raw(), scope.count(ie_type));
     let (mut values, mut kept) = (0, 0);
@@ -769,8 +732,9 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, mut each: im
     }
 }
 
-/// The position in the tree of `scope` of its value `nth` of `ie_type`: an IE kept as
-/// octets has a position of its own before or between the values.
+/// Returns the index of value `nth` in the tree.
+///
+/// It differs from `nth` if the row has IEs kept as octets.
 pub fn place<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, nth: usize) -> usize {
     let kept = scope.raw().iter().any(|ie| ie.key() == ie_type);
     match S::table().row_of(ie_type).filter(|_| kept) {
@@ -779,8 +743,7 @@ pub fn place<'a, S: Scope<'a>>(scope: &S, ie_type: Key<'a, S>, nth: usize) -> us
     }
 }
 
-/// The position of each value of `row` in the list of the row in the tree of the scope,
-/// which keeps IEs of the row as octets: the tree lists the values and those IEs.
+/// Returns the index in the tree of each value of a row.
 pub fn value_positions<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>) -> Vec<usize> {
     let mut positions = Vec::new();
     positions_of(scope, row, |entry, position| {
@@ -791,8 +754,10 @@ pub fn value_positions<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>) -> Vec<usiz
     positions
 }
 
-/// The same of each IE that the scope keeps as octets, by its position in `raw`: `None`
-/// for one of no row too.
+/// Returns the index in the tree of each IE kept as octets.
+///
+/// This is `None` for an unknown IE, and for the only entry of a row that is not a
+/// list.
 pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     let raws = scope.raw();
     let mut positions = alloc::vec![None; raws.len()];
@@ -812,7 +777,6 @@ pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     positions
 }
 
-/// Each entry of `row` with its position in the tree, and how many there are.
 fn positions_of<'a, S: Scope<'a>>(
     scope: &S,
     row: &Row<S::P>,
@@ -826,14 +790,14 @@ fn positions_of<'a, S: Scope<'a>>(
     entries
 }
 
-/// More than the rows of a table, which the table macro asserts: the counts of each row
-/// that the encoder keeps on the stack, of 16 bits: a scope of more IEs in a row than they
-/// count does not encode, its length being more than 65,535 octets.
+/// The maximum number of rows in a table.
 pub const MAX_ROWS: usize = 128;
 
-/// Write `scope`: in the order that it keeps, with the values that were added since in
-/// the places of their rows, or in the order of its table, where an IE that it keeps as
-/// octets follows the values of its row, and one of no row comes last.
+/// Writes the IEs of a scope.
+///
+/// They are written in their original order, if the scope has one. Otherwise
+/// they follow the table: the values of each row, its IEs kept as octets, and
+/// the unknown IEs last.
 pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<(), Error<'a, S>> {
     let order = scope.order();
     let table = S::table();
@@ -859,7 +823,7 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
         }
         return Ok(());
     }
-    // How many values of each row the order has: those after are added.
+    // Values beyond these counts were added after decoding.
     let mut ordered = [0u16; MAX_ROWS];
     for placed in order {
         if let Placed::Field(ie_type) = placed

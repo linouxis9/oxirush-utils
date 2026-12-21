@@ -15,17 +15,18 @@
    limitations under the License.
 */
 
-//! A list that holds its first value in place.
+//! A list that stores a single value without an allocation.
 
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-/// A list that holds its first value in place, and its values on the heap from the
-/// second: a row that is a list of small values, which most messages give one value,
-/// takes nothing of the heap for it.
+/// A list like `Vec` that stores a single value without an allocation.
 ///
-/// It reads as a slice, and is built as a `Vec` is.
+/// Most messages carry one value where the protocol allows several. The heap is
+/// used from the second value on.
+///
+/// `List` dereferences to a slice.
 ///
 /// ```
 /// use oxirush_utils::fields::List;
@@ -54,12 +55,12 @@ enum Repr<T> {
 }
 
 impl<T> List<T> {
-    /// No value.
+    /// Creates an empty list.
     pub const fn new() -> Self {
         Self(Repr::One(None))
     }
 
-    /// The values, in their order.
+    /// Returns the values as a slice.
     #[inline]
     pub fn as_slice(&self) -> &[T] {
         match &self.0 {
@@ -68,7 +69,7 @@ impl<T> List<T> {
         }
     }
 
-    /// The values, to change them.
+    /// Returns the values as a mutable slice.
     #[inline]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         match &mut self.0 {
@@ -77,8 +78,8 @@ impl<T> List<T> {
         }
     }
 
-    /// The values that the heap holds room for: none while the list holds one value or
-    /// none.
+    /// Returns the number of values that fit in the heap allocation, or 0 if
+    /// there is none.
     #[inline]
     pub fn capacity(&self) -> usize {
         match &self.0 {
@@ -87,7 +88,7 @@ impl<T> List<T> {
         }
     }
 
-    /// The values in a `Vec`, which the heap holds from the first.
+    // Moves the values to the heap.
     fn many(&mut self, additional: usize) -> &mut Vec<T> {
         if let Repr::One(one) = &mut self.0 {
             let mut many = Vec::with_capacity(usize::from(one.is_some()) + additional);
@@ -100,7 +101,7 @@ impl<T> List<T> {
         }
     }
 
-    /// Add a value at the end.
+    /// Appends a value.
     #[inline]
     pub fn push(&mut self, value: T) {
         match &mut self.0 {
@@ -110,7 +111,7 @@ impl<T> List<T> {
         }
     }
 
-    /// Take the last value.
+    /// Removes the last value and returns it.
     pub fn pop(&mut self) -> Option<T> {
         match &mut self.0 {
             Repr::One(one) => one.take(),
@@ -118,11 +119,11 @@ impl<T> List<T> {
         }
     }
 
-    /// Put a value at `index`, before the value that was there.
+    /// Inserts a value at `index`.
     ///
     /// # Panics
     ///
-    /// `index` is past the end of the list.
+    /// Panics if `index > len`.
     pub fn insert(&mut self, index: usize, value: T) {
         match &mut self.0 {
             Repr::One(one @ None) if index == 0 => *one = Some(value),
@@ -130,11 +131,11 @@ impl<T> List<T> {
         }
     }
 
-    /// Take the value at `index`, and move those after it back.
+    /// Removes the value at `index` and returns it.
     ///
     /// # Panics
     ///
-    /// `index` is past the last value.
+    /// Panics if `index >= len`.
     pub fn remove(&mut self, index: usize) -> T {
         match &mut self.0 {
             Repr::One(one) if index == 0 && one.is_some() => one.take().unwrap(),
@@ -143,7 +144,7 @@ impl<T> List<T> {
         }
     }
 
-    /// Keep the values that `keep` is true of.
+    /// Keeps only the values for which `keep` returns `true`.
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         match &mut self.0 {
             Repr::One(one) => {
@@ -155,7 +156,7 @@ impl<T> List<T> {
         }
     }
 
-    /// Keep the first `length` values.
+    /// Shortens the list to `length` values.
     pub fn truncate(&mut self, length: usize) {
         match &mut self.0 {
             Repr::One(one) if length == 0 => *one = None,
@@ -164,13 +165,14 @@ impl<T> List<T> {
         }
     }
 
-    /// Remove every value. A list that the heap held values of keeps its room.
+    /// Removes all values. The capacity stays.
     pub fn clear(&mut self) {
         self.truncate(0);
     }
 
-    /// Make room on the heap for `additional` values beside those of the list, where it
-    /// holds more than one then.
+    /// Reserves capacity for `additional` more values.
+    ///
+    /// Does nothing if the list would hold at most one value.
     pub fn reserve_exact(&mut self, additional: usize) {
         match &mut self.0 {
             Repr::One(one) if usize::from(one.is_some()) + additional <= 1 => {}
@@ -259,7 +261,7 @@ impl<T> Extend<T> for List<T> {
     }
 }
 
-/// The values of a list, which it gives up.
+/// An iterator that owns the values of a [`List`].
 pub struct IntoIter<T>(Inner<T>);
 
 enum Inner<T> {
@@ -383,7 +385,7 @@ impl<T: core::hash::Hash> core::hash::Hash for List<T> {
     }
 }
 
-/// The values, as a slice prints them.
+/// Writes the values like a slice.
 impl<T: fmt::Debug> fmt::Debug for List<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_slice().fmt(formatter)

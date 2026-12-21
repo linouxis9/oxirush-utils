@@ -15,8 +15,7 @@
    limitations under the License.
 */
 
-//! The value of a tree: JSON whose objects keep their members in the order in which they
-//! are written, whatever the features of `serde_json` in a build.
+//! A JSON value whose objects keep the order of their members.
 
 use alloc::borrow::Cow;
 use alloc::string::String;
@@ -26,14 +25,12 @@ use core::ops;
 
 pub use serde_json::Number;
 
-/// A tree: a JSON value whose objects keep their members in the order in which they were
-/// written, which is that of the specification for the tree of a message.
+/// A JSON value whose objects keep the order of their members.
 ///
-/// It has the variants of `serde_json::Value` and its usual calls, and converts to and
-/// from one. Two objects are equal when they have the same members, whatever their
-/// order, as two JSON objects are. It prints as JSON, its members in their order, and
-/// `{:#}` prints it indented. A member is `tree["name"]` and an entry `tree[0]`, which
-/// are `null` where the tree has none.
+/// It works like `serde_json::Value` and converts to and from it. `Display`
+/// writes compact JSON, and `{:#}` writes indented JSON.
+///
+/// Two objects are equal if they have the same members, in any order.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -57,90 +54,83 @@ pub enum Value {
     Bool(bool),
     /// A number.
     Number(Number),
-    /// A string: text of its own, or a name that the program holds, as the name of a
-    /// value of an enumeration, which is not copied.
+    /// A string. A `&'static str` is not copied.
     String(Cow<'static, str>),
     /// A list.
     Array(Vec<Value>),
-    /// An object, its members in the order in which they were written.
+    /// An object.
     Object(Map),
 }
 
-/// The members of an object of a tree, in the order in which they were written: a member
-/// that is added goes at the end, one that is given another value keeps its place, and
-/// one that is taken out leaves the others in theirs.
+/// The members of an object, in the order in which they were added.
 ///
-/// It is a list, which is searched for a name: a value of a protocol has a few dozen
-/// members at most, as the 84 bits of a 5GMM capability, and a search of so few names
-/// takes less than a map. An object that is read from a format has 4096 members at most.
-/// A name is text of its own or one that the program holds, as the name of a member of
-/// a type, which is not copied.
+/// Members are found by a linear search, which is fast for the few members of a
+/// protocol value. An object that is parsed may have at most 4096 members.
 #[derive(Clone, Default)]
 pub struct Map {
     members: Vec<(Cow<'static, str>, Value)>,
 }
 
-/// The most members that an object that is read has: far more than a value of a protocol
-/// has, and few enough that a search of each name stays short.
+// Keeps the linear search of a parsed object short.
 const MOST_MEMBERS: usize = 4096;
 
 impl Map {
-    /// An object without members.
+    /// Creates an empty object.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// An object without members, with room for `capacity` of them.
+    /// Creates an empty object with room for `capacity` members.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
             members: Vec::with_capacity(capacity),
         }
     }
 
-    /// How many members it has.
+    /// Returns the number of members.
     pub fn len(&self) -> usize {
         self.members.len()
     }
 
-    /// Whether it has none.
+    /// Returns `true` if there are no members.
     pub fn is_empty(&self) -> bool {
         self.members.is_empty()
     }
 
-    /// Take every member out.
+    /// Removes all members.
     pub fn clear(&mut self) {
         self.members.clear();
     }
 
-    /// The position of the member of this name.
     fn position(&self, name: &str) -> Option<usize> {
         self.members.iter().position(|(known, _)| known == name)
     }
 
-    /// The member of this name.
+    /// Returns the value of a member.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.get_key_value(name).map(|(_, value)| value)
     }
 
-    /// The member of this name, to change.
+    /// Returns the value of a member, to change it.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         let member = self.members.iter_mut().find(|(known, _)| known == name);
         member.map(|(_, value)| value)
     }
 
-    /// The member of this name, with its name as the object has it.
+    /// Returns a member with its name.
     pub fn get_key_value(&self, name: &str) -> Option<(&str, &Value)> {
         let member = self.members.iter().find(|(known, _)| known == name);
         member.map(|(name, value)| (&**name, value))
     }
 
-    /// Whether it has a member of this name.
+    /// Returns `true` if there is a member with this name.
     pub fn contains_key(&self, name: &str) -> bool {
         self.position(name).is_some()
     }
 
-    /// Give the member `name` the value `value`: at its place when the object has it,
-    /// and at the end otherwise. The value that it had, if any.
+    /// Sets a member and returns its old value.
+    ///
+    /// A new member goes to the end. An existing one keeps its place.
     pub fn insert(&mut self, name: Cow<'static, str>, value: Value) -> Option<Value> {
         match self.get_mut(&name) {
             Some(was) => Some(core::mem::replace(was, value)),
@@ -151,11 +141,10 @@ impl Map {
         }
     }
 
-    /// Add the member `name` at the end without searching for it, for a name that the
-    /// object does not have: the members of a value that a type writes one after the
-    /// other. A name that the object has is a logic error: a debug build panics, and
-    /// otherwise the object has the name twice, of which `get` and `insert` see the
-    /// first.
+    /// Adds a member at the end without checking whether the name exists.
+    ///
+    /// The name must be new. A debug build panics if it is not. A release build
+    /// then has the name twice, and lookups find the first one.
     #[inline]
     pub fn push(&mut self, name: Cow<'static, str>, value: Value) {
         debug_assert!(
@@ -165,19 +154,20 @@ impl Map {
         self.members.push((name, value));
     }
 
-    /// Put back at `position` a member that was taken out of it, for the undo of an edit.
+    // Undoes a removal.
     pub(crate) fn insert_at(&mut self, position: usize, name: Cow<'static, str>, value: Value) {
         let position = position.min(self.members.len());
         self.members.insert(position, (name, value));
     }
 
-    /// Take the member `name` out, and leave the others in their order.
+    /// Removes a member and returns its value. The other members keep their
+    /// order.
     pub fn shift_remove(&mut self, name: &str) -> Option<Value> {
         let position = self.position(name)?;
         Some(self.members.remove(position).1)
     }
 
-    /// The member `name`, to give it a value when it has none.
+    /// Returns the entry of a member, to set it only if it is absent.
     pub fn entry(&mut self, name: impl Into<Cow<'static, str>>) -> Entry<'_> {
         let name = name.into();
         match self.position(&name) {
@@ -186,17 +176,17 @@ impl Map {
         }
     }
 
-    /// Keep the members for which `keep` says so.
+    /// Keeps only the members for which `keep` returns `true`.
     pub fn retain(&mut self, mut keep: impl FnMut(&str, &mut Value) -> bool) {
         self.members.retain_mut(|(name, value)| keep(name, value));
     }
 
-    /// The members, in their order.
+    /// Returns an iterator over the members.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&str, &Value)> + ExactSizeIterator {
         self.members.iter().map(|(name, value)| (&**name, value))
     }
 
-    /// The members, in their order, to change their values.
+    /// Returns an iterator over the members with mutable values.
     pub fn iter_mut(
         &mut self,
     ) -> impl DoubleEndedIterator<Item = (&str, &mut Value)> + ExactSizeIterator {
@@ -205,30 +195,28 @@ impl Map {
             .map(|(name, value)| (&**name, value))
     }
 
-    /// The names of the members, in their order.
+    /// Returns an iterator over the names.
     pub fn keys(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.members.iter().map(|(name, _)| &**name)
     }
 
-    /// The values of the members, in their order.
+    /// Returns an iterator over the values.
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &Value> + ExactSizeIterator {
         self.members.iter().map(|(_, value)| value)
     }
 
-    /// The values of the members, in their order, to change them.
+    /// Returns an iterator over the mutable values.
     pub fn values_mut(
         &mut self,
     ) -> impl DoubleEndedIterator<Item = &mut Value> + ExactSizeIterator {
         self.members.iter_mut().map(|(_, value)| value)
     }
 
-    /// The members, from the first, which have each their own name.
+    // The names must be unique.
     pub(crate) fn from_members(members: Vec<(Cow<'static, str>, Value)>) -> Self {
         Self { members }
     }
 
-    /// The positions of the members, in the order of their names, and in that of the
-    /// object for one name.
     fn by_name(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.members.len()).collect();
         order.sort_by(|a, b| self.members[*a].0.cmp(&self.members[*b].0));
@@ -236,16 +224,16 @@ impl Map {
     }
 }
 
-/// A member of an object, which has a value or none yet: [`Map::entry`].
+/// A member that may be absent. See [`Map::entry`].
 pub enum Entry<'m> {
-    /// The member has this value.
+    /// The member exists and has this value.
     Occupied(&'m mut Value),
-    /// The object has no member of this name.
+    /// The member does not exist.
     Vacant(&'m mut Map, Cow<'static, str>),
 }
 
 impl<'m> Entry<'m> {
-    /// The value of the member, which is `value` when the object had none.
+    /// Returns the value, after setting it to `value` if it was absent.
     pub fn or_insert(self, value: Value) -> &'m mut Value {
         match self {
             Entry::Occupied(value) => value,
@@ -262,12 +250,12 @@ impl<'m> Entry<'m> {
 }
 
 impl PartialEq for Map {
-    /// Two objects are equal when they have the same members, whatever their order.
+    /// Two objects are equal if they have the same members, in any order.
     fn eq(&self, other: &Self) -> bool {
         if self.len() != other.len() {
             return false;
         }
-        // In the same order, as two trees of one type are: a member after the other.
+        // Fast path: the same order.
         let mut pairs = self.members.iter().zip(&other.members);
         if pairs.all(|((a, _), (b, _))| a == b) {
             return self
@@ -276,7 +264,7 @@ impl PartialEq for Map {
                 .zip(&other.members)
                 .all(|((_, a), (_, b))| a == b);
         }
-        // Otherwise by the order of the names (each name is there once).
+        // Otherwise compare the members sorted by name.
         let (mine, theirs) = (self.by_name(), other.by_name());
         mine.iter().zip(&theirs).all(|(a, b)| {
             let ((a_name, a), (b_name, b)) = (&self.members[*a], &other.members[*b]);
@@ -329,8 +317,7 @@ impl IntoIterator for Map {
 }
 
 impl FromIterator<Member> for Map {
-    /// The members in the order of the iterator; a name that comes again gives its member
-    /// the last value, at the place of the first.
+    /// If a name repeats, the last value wins and keeps the first place.
     fn from_iter<I: IntoIterator<Item = Member>>(members: I) -> Self {
         let members = members.into_iter();
         let mut map = Map::with_capacity(members.size_hint().0);
@@ -340,8 +327,7 @@ impl FromIterator<Member> for Map {
 }
 
 impl Extend<Member> for Map {
-    /// The members after those of the object, as [`insert`](Map::insert) adds them one
-    /// after the other.
+    /// Adds each member like [`insert`](Map::insert).
     fn extend<I: IntoIterator<Item = Member>>(&mut self, members: I) {
         let members = members.into_iter();
         self.members.reserve(members.size_hint().0);
@@ -356,7 +342,7 @@ impl ops::Index<&str> for Map {
 
     /// # Panics
     ///
-    /// When the object has no member of this name.
+    /// Panics if there is no member with this name.
     fn index(&self, name: &str) -> &Value {
         self.get(name).expect("no member of this name")
     }
@@ -365,48 +351,46 @@ impl ops::Index<&str> for Map {
 impl ops::IndexMut<&str> for Map {
     /// # Panics
     ///
-    /// When the object has no member of this name.
+    /// Panics if there is no member with this name.
     fn index_mut(&mut self, name: &str) -> &mut Value {
         self.get_mut(name).expect("no member of this name")
     }
 }
 
-// ── The value ───────────────────────────────────────────────────────────────
-
 static NULL: Value = Value::Null;
 
 impl Value {
-    /// Whether it is `null`.
+    /// Returns `true` if the value is `null`.
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
     }
 
-    /// Whether it is `true` or `false`.
+    /// Returns `true` if the value is a boolean.
     pub fn is_boolean(&self) -> bool {
         matches!(self, Value::Bool(_))
     }
 
-    /// Whether it is a number.
+    /// Returns `true` if the value is a number.
     pub fn is_number(&self) -> bool {
         matches!(self, Value::Number(_))
     }
 
-    /// Whether it is a string.
+    /// Returns `true` if the value is a string.
     pub fn is_string(&self) -> bool {
         matches!(self, Value::String(_))
     }
 
-    /// Whether it is a list.
+    /// Returns `true` if the value is a list.
     pub fn is_array(&self) -> bool {
         matches!(self, Value::Array(_))
     }
 
-    /// Whether it is an object.
+    /// Returns `true` if the value is an object.
     pub fn is_object(&self) -> bool {
         matches!(self, Value::Object(_))
     }
 
-    /// The boolean that it is.
+    /// Returns the boolean, or `None` for another value.
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Value::Bool(boolean) => Some(*boolean),
@@ -414,7 +398,7 @@ impl Value {
         }
     }
 
-    /// The number that it is.
+    /// Returns the number, or `None` for another value.
     pub fn as_number(&self) -> Option<&Number> {
         match self {
             Value::Number(number) => Some(number),
@@ -422,22 +406,22 @@ impl Value {
         }
     }
 
-    /// The whole number that it is, when a `u64` holds it.
+    /// Returns the number if it fits in a `u64`.
     pub fn as_u64(&self) -> Option<u64> {
         self.as_number().and_then(Number::as_u64)
     }
 
-    /// The whole number that it is, when an `i64` holds it.
+    /// Returns the number if it fits in an `i64`.
     pub fn as_i64(&self) -> Option<i64> {
         self.as_number().and_then(Number::as_i64)
     }
 
-    /// The number that it is, as an `f64`.
+    /// Returns the number as an `f64`.
     pub fn as_f64(&self) -> Option<f64> {
         self.as_number().and_then(Number::as_f64)
     }
 
-    /// The string that it is.
+    /// Returns the string, or `None` for another value.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::String(text) => Some(text),
@@ -445,7 +429,7 @@ impl Value {
         }
     }
 
-    /// The list that it is.
+    /// Returns the list, or `None` for another value.
     pub fn as_array(&self) -> Option<&Vec<Value>> {
         match self {
             Value::Array(entries) => Some(entries),
@@ -453,7 +437,7 @@ impl Value {
         }
     }
 
-    /// The list that it is, to change.
+    /// Returns the mutable list, or `None` for another value.
     pub fn as_array_mut(&mut self) -> Option<&mut Vec<Value>> {
         match self {
             Value::Array(entries) => Some(entries),
@@ -461,7 +445,7 @@ impl Value {
         }
     }
 
-    /// The object that it is.
+    /// Returns the object, or `None` for another value.
     pub fn as_object(&self) -> Option<&Map> {
         match self {
             Value::Object(members) => Some(members),
@@ -469,7 +453,7 @@ impl Value {
         }
     }
 
-    /// The object that it is, to change.
+    /// Returns the mutable object, or `None` for another value.
     pub fn as_object_mut(&mut self) -> Option<&mut Map> {
         match self {
             Value::Object(members) => Some(members),
@@ -477,12 +461,12 @@ impl Value {
         }
     }
 
-    /// The member of an object by its name.
+    /// Returns a member of an object, or `None` if it is absent.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.as_object()?.get(name)
     }
 
-    /// The member of an object by its name, to change.
+    /// Returns a mutable member of an object, or `None` if it is absent.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
         self.as_object_mut()?.get_mut(name)
     }
@@ -491,19 +475,18 @@ impl Value {
 impl ops::Index<&str> for Value {
     type Output = Value;
 
-    /// The member of an object, and `null` where there is none.
+    /// Returns `null` if the member is absent.
     fn index(&self, name: &str) -> &Value {
         self.get(name).unwrap_or(&NULL)
     }
 }
 
 impl ops::IndexMut<&str> for Value {
-    /// The member of an object, which the object takes as `null` when it has none, and
-    /// which `null` takes as an object with that member.
+    /// Adds the member if it is absent. `null` becomes an object first.
     ///
     /// # Panics
     ///
-    /// For a value that is neither an object nor `null`.
+    /// Panics if the value is neither an object nor `null`.
     fn index_mut(&mut self, name: &str) -> &mut Value {
         if self.is_null() {
             *self = Value::Object(Map::new());
@@ -521,7 +504,7 @@ impl ops::IndexMut<&str> for Value {
 impl ops::Index<usize> for Value {
     type Output = Value;
 
-    /// The entry of a list, and `null` where there is none.
+    /// Returns `null` if the entry does not exist.
     fn index(&self, position: usize) -> &Value {
         self.as_array()
             .and_then(|entries| entries.get(position))
@@ -530,11 +513,9 @@ impl ops::Index<usize> for Value {
 }
 
 impl ops::IndexMut<usize> for Value {
-    /// The entry of a list.
-    ///
     /// # Panics
     ///
-    /// For a position past the end of the list, and for a value that is no list.
+    /// Panics if the value is not a list or `position` is past its end.
     fn index_mut(&mut self, position: usize) -> &mut Value {
         match self {
             Value::Array(entries) => {
@@ -547,8 +528,6 @@ impl ops::IndexMut<usize> for Value {
         }
     }
 }
-
-// ── Equality ────────────────────────────────────────────────────────────────
 
 impl PartialEq for Value {
     fn eq(&self, other: &Self) -> bool {
@@ -565,8 +544,6 @@ impl PartialEq for Value {
 }
 
 impl Eq for Value {}
-
-// ── Conversions ─────────────────────────────────────────────────────────────
 
 macro_rules! from_number {
     ($($ty:ty),* $(,)?) => {$(
@@ -598,14 +575,14 @@ impl From<&bool> for Value {
 }
 
 impl From<&&'static str> for Value {
-    /// The text, which is not copied.
+    /// Does not copy the text.
     fn from(text: &&'static str) -> Self {
         Value::String(Cow::Borrowed(text))
     }
 }
 
 impl From<f64> for Value {
-    /// The number, and `null` for one that JSON has not: an infinity or no number.
+    /// Infinity and NaN become `null`.
     fn from(number: f64) -> Self {
         Number::from_f64(number).map_or(Value::Null, Value::Number)
     }
@@ -630,8 +607,8 @@ impl From<String> for Value {
 }
 
 impl From<&'static str> for Value {
-    /// The text, which is not copied: a literal, or a name that the program holds. Text
-    /// that lives less long is a `String` first, or goes through [`text`](super::text).
+    /// Does not copy the text. For shorter lifetimes, convert to a `String`
+    /// first.
     fn from(text: &'static str) -> Self {
         Value::String(Cow::Borrowed(text))
     }
@@ -680,7 +657,7 @@ impl<T: Into<Value>> From<Vec<T>> for Value {
 }
 
 impl<T: Into<Value>> From<Option<T>> for Value {
-    /// The value, and `null` for none.
+    /// `None` becomes `null`.
     fn from(value: Option<T>) -> Self {
         value.map_or(Value::Null, Into::into)
     }
@@ -693,16 +670,15 @@ impl From<()> for Value {
 }
 
 impl<T: Into<Value>> FromIterator<T> for Value {
-    /// A list of the values.
+    /// Collects a list.
     fn from_iter<I: IntoIterator<Item = T>>(entries: I) -> Self {
         Value::Array(entries.into_iter().map(Into::into).collect())
     }
 }
 
 impl From<serde_json::Value> for Value {
-    /// The same JSON. The members of an object come in the order in which
-    /// `serde_json::Map` iterates them: by their names, unless a crate of the program
-    /// turns on `serde_json/preserve_order`.
+    /// The members keep the order of the `serde_json::Map`. That map sorts them
+    /// unless your build enables `serde_json/preserve_order`.
     fn from(value: serde_json::Value) -> Self {
         match value {
             serde_json::Value::Null => Value::Null,
@@ -729,9 +705,8 @@ impl From<&serde_json::Value> for Value {
 }
 
 impl From<Value> for serde_json::Value {
-    /// The same JSON. A `serde_json::Map` keeps the order of the members only where a
-    /// crate of the program turns on `serde_json/preserve_order`, and sorts them by their
-    /// names otherwise.
+    /// The `serde_json::Map` sorts the members unless your build enables
+    /// `serde_json/preserve_order`.
     fn from(value: Value) -> Self {
         match value {
             Value::Null => serde_json::Value::Null,
@@ -757,21 +732,17 @@ impl From<&Value> for serde_json::Value {
     }
 }
 
-// ── Text ────────────────────────────────────────────────────────────────────
-
 impl core::str::FromStr for Value {
     type Err = serde_json::Error;
 
-    /// The tree that a JSON text writes, its members in the order of the text. A name
-    /// that an object has twice is refused.
+    /// Parses JSON text. An object must not have the same name twice.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         serde_json::from_str(text)
     }
 }
 
 impl fmt::Display for Value {
-    /// The JSON text of the tree, its members in their order: compact, or indented with
-    /// `{:#}`.
+    /// Writes compact JSON, or indented JSON with `{:#}`.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match formatter.alternate() {
             true => serde_json::to_string_pretty(self),
@@ -800,10 +771,7 @@ impl fmt::Debug for Value {
     }
 }
 
-// ── serde ───────────────────────────────────────────────────────────────────
-
 impl serde_core::Serialize for Value {
-    /// The value in any format of serde, the members of an object in their order.
     fn serialize<S: serde_core::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde_core::ser::{SerializeMap, SerializeSeq};
         match self {
@@ -830,9 +798,8 @@ impl serde_core::Serialize for Value {
 }
 
 impl<'de> serde_core::Deserialize<'de> for Value {
-    /// The value that a self-describing format writes, the members of an object in the
-    /// order in which it writes them. A name that an object has twice is refused: JSON
-    /// leaves what it means open, and a reader of a tree takes no guess.
+    /// Reads any self-describing format. An object must not have the same name
+    /// twice.
     fn deserialize<D: serde_core::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(Visitor)
     }
@@ -920,7 +887,6 @@ impl<'de> serde_core::de::Visitor<'de> for Visitor {
             }
             members.push((Cow::Owned(name), value));
         }
-        // A name that comes twice, found in the order of the names.
         let mut names: Vec<&str> = members.iter().map(|(name, _)| &**name).collect();
         names.sort_unstable();
         if let Some(twice) = names.windows(2).find(|pair| pair[0] == pair[1]) {

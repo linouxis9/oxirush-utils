@@ -15,18 +15,22 @@
    limitations under the License.
 */
 
-//! The SUPI, and the types of SUPI by both of their numberings.
+//! The SUPI and its types.
 
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
 use {super::Imsi, alloc::string::String, core::fmt, core::str::FromStr};
 
-/// The type of a SUPI: an IMSI, a network specific identifier, a global line identifier
-/// or a global cable identifier.
+/// The type of a SUPI.
 ///
-/// Two clauses number the types, and not alike: the SUPI type of a SUCI (3GPP TS 23.003
-/// clause 2.2B) has the GLI as 2 and the GCI as 3, and the SUPI format of a 5GS mobile
-/// identity (TS 24.501 clause 9.11.3.4) has the GCI as 2 and the GLI as 3.
+/// NAS and the text form of a SUCI number the types differently:
+///
+/// | Type | [`type_number`](Self::type_number) | [`nas_format`](Self::nas_format) |
+/// |------|------|------|
+/// | IMSI | 0 | 0 |
+/// | Network specific identifier | 1 | 1 |
+/// | GLI | 2 | 3 |
+/// | GCI | 3 | 2 |
 ///
 /// ```
 /// use oxirush_utils::identity::SupiType;
@@ -41,7 +45,7 @@ use {super::Imsi, alloc::string::String, core::fmt, core::str::FromStr};
 pub enum SupiType {
     /// An IMSI.
     Imsi,
-    /// A network specific identifier, which is a NAI.
+    /// A network specific identifier, such as `user@example.com`.
     NetworkSpecific,
     /// A global line identifier.
     Gli,
@@ -50,8 +54,8 @@ pub enum SupiType {
 }
 
 impl SupiType {
-    /// The SUPI type of 3GPP TS 23.003 clause 2.2B: 0 for an IMSI, 1 for a network
-    /// specific identifier, 2 for a GLI and 3 for a GCI.
+    /// Returns the number used in the text form of a SUCI (TS 23.003 clause
+    /// 2.2B).
     pub fn type_number(self) -> u8 {
         match self {
             Self::Imsi => 0,
@@ -61,11 +65,11 @@ impl SupiType {
         }
     }
 
-    /// The type of a SUPI type of TS 23.003 clause 2.2B.
+    /// Returns the type for a [`type_number`](Self::type_number).
     ///
     /// # Errors
     ///
-    /// The number is 4 to 7, which are spare, or above.
+    /// `number` is above 3.
     pub fn from_type_number(number: u8) -> Result<Self, Error> {
         match number {
             0 => Ok(Self::Imsi),
@@ -82,8 +86,8 @@ impl SupiType {
         }
     }
 
-    /// The SUPI format of a 5GS mobile identity (3GPP TS 24.501 table 9.11.3.4.1): 0
-    /// for an IMSI, 1 for a network specific identifier, 2 for a GCI and 3 for a GLI.
+    /// Returns the number used in a 5GS mobile identity (TS 24.501 clause
+    /// 9.11.3.4).
     pub fn nas_format(self) -> u8 {
         match self {
             Self::Imsi => 0,
@@ -93,12 +97,11 @@ impl SupiType {
         }
     }
 
-    /// The type of a SUPI format of TS 24.501 table 9.11.3.4.1.
+    /// Returns the type for a [`nas_format`](Self::nas_format).
     ///
     /// # Errors
     ///
-    /// The format is 4 to 7, or above. The table has a receiver read 4 to 7 as an IMSI:
-    /// the tolerant reader of a SUCI does, and says so.
+    /// `format` is above 3.
     pub fn from_nas_format(format: u8) -> Result<Self, Error> {
         match format {
             0 => Ok(Self::Imsi),
@@ -115,7 +118,7 @@ impl SupiType {
         }
     }
 
-    /// What a SUPI of the type starts with as text: `imsi-`, `nai-`, `gli-` or `gci-`.
+    /// Returns the prefix of the text form: `imsi-`, `nai-`, `gli-` or `gci-`.
     pub fn prefix(self) -> &'static str {
         match self {
             Self::Imsi => "imsi-",
@@ -126,19 +129,19 @@ impl SupiType {
     }
 }
 
-/// The longest NAI of a SUPI: a username and a realm of 253 octets each, and `@`.
+// A username and a realm of 253 octets each, and `@`.
 #[cfg(feature = "alloc")]
 const LONGEST_NAI: usize = 253 + 1 + 253;
 
-/// A SUPI: an IMSI, or a NAI that is a network specific identifier, a GLI or a GCI
-/// (3GPP TS 23.003 clause 2.2A).
+/// A SUPI: an IMSI, or an identifier of the form `username@realm` (TS 23.003
+/// clause 2.2A).
 ///
-/// It is written and read with its type before it, as `imsi-208930000000001` and
-/// `nai-user@example.com`, which is how the service-based interfaces write one (`Supi`
-/// in the OpenAPI of TS 29.571).
+/// The text form starts with the type, as in the service-based interfaces:
+/// `imsi-208930000000001`, `nai-user@example.com`.
 ///
-/// The NAI of a SUPI is a username, `@` and a realm that is not empty, of 507 octets at
-/// most. Its grammar, that of RFC 7542, is not checked here.
+/// Only the length, the `@` and the presence of a realm are checked. Use
+/// [`nai::check_username`](super::nai::check_username) and
+/// [`nai::check_realm`](super::nai::check_realm) to check the grammar.
 ///
 /// ```
 /// use oxirush_utils::identity::{Supi, SupiType};
@@ -161,38 +164,38 @@ pub struct Supi {
 
 #[cfg(feature = "alloc")]
 impl Supi {
-    /// The SUPI that is the IMSI of these digits.
+    /// Creates a SUPI from the digits of an IMSI.
     ///
     /// # Errors
     ///
-    /// `imsi` is not an IMSI: 6 to 15 decimal digits.
+    /// `imsi` is not 6 to 15 decimal digits.
     pub fn imsi(imsi: &str) -> Result<Self, Error> {
         Ok(Self::from(Imsi::new(imsi)?))
     }
 
-    /// The SUPI that is a network specific identifier: the NAI `nai`.
+    /// Creates a SUPI from a network specific identifier.
     ///
     /// # Errors
     ///
-    /// `nai` is longer than 507 octets, or is not a username, `@` and a realm.
+    /// `nai` is longer than 507 octets, or is not of the form `username@realm`.
     pub fn network_specific(nai: &str) -> Result<Self, Error> {
         Self::nai(SupiType::NetworkSpecific, nai)
     }
 
-    /// The SUPI that is a global line identifier, in its NAI.
+    /// Creates a SUPI from a global line identifier.
     ///
     /// # Errors
     ///
-    /// As [`network_specific`](Self::network_specific).
+    /// Same as [`network_specific`](Self::network_specific).
     pub fn gli(nai: &str) -> Result<Self, Error> {
         Self::nai(SupiType::Gli, nai)
     }
 
-    /// The SUPI that is a global cable identifier, in its NAI.
+    /// Creates a SUPI from a global cable identifier.
     ///
     /// # Errors
     ///
-    /// As [`network_specific`](Self::network_specific).
+    /// Same as [`network_specific`](Self::network_specific).
     pub fn gci(nai: &str) -> Result<Self, Error> {
         Self::nai(SupiType::Gci, nai)
     }
@@ -213,12 +216,12 @@ impl Supi {
         }
     }
 
-    /// The SUPI that `text` writes, with its type before it: `imsi-`, `nai-`, `gli-` or
-    /// `gci-`.
+    /// Parses a SUPI in its text form.
     ///
     /// # Errors
     ///
-    /// `text` starts with none of the four, or what follows is not a SUPI of that type.
+    /// `text` does not start with `imsi-`, `nai-`, `gli-` or `gci-`, or the
+    /// rest is not valid for that type.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let kinds = [
             SupiType::Imsi,
@@ -238,18 +241,19 @@ impl Supi {
         Err(Error::new("supi", Fault::Form { expected }))
     }
 
-    /// The type of the SUPI.
+    /// Returns the type of the SUPI.
     pub fn supi_type(&self) -> SupiType {
         self.kind
     }
 
-    /// The identity without its type: the digits of an IMSI, or the whole NAI. It is
-    /// what the derivation of K_AMF takes as the SUPI (3GPP TS 33.501 annex A.7.0).
+    /// Returns the identity without its prefix.
+    ///
+    /// This is the SUPI that the derivation of K_AMF takes.
     pub fn identity(&self) -> &str {
         &self.identity
     }
 
-    /// The IMSI, when the SUPI is one.
+    /// Returns the IMSI, or `None` for another type of SUPI.
     pub fn as_imsi(&self) -> Option<Imsi> {
         match self.kind {
             SupiType::Imsi => Imsi::new(self.identity()).ok(),
@@ -286,7 +290,7 @@ impl fmt::Debug for Supi {
 impl FromStr for Supi {
     type Err = Error;
 
-    /// [`Supi::parse`].
+    /// Same as [`Supi::parse`].
     fn from_str(text: &str) -> Result<Self, Error> {
         Self::parse(text)
     }

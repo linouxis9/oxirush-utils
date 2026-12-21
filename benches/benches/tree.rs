@@ -15,8 +15,7 @@
    limitations under the License.
 */
 
-//! The time of each operation, and its CPU profile: `group/implementation`,
-//! as `read-tree/serde_json`. `src/lib.rs` has the commands.
+//! Times each operation. The names are like `read-tree/serde_json`.
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use oxirush_utils_benches::operations;
@@ -26,7 +25,7 @@ use std::time::Duration;
 fn tree(criterion: &mut Criterion) {
     for mut operation in operations() {
         let mut group = criterion.benchmark_group(operation.group);
-        // A call of a few milliseconds is sampled ten times
+        // Fewer samples for a call of a few milliseconds
         if operation.long {
             group.sample_size(10);
         }

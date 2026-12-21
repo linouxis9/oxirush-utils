@@ -15,23 +15,19 @@
    limitations under the License.
 */
 
-//! The identities of 3GPP networks as values: what every family of messages holds and
-//! prints the same way.
+//! 3GPP identities: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI.
 //!
-//! A value is checked when it is made, so it always encodes. It prints whole, and never
-//! masked: `Display` is the form that a log and a tree show, and `Debug` the same with
-//! the name of the type.
+//! A value is checked when you create it, so encoding never fails later.
+//! `Display` prints the whole identity. Nothing is masked.
 //!
-//! What holds a text or a list needs the feature `alloc`: the SUPI, the SUCI of an IMSI, the SUCI in the form of a NAI and the SUCI of either form, TBCD
-//! strings, and identity digits as octets. The rest needs no allocator: the PLMN, the IMSI, the IMEI and the
-//! IMEISV as values, the GUTIs, the S-TMSIs and the TAIs, the types of identity, the
-//! routing indicator and the protection scheme of a SUCI, the grammar of a NAI, the type
-//! of a SUPI, the identity of a security algorithm, and the errors.
+//! The types that hold text or a list need the `alloc` feature: [`Supi`],
+//! [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`].
 //!
 //! ```
 //! use oxirush_utils::identity::{Guti5g, Imsi, Plmn};
 //!
 //! let plmn: Plmn = "208-93".parse()?;
+//! // AMF region, AMF set, AMF pointer and 5G-TMSI
 //! let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
 //! println!("{plmn} {guti} {}", Imsi::new("208930000000001")?);
 //! # Ok::<(), oxirush_utils::identity::Error>(())
@@ -41,26 +37,19 @@
 //! 208-93 5g-guti-20893caff81deadbeef 208930000000001
 //! ```
 //!
-//! # Octets
+//! # Strict and tolerant decoding
 //!
-//! `from_nas_octets` and its kin are canonical: they give a value only for the octets
-//! that the value is written as, so what is read encodes back to what was received, and
-//! anything else is an [`Error`] that names the member and says why.
+//! `from_nas_octets` accepts only octets that follow the specification.
+//! Encoding the result gives the same octets back.
 //!
-//! The readers named `_tolerant` take what other implementations are known to send or
-//! to accept, and nothing beyond it: they give the value with a list of what a sender by
-//! the clause would have written otherwise. Each tolerance is listed where it is read,
-//! with its clause and its evidence:
+//! `from_nas_octets_tolerant` also accepts some deviations of real equipment.
+//! It returns the value with a list of the deviations found:
 //!
-//! | Reader | Reads also | Why |
-//! |--------|-----------|-----|
-//! | [`digits::decode_tolerant`], and the `_tolerant` readers of [`Imsi`], [`Imei`] and [`Imeisv`] | another half octet than `1111` as the end mark of an even number of digits | TS 24.008 clause 10.5.1.4; PacketRusher sends an IMEISV so, and Open5GS, free5GC and pycrate read it |
-//! | [`Guti5g::from_nas_octets_tolerant`], [`STmsi5g::from_nas_octets_tolerant`] | the spare bit 4 of the first octet as 1 | TS 24.007 clause 11.1.4: a receiver accepts a spare bit as 0 or as 1 |
-//! | [`ImsiSuci::from_nas_octets_tolerant`] | a spare bit of the first octet or of the octet of the scheme as 1; a SUPI format of 4 to 7 as that of an IMSI; a scheme output of another length than its scheme gives it | TS 24.007 clause 11.1.4, and Open5GS reads neither bit 4 of the first octet nor the spare half of the scheme; TS 24.501 table 9.11.3.4.1: "All other values are interpreted as IMSI", as free5GC reads them; the scheme output is opaque to all but the home network, whose de-concealment refuses what is not of its profile (TS 33.501 annex C.3.3, TS 33.514 clause 4.2.1.3) |
-//! | [`NaiSuci::from_nas_octets_tolerant`] | a spare bit of the first octet as 1 | TS 24.007 clause 11.1.4 |
-//!
-//! Which reader a family calls is its own decision. A tolerant reader never makes a
-//! value up: octets that are not the identity however they are read stay an error.
+//! | Type | Also accepted |
+//! |------|---------------|
+//! | [`Imsi`], [`Imei`], [`Imeisv`] | A wrong end mark after an even number of digits |
+//! | [`Guti5g`], [`STmsi5g`], [`NaiSuci`] | A spare bit set in the first octet |
+//! | [`ImsiSuci`] | A spare bit set, a reserved SUPI format (4 to 7), or a scheme output of an unexpected length |
 
 mod algorithm;
 pub mod digits;
@@ -91,7 +80,7 @@ pub use supi::SupiType;
 pub use tai::{Tai5gs, TaiEps};
 pub use types::{IdentityType, MobileIdentityType5gs, MobileIdentityTypeEps};
 
-/// What a tolerant reader gives: the value, and each thing that a sender by the clause
-/// would have written otherwise, as the error that a canonical reader gives for it.
-/// The list is empty for octets that are canonical.
+/// A value read by a tolerant decoder, with the deviations found.
+///
+/// The list is empty if the octets follow the specification.
 pub type Tolerated<T> = (T, Faults);

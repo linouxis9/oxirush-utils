@@ -1,30 +1,62 @@
-/// A value of octets of bits: flags of one bit and fields of a few, each at its octet
-/// (from 0), its lowest bit (from 1) and its width, in at most `N` octets of which the
-/// first `MIN` are always there; then the octets that a later release adds. The other
-/// bits are spare and kept, and so is how many of the `N` octets a decoded value had. A
-/// value of a table that only a flag gives meaning to, `if flag`, is checked where the
-/// flag is set. The rules of its clause on which flags go together follow it.
+/// Writes accessors for bit fields.
 ///
-/// `over [Row, row]`, then `impl Type (field)`, writes no value: the accessors of the fields
-/// over the octets of a value that holds them, `field` an octet or an
-/// [`Octets`](crate::fields::Octets) ([`Storage`](crate::fields::Storage)), and
-/// `impl Type<'_> (field)` for a type that borrows its octets: for each
-/// field its getter and its setter, which returns the value, and for a field of more
-/// than one bit its getter and setter of bits (`_raw`). The setter of a field of more
-/// than one bit refuses a value that its bits do not hold
-/// ([`OutOfRange`](crate::fields::OutOfRange)); the setter of bits writes those of the
-/// value that the field has. Then `MASKS`, `spare_bits_are_zero()`,
-/// `FIELDS`, a `Row` of the protocol for each field, which its macro `row!` writes of
-/// `(field, name, octet, low, width, [octet2 low2 width2], [Kind])`, the brackets empty
-/// for a field of one part and one of no table, and `LAYOUT`.
-/// A field `as` a table's values is read and written through
-/// [`Narrowable`](crate::fields::Narrowable).
+/// Each field gives its octet (from 0), its lowest bit (from 1) and its width.
+/// `as Type` reads the field as a table written by
+/// [`named_values!`](crate::named_values).
 ///
-/// Otherwise, the first argument names the protocol's items that the value is written with: its
-/// codec trait, its trait of rules, its trait of IE types, its deviation, its error, and
-/// the function that makes a [`FieldError`](crate::fields::FieldError) its error. A
-/// protocol's crate wraps the macro with them, as PFCP's Apply Action (TS 29.244 §8.2.26)
-/// is written:
+/// The form for your own type is `over`:
+///
+/// ```
+/// use oxirush_utils::bits;
+///
+/// struct Field(&'static str);
+/// macro_rules! field {
+///     ($field:ident, $name:literal, $($rest:tt)*) => { Field($name) };
+/// }
+///
+/// struct Flags(u8);
+///
+/// bits! {
+///     over [Field, field]
+///     impl Flags (0) "1.2.3" octets 1 {
+///         urgent "Urgent": 0 8 1,
+///         level "Level": 0 1 3,
+///     }
+/// }
+///
+/// let mut flags = Flags(0x82);
+/// assert!(flags.urgent());
+/// assert_eq!(flags.level(), 2);
+///
+/// flags.set_urgent(false).set_level(7).unwrap();
+/// assert_eq!(flags.0, 0x07);
+///
+/// // 8 does not fit in 3 bits
+/// assert!(flags.set_level(8).is_err());
+/// ```
+///
+/// `(0)` names the member that holds the octets: a `u8` or
+/// [`Octets`](crate::fields::Octets). Write `impl Type<'_>` for a type with a
+/// lifetime.
+///
+/// The macro writes these items:
+///
+/// | Item | Use |
+/// |------|-----|
+/// | `field()`, `set_field(value)` | Read and write a field |
+/// | `field_raw()`, `set_field_raw(bits)` | The same for a wider field, as plain bits |
+/// | `spare_bits_are_zero()` | Check the bits that no field uses |
+/// | `FIELDS` | One entry per field, made by your macro (here `field!`) |
+/// | `MASKS`, `LAYOUT` | The bits in use, and the layout for a test |
+///
+/// `set_field` returns [`OutOfRange`](crate::fields::OutOfRange) if the value
+/// does not fit. `set_field_raw` ignores the bits that do not fit.
+///
+/// # Writing a type and its codec
+///
+/// A protocol crate can also have the macro write the type, its codec, its
+/// checks and its tree. It then passes the traits that it uses as the first
+/// argument, and declares a value like this:
 ///
 /// ```text
 /// pub struct ApplyAction "8.2.26" octets 2 min 1 {
@@ -34,9 +66,6 @@
 /// ```
 #[macro_export]
 macro_rules! bits {
-    // The accessors of the fields of bits over the octets of a value that holds them, an
-    // octet or `Octets`: no codec, no tree. The protocol names its row type and the macro
-    // that writes a row of it.
     (
         over [$row:ty, $row_macro:ident]
         $(#[$meta:meta])*
@@ -46,18 +75,18 @@ macro_rules! bits {
     ) => {
         $(#[$meta])*
         impl $ty$(<$life>)? {
-            /// The bits of each octet that a field has: the others are spare.
+            /// The bits that belong to a field, for each octet.
             pub const MASKS: [u8; $n] = {
                 let mut masks = [0u8; $n];
                 $( $crate::bits!(@mask masks, $octet, $low, $width [$($kind)? $(+ $octet2 $low2 $width2)?]); )*
                 masks
             };
-            /// Its fields, in the order of the figure.
+            // In the order of the figure.
             #[allow(dead_code)]
             pub(crate) const FIELDS: &'static [$row] = &[$(
                 $row_macro!($field, $name, $octet, $low, $width, [$($octet2 $low2 $width2)?], [$($kind)?]),
             )*];
-            /// Its layout, which a test compares with the figure of its clause.
+            /// The layout, for a test that compares it with the specification.
             #[doc(hidden)]
             pub const LAYOUT: $crate::fields::Layout = $crate::fields::Layout {
                 head: &[],
@@ -69,7 +98,7 @@ macro_rules! bits {
                 read: |_| Some($crate::__alloc::vec::Vec::new()),
             };
 
-            /// Whether the bits that no field has are 0 in each of its octets.
+            /// Returns `true` if the spare bits are 0.
             pub fn spare_bits_are_zero(&self) -> bool {
                 (0..$n).all(|at| $crate::fields::Storage::octet(&self.$storage, at) & !Self::MASKS[at] == 0)
             }
@@ -77,29 +106,29 @@ macro_rules! bits {
             $( $crate::bits!(@over $storage $field $name [$octet $low $width] [$($kind)? $(+ $octet2 $low2 $width2)?]); )*
         }
     };
-    // A flag: its getter and its setter.
+    // A flag.
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal 1] []) => { $crate::fields::__pastey::paste! {
-        #[doc = concat!("The ", $name, " flag.")]
+        #[doc = concat!("Returns the ", $name, " flag.")]
         pub fn $field(&self) -> bool {
             $crate::fields::get_bits(&self.$storage, $octet, $low, 1) == 1
         }
-        #[doc = concat!("Set or clear the ", $name, " flag.")]
+        #[doc = concat!("Sets the ", $name, " flag.")]
         pub fn [<set_ $field>](&mut self, value: bool) -> &mut Self {
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, 1, u8::from(value));
             self
         }
     }};
-    // A number, or a value of a table: its getter and setter, and those of its bits.
+    // A number, or a value of a table.
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal $width:tt] [$($kind:ident)?]) => { $crate::fields::__pastey::paste! {
-        #[doc = concat!("The ", $name, " field.")]
+        #[doc = concat!("Returns the ", $name, " field.")]
         pub fn $field(&self) -> $crate::bits!(@type $width [$($kind)?]) {
             $crate::bits!(@from [$($kind)?] self.[<$field _raw>]())
         }
-        #[doc = concat!("The bits of the ", $name, " field.")]
+        #[doc = concat!("Returns the ", $name, " field as plain bits.")]
         pub fn [<$field _raw>](&self) -> u8 {
             $crate::fields::get_bits(&self.$storage, $octet, $low, $width)
         }
-        #[doc = concat!("Set the ", $name, " field: a value that its bits do not hold is refused.")]
+        #[doc = concat!("Sets the ", $name, " field. Fails if the value does not fit.")]
         pub fn [<set_ $field>](
             &mut self,
             value: $crate::bits!(@type $width [$($kind)?]),
@@ -108,24 +137,24 @@ macro_rules! bits {
             $crate::fields::OutOfRange::check($name, u32::from(bits), $width)?;
             core::result::Result::Ok(self.[<set_ $field _raw>](bits))
         }
-        #[doc = concat!("Set the bits of the ", $name, " field: those of `value` that it has.")]
+        #[doc = concat!("Sets the ", $name, " field from plain bits. Bits that do not fit are ignored.")]
         pub fn [<set_ $field _raw>](&mut self, value: u8) -> &mut Self {
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, $width, value);
             self
         }
     }};
-    // A number of two parts, the high bits in the first.
+    // A number in two parts, the high bits first.
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal $width:tt] [+ $octet2:literal $low2:literal $width2:tt]) => { $crate::fields::__pastey::paste! {
-        #[doc = concat!("The ", $name, " field.")]
+        #[doc = concat!("Returns the ", $name, " field.")]
         pub fn $field(&self) -> u16 {
             self.[<$field _raw>]()
         }
-        #[doc = concat!("The bits of the ", $name, " field, the high ones first.")]
+        #[doc = concat!("Returns the ", $name, " field as plain bits.")]
         pub fn [<$field _raw>](&self) -> u16 {
             (u16::from($crate::fields::get_bits(&self.$storage, $octet, $low, $width)) << $width2)
                 | u16::from($crate::fields::get_bits(&self.$storage, $octet2, $low2, $width2))
         }
-        #[doc = concat!("Set the ", $name, " field: a value that its bits do not hold is refused.")]
+        #[doc = concat!("Sets the ", $name, " field. Fails if the value does not fit.")]
         pub fn [<set_ $field>](
             &mut self,
             value: u16,
@@ -133,7 +162,7 @@ macro_rules! bits {
             $crate::fields::OutOfRange::check($name, u32::from(value), $width + $width2)?;
             core::result::Result::Ok(self.[<set_ $field _raw>](value))
         }
-        #[doc = concat!("Set the bits of the ", $name, " field: those of `value` that it has.")]
+        #[doc = concat!("Sets the ", $name, " field from plain bits. Bits that do not fit are ignored.")]
         pub fn [<set_ $field _raw>](&mut self, value: u16) -> &mut Self {
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, $width, (value >> $width2) as u8);
             $crate::fields::set_bits(&mut self.$storage, $octet2, $low2, $width2, (value & ((1u16 << $width2) - 1)) as u8);
@@ -159,13 +188,12 @@ macro_rules! bits {
                 #[doc = concat!("The ", $name, " field.")]
                 pub $field: $crate::bits!(@type $width [$($kind)? $(+ $octet2 $low2 $width2)?]),
             )*
-            /// The bits of each octet that no field has, which are spare.
+            /// The spare bits of each octet. A sender sets them to 0.
             pub spare: [u8; $n],
-            /// How many of the octets of the fields the value has: the first ones of a
-            /// later release are absent from a sender of an earlier one.
+            /// The number of octets that the value has. Older senders may omit
+            /// the last ones.
             pub present: u8,
-            /// The octets after them, which a later release adds and a receiver ignores,
-            /// `"unknown octets"` in a tree.
+            /// Octets after the last known field.
             pub extra: $crate::fields::Extra,
         }
 
@@ -178,12 +206,8 @@ macro_rules! bits {
         $crate::bits!(@new $ty $([$field $name $width [$($kind)? $(+ $octet2 $low2 $width2)?]])*);
 
         impl $ty {
-            /// The names of its flags and fields.
             pub(crate) const FIELDS: &'static [&'static str] = &[$($name),*];
-            /// The members that its tree may have: its flags and fields, its spare bits, the
-            /// number of the octets of its fields that it has, and its unknown octets.
             pub(crate) const MEMBERS: &'static [&'static str] = &[$($name,)* "Spare", "length", $crate::fields::UNKNOWN_OCTETS];
-            /// What its tree takes: its flags and fields, or the one field that is no flag.
             #[cfg(feature = "tree")]
             pub(crate) const TAKES: &'static $crate::tree::Takes = &$crate::tree::Takes::Members(
                 if Self::BARE { $crate::fields::one(Self::FIELDS) } else { None },
@@ -194,7 +218,7 @@ macro_rules! bits {
                     ($crate::fields::UNKNOWN_OCTETS, &$crate::tree::Takes::Octets(None)),
                 ],
             );
-            /// Its layout.
+            /// The layout, for a test that compares it with the specification.
             #[doc(hidden)]
             #[cfg(feature = "spec")]
             pub const LAYOUT: Option<&'static $crate::fields::Layout> = Some(&$crate::fields::Layout {
@@ -211,25 +235,23 @@ macro_rules! bits {
                     read
                 },
             });
-            /// Whether the tree is the value of the field alone: one field, not a flag.
+            // A value with one field that is not a flag has the tree of that
+            // field.
             #[cfg(feature = "tree")]
             const BARE: bool = { let widths: &[u32] = &[$($width),*]; widths.len() == 1 && widths[0] > 1 };
-            /// The bits of each octet that a field has.
             const MASKS: [u8; $n] = {
                 let mut masks = [0u8; $n];
                 $( $crate::bits!(@mask masks, $octet, $low, $width [$($kind)? $(+ $octet2 $low2 $width2)?]); )*
                 masks
             };
 
-            /// Whether no bit of a field is set: "at least one bit shall be set to 1" of a
-            /// value of flags alone.
+            // Some values must set at least one bit.
             #[allow(dead_code)]
             pub(crate) fn none_set(&self) -> bool {
                 let (octets, _) = self.octets();
                 octets.iter().zip(Self::MASKS).all(|(octet, mask)| octet & mask == 0)
             }
 
-            /// The octets of the fields, and how many are written.
             fn octets(&self) -> ([u8; $n], usize) {
                 let mut octets = [0u8; $n];
                 for (octet, (spare, mask)) in octets.iter_mut().zip(self.spare.iter().zip(Self::MASKS)) {
@@ -239,10 +261,8 @@ macro_rules! bits {
                 (octets, usize::from(self.present).min($n))
             }
 
-            /// Whether its length is not one that it may have, from `MIN` to `N` octets, or a
-            /// field, a spare bit or unknown octets are past the octets that the value has,
-            /// which its length would not write: unknown octets follow all the octets of the
-            /// fields.
+            // The length is invalid, or a field lies in an octet that would not
+            // be written.
             fn past_length(&self) -> bool {
                 let (octets, used) = self.octets();
                 !($min..=$n).contains(&usize::from(self.present))
@@ -293,7 +313,7 @@ macro_rules! bits {
         $crate::owned_as_itself!($ty);
 
         impl $ty {
-            /// The first field whose value is wider than its bits: encode() refuses it.
+            // The first field that is too large for its bits.
             #[allow(unused_comparisons)]
             fn wide(&self) -> Option<&'static str> {
                 $(
@@ -324,10 +344,8 @@ macro_rules! bits {
             }
         }
 
-        /// The flags that are set and the fields, with `Spare`, `length` (the octets of
-        /// the fields that the value has, when it has not all of them, which a tree reads
-        /// from `MIN` to `N`) and `extra` where they are not what a sender of this release
-        /// writes.
+        /// The members `Spare`, `length` and the unknown octets appear only
+        /// when a current sender would not write them.
         #[cfg(feature = "tree")]
         impl $crate::tree::Tree for $ty {
             const NAME: &'static str = <Self as $ie_type>::TYPE_NAME;
@@ -388,10 +406,10 @@ macro_rules! bits {
             }
         }
     };
-    // A field of one bit is a flag; of a few, a number or a value of its table (`as`); of
-    // two parts (`+`), a number whose high bits are in the first and low bits in the second.
+    // 1 bit is a flag, more bits are a number or a table value, `+` adds the
+    // low bits.
     (@type $width:tt [+ $octet2:literal $low2:literal $width2:tt]) => { u16 };
-    // A value of one field reads as that field; one of several, as itself.
+    // A value with one field reads as that field.
     (@read $ty:ident [$field:ident { $($t:tt)* }]) => {
         impl $crate::fields::Read for $ty {
             type Value<'r> = $($t)*;
@@ -410,7 +428,6 @@ macro_rules! bits {
             }
         }
     };
-    // What its tree takes: a flag, a number of its bits or a name of its table.
     (@takes $width:tt [+ $octet2:literal $low2:literal $width2:tt]) => {
         &$crate::tree::Takes::Number((1 << ($width + $width2)) - 1)
     };
@@ -426,11 +443,11 @@ macro_rules! bits {
     (@wide $width:tt [] $value:expr) => { u16::from($value) >= (1u16 << $width) };
     (@wide $width:tt [$kind:ident] $value:expr) => { u16::from($value.value()) >= (1u16 << $width) };
     (@wide $width:tt [+ $octet2:literal $low2:literal $width2:tt] $value:expr) => { u32::from($value) >= (1u32 << ($width + $width2)) };
-    // A value of one field that is no flag is built from it.
+    // A value with one field that is not a flag can be created from it.
     (@new $ty:ident [$field:ident $name:literal 1 []]) => {};
     (@new $ty:ident [$field:ident $name:literal $width:tt [$($kind:tt)*]]) => {
         impl $ty {
-            #[doc = concat!("A value of its ", $name, " field, without spare bits.")]
+            #[doc = concat!("Creates a value from its ", $name, " field.")]
             pub fn new($field: $crate::bits!(@type $width [$($kind)*])) -> Self {
                 Self { $field, ..Self::default() }
             }
@@ -457,9 +474,7 @@ macro_rules! bits {
     (@store $octets:ident, $width:tt [$($kind:ident)?] $value:expr, $octet:literal, $low:literal) => {
         $octets[$octet] |= $crate::bits!(@write $width [$($kind)?] u8, $value, $low);
     };
-    // A field of `width` bits from bit `low` (from 1) of an integer, of an octet here and of
-    // the flags of a layout: its bits, its value read from the integer, and its value
-    // written as an integer of type `int`.
+    // The same rules for the flags of `layout!`, over an integer.
     (@width $width:tt [$($kind:ident)?]) => { $width };
     (@ones $width:tt [$($kind:ident)?] $low:expr) => { ((1u32 << $width) - 1) << ($low - 1) };
     (@read 1 [] $integer:expr, $low:expr) => { $integer >> ($low - 1) & 1 == 1 };
@@ -497,8 +512,8 @@ macro_rules! bits {
     };
 }
 
-/// The [`Read`](crate::fields::Read) of values written by hand, which read as themselves:
-/// the accessor of their row gives the value.
+/// Implements [`Read`](crate::fields::Read) for types whose accessor returns
+/// the value itself.
 #[macro_export]
 macro_rules! reads_itself {
     ($($ty:ident $(<$lt:lifetime>)?),* $(,)?) => {$(
@@ -512,19 +527,10 @@ macro_rules! reads_itself {
     )*};
 }
 
-/// A value of a layout of its clause: fields that are always there, then an octet of
-/// flags and fields each present when its condition over the flags holds, then the octets
-/// that a later release adds ("present only if explicitly specified"), which the value
-/// keeps. A value of fields alone has no flags, and the tree of a value of one field
-/// alone is that field while it has no unknown octets. A field of a length that the flags
-/// give, `[length]` after its kind, is read from that many octets. Each field is written
-/// by [`put`](crate::fields::put), which refuses one that its bits cannot say. A layout
-/// that is a part of a value, of a second figure of its clause, and no IE, says `part` and
-/// its name: it is a field of that value after its length of two octets. A `check`
-/// block adds the rules of its clause, and a `placed` block those that its place in a
-/// table gives, which the protocol's trait of rules has as `check_placed`. The first
-/// argument names the protocol's items, as for [`bits!`](crate::bits). PFCP's F-TEID and
-/// MBR (TS 29.244 §8.2.3, §8.2.8):
+/// Writes a struct and its codec from a list of fields.
+///
+/// A protocol crate wraps this macro and passes the traits that it uses as the
+/// first argument. A value is then declared like this:
 ///
 /// ```text
 /// pub struct FTeid "8.2.3" {
@@ -534,6 +540,14 @@ macro_rules! reads_itself {
 /// }
 /// pub struct Mbr "8.2.8" { fields { ul_mbr "UL MBR": U40, dl_mbr "DL MBR": U40 } }
 /// ```
+///
+/// - A field with `if` is present only when the condition holds.
+/// - `[length]` after a type reads that many octets.
+/// - `check` adds rules between the fields.
+/// - `placed` adds rules that depend on the parent of the value.
+/// - `part` declares a value that is only used inside another value.
+///
+/// Octets after the last known field are kept in `extra` and written back.
 #[macro_export]
 macro_rules! layout {
     ([$codec:path, $rules_trait:path, $ie_type:path, $deviation:ty, $error:ty, $error_of:path] $(
@@ -557,18 +571,17 @@ macro_rules! layout {
             )*)?
             $(
                 $(
-                    #[doc = concat!("The ", $flag_name, " field of the octet of flags, from bit ", stringify!($bit), ".")]
+                    #[doc = concat!("The ", $flag_name, " flag or field, at bit ", stringify!($bit), ".")]
                     pub $flag: $crate::layout!(@bits type [$($width $(as $fkind)?)?]),
                 )*
-                /// The other bits of the octet of flags, which are spare: zero from a sender.
+                /// The spare bits of the flags. A sender sets them to 0.
                 pub spare: $fk,
                 $(
                     #[doc = concat!("The ", $field_name, " field.")]
                     pub $field: $crate::layout!(@type [$($cond)?] $kind $(<$klt>)? $(<$param $(<$plt>)?>)?),
                 )*
             )?
-            /// The octets after the fields, which a later release adds and a receiver
-            /// ignores, `"unknown octets"` in a tree.
+            /// Octets after the last known field.
             pub extra: $crate::fields::Extra,
         }
 
@@ -577,10 +590,8 @@ macro_rules! layout {
         $crate::layout!(@owned $ty [$($lt)?] [$($($head)*)? $($($field)*)?] [$($($flag)* spare)?]);
 
         impl $(<$lt>)? $ty $(<$lt>)? {
-            /// Its name in an error and in a refusal of its tree: that of its IE type, or
-            /// of the part of a value that it is.
+            // The name used in errors.
             const NAMED: &'static str = $crate::layout!(@named $ie_type, [$($part)?] $ty);
-            /// What its tree takes: each member, with what it takes.
             #[cfg(feature = "tree")]
             const MEMBERS_TAKE: &'static [(&'static str, &'static $crate::tree::Takes)] = &[
                 $($( ($head_name, <$hkind as $crate::fields::FieldTree>::TAKES), )*)?
@@ -592,26 +603,21 @@ macro_rules! layout {
                 ($crate::fields::UNKNOWN_OCTETS, &$crate::tree::Takes::Octets(None)),
             ];
             $(
-                /// The bits of the octet of flags that are flags.
                 const FLAGS: $fk = 0 $( | $crate::layout!(@bits ones [$($width $(as $fkind)?)?] $bit) as $fk )*;
             )?
-            /// The names of its fields and flags.
             #[allow(dead_code)]
             pub(crate) const FIELDS: &'static [&'static str] = &[$($($head_name,)*)? $($($flag_name,)* $($field_name,)*)?];
-            /// The members that its tree may have: its fields and flags, the spare bits of its
-            /// flags and its unknown octets.
             #[allow(dead_code)]
             pub(crate) const MEMBERS: &'static [&'static str] = &[$($($head_name,)*)? $($($flag_name,)* $crate::layout!(@spare $fk), $($field_name,)*)? $crate::fields::UNKNOWN_OCTETS];
-            /// What its tree takes: an object of its members, or the tree of its one field.
             #[cfg(feature = "tree")]
             #[allow(dead_code)]
             pub(crate) const TAKES: &'static $crate::tree::Takes =
                 &$crate::tree::Takes::Members($crate::fields::one(Self::FIELDS), Self::MEMBERS_TAKE);
-            /// The octets of the fields before its flags, where its flags are.
+            // The octets before the flags.
             #[cfg(feature = "spec")]
             #[allow(dead_code)]
             const HEAD_OCTETS: usize = 0 $($( + $crate::fields::octets_of(<$hkind as $crate::fields::Field>::OCTETS) )*)?;
-            /// Its layout.
+            /// The layout, for a test that compares it with the specification.
             #[doc(hidden)]
             #[cfg(feature = "spec")]
             pub const LAYOUT: Option<&'static $crate::fields::Layout> = Some(&$crate::fields::Layout {
@@ -641,7 +647,7 @@ macro_rules! layout {
                 },
             });
 
-            /// The first field of the octet of flags whose value is wider than its bits.
+            // The first flag field that is too large for its bits.
             fn wide(&self) -> Option<&'static str> {
                 $($(
                     if $crate::layout!(@bits wide [$($width $(as $fkind)?)?] self.$flag) {
@@ -651,14 +657,11 @@ macro_rules! layout {
                 None
             }
 
-            /// Whether each field is there as its flags say, and its octets read as it: the
-            /// name of the first that is not. A field of the length that its flags give has
-            /// no more octets, and no fewer where octets follow it, and a field that runs to
-            /// the end of the IE has no unknown octets after it: they would read as part of it.
+            // The first field that contradicts the flags, or that would decode
+            // differently.
             #[allow(unused_variables, unused_mut, unused_assignments)]
             pub(crate) fn inconsistent(&self) -> Option<&'static str> {
                 let mut ends = false;
-                // A field shorter than the length that its flags give.
                 let mut short = None;
                 $($( ends = <$hkind as $crate::fields::Field>::TO_THE_END; )*)?
                 $(
@@ -723,7 +726,7 @@ macro_rules! layout {
                 }
                 $($( $crate::fields::put(&self.$head, ie, $head_name, out).map_err($error_of)?; )*)?
                 $(
-                    // The octet of flags, whose fields wide() checked.
+                    // `wide()` has checked the fields.
                     $crate::fields::Field::write(&(self.spare & !Self::FLAGS $( | $crate::layout!(@bits write [$($width $(as $fkind)?)?] $fk, self.$flag, $bit) )*), out);
                     $(
                         if let Some(field) = $crate::layout!(@get [$($cond)?] self.$field) {
@@ -786,8 +789,8 @@ macro_rules! layout {
             const NAME: &'static str = Self::NAMED;
 
             fn to_tree(&self) -> $crate::tree::Value {
-                // A value of one field, without flags, is that field, while it has no
-                // unknown octets.
+                // A value with one field and no flags has the tree of that
+                // field.
                 $($(
                     if Self::FIELDS.len() == 1 && self.extra.is_empty() {
                         return $crate::fields::FieldTree::to_tree(&self.$head);
@@ -865,8 +868,6 @@ macro_rules! layout {
         }
     )*};
     (@spare $fk:ty) => { "Spare" };
-    // A value that names one of its fields reads as it, of a type that is Copy; another,
-    // as itself.
     (@read $ty:ident [$($lt:lifetime)?] []) => {
         impl $(<$lt>)? $crate::fields::Read for $ty $(<$lt>)? {
             type Value<'r> = &'r Self where Self: 'r;
@@ -885,8 +886,6 @@ macro_rules! layout {
             }
         }
     };
-    // A value that borrows nothing is its own owned form; one that borrows has its
-    // `into_owned` and its alias that borrows nothing.
     (@owned $ty:ident [] [$($own:ident)*] [$($moved:ident)*]) => {
         $crate::owned_as_itself!($ty);
     };
@@ -904,7 +903,7 @@ macro_rules! layout {
         }
 
         impl $ty<'_> {
-            #[doc = concat!("The same value, which borrows nothing and is kept as long as it is needed: a `", stringify!($ty), "<'static>`, which is the type to write in a struct. What the value borrowed from the octets that it was decoded from is copied.")]
+            #[doc = concat!("Copies the borrowed octets and returns a `", stringify!($ty), "<'static>`.")]
             #[doc(alias("to_owned", "owned", "keep"))]
             #[inline]
             pub fn into_owned(self) -> $ty<'static> {
@@ -912,13 +911,12 @@ macro_rules! layout {
             }
         }
 
-        #[doc = concat!("`", stringify!($ty), "` that borrows nothing; see `into_owned`.")]
+        #[doc = concat!("A [`", stringify!($ty), "`] that owns its octets, for a struct that keeps it.")]
         pub type [<Owned $ty>] = $ty<'static>;
     }};
     (@named $ie_type:path, [] $ty:ident) => { <$ty as $ie_type>::TYPE_NAME };
     (@named $ie_type:path, [$part:literal] $ty:ident) => { $part };
-    // A part of a value, which no IE is: a field of that value after its length of two
-    // octets, an entry of a list of them. Its value checks each at its place in the list.
+    // A `part` has no IE type. Its parent checks it.
     (@parts $codec:path, $ty:ident [$($lt:lifetime)?] []) => {};
     (@parts $codec:path, $ty:ident [$($lt:lifetime)?] [$part:literal]) => {
         $crate::layout!(@part $codec, $ty [$($lt)?] $part);
@@ -932,7 +930,7 @@ macro_rules! layout {
                 <Self as $codec>::decode_with::<M>(within)
             }
             fn write(&self, out: &mut $crate::__alloc::vec::Vec<u8>) {
-                // put() refuses one that does not encode, or is longer than its length says.
+                // `put` rejects a part that does not encode or is too long.
                 let mut within = $crate::__alloc::vec::Vec::new();
                 if <Self as $codec>::encode(self, &mut within).is_ok() {
                     out.extend_from_slice(&(within.len() as u16).to_be_bytes());
@@ -963,10 +961,9 @@ macro_rules! layout {
             }
         }
     };
-    // Whether a field runs to the end of the IE: one of a length that its flags give does not.
+    // A field with `[length]` never runs to the end of the IE.
     (@ends [] $($kind:tt)+) => { <$($kind)+ as $crate::fields::Field>::TO_THE_END };
     (@ends [$length:expr] $($kind:tt)+) => { false };
-    // A field after the flags: always there, or there where its condition holds.
     (@type [] $($kind:tt)+) => { $($kind)+ };
     (@type [$cond:expr] $($kind:tt)+) => { Option<$($kind)+> };
     (@condition []) => { "true" };
@@ -977,37 +974,49 @@ macro_rules! layout {
     (@decode [$cond:expr] $read:expr) => { match $cond { true => Some($read?), false => None } };
     (@from_tree [] $reading:ident, $read:expr, $name:expr, $kind:ty) => { <$kind as $crate::fields::FieldTree>::read_member($read, $name, $reading) };
     (@from_tree [$cond:expr] $reading:ident, $read:expr, $name:expr, $kind:ty) => { $reading.optional($read, $name, <$kind as $crate::fields::FieldTree>::from_tree) };
-    // A field read from the octets left, or from the first `length` of them, the others
-    // being the next field's or the unknown octets.
     (@read $rest:ident, [$($kind:tt)+]) => { <$($kind)+ as $crate::fields::Field>::read_with::<M>(&mut $rest) };
     (@read $rest:ident, [$($kind:tt)+], $length:expr) => {{
         let (mut head, tail) = $rest.split_at(usize::min($length, $rest.len()));
         $rest = tail;
         <$($kind)+ as $crate::fields::Field>::read_with::<M>(&mut head)
     }};
-    // A field of the octet of flags is one of `bits!`: a flag of one bit, or a number
-    // of `width` bits or a value of its table (`as`), at its bit of the octet.
     (@bits $op:ident [] $($rest:tt)*) => { $crate::bits!(@ $op 1 [] $($rest)*) };
     (@bits $op:ident [$width:literal] $($rest:tt)*) => { $crate::bits!(@ $op $width [] $($rest)*) };
     (@bits $op:ident [$width:literal as $kind:ident] $($rest:tt)*) => { $crate::bits!(@ $op $width [$kind] $($rest)*) };
 }
 
-/// The values that a table names: a variant each, and `Other` for a value that
-/// the table has as spare or reserved, or does not have, kept as it is. A field of `bits`
-/// bits, or a whole octet whose other bits are spare. `reserved [..]` lists the values that
-/// the table reserves, and `rejected [from ..= to]` gives those that a note of the table
-/// has its receiver reject, which are reserved in effect. `read [from ..= to as value]`
-/// gives the values that a receiver reads as another, and `others as value` the one that
-/// it reads each value that the table does not name as ("all other values are
-/// interpreted as"). A value's name in a tree is the table's, or the one written after
-/// `tree`. PFCP's Gate (TS 29.244 Tables 8.2.7-1 and 8.2.7-2):
+/// Writes an enum for a table of named values.
 ///
-/// ```text
-/// pub enum Gate "Table 8.2.7-1 and Table 8.2.7-2" bits 2 {
-///     0 Open "OPEN",
-///     1 Closed "CLOSED",
-/// }
+/// Each row has a number, a variant and a name. `Other(number)` holds any
+/// number without a name, so no value is lost.
+///
 /// ```
+/// use oxirush_utils::named_values;
+///
+/// named_values! {
+///     /// The state of a gate
+///     pub enum Gate "Table 1" bits 2 {
+///         0 Open "OPEN",
+///         1 Closed "CLOSED",
+///     }
+/// }
+///
+/// assert_eq!(Gate::from_value(1), Gate::Closed);
+/// assert_eq!(Gate::from_value(3), Gate::Other(3));
+/// assert_eq!(Gate::Open.to_string(), "OPEN");
+/// ```
+///
+/// Options after the name of the table:
+///
+/// | Option | Meaning |
+/// |--------|---------|
+/// | `bits N` | The width of the field (required) |
+/// | `others as V` | A receiver reads every unknown value as `V` |
+/// | `read [A ..= B as V]` | A receiver reads `A` to `B` as `V` |
+/// | `reserved [A, B]` | A receiver rejects these values |
+/// | `rejected [A ..= B]` | A receiver rejects this range |
+///
+/// `tree "name"` after a row sets another name for the tree.
 #[macro_export]
 macro_rules! named_values {
     ($(
@@ -1021,8 +1030,7 @@ macro_rules! named_values {
     )*) => {$(
         $(#[$meta])*
         ///
-        /// Two values are equal when their numbers are: `Other` of a number that the table
-        /// names is the variant of that name, which [`from_value`](Self::from_value) gives.
+        /// `Other` compares equal to the named variant with the same number.
         #[derive(Debug, Clone, Copy)]
         #[non_exhaustive]
         $vis enum $ty {
@@ -1030,7 +1038,7 @@ macro_rules! named_values {
                 #[doc = concat!(stringify!($value), ": ", $name, ".")]
                 $variant,
             )*
-            /// A value that the table has as spare or reserved, or does not have.
+            /// A number without a name.
             Other(u8),
         }
 
@@ -1067,27 +1075,24 @@ macro_rules! named_values {
         }
 
         impl $ty {
-            /// The tables of the values.
+            /// The table that defines the values.
             pub const TABLE: &'static str = $table;
-            /// The values that the tables name, with their names.
+            /// The named values with their names.
             pub const NAMES: &'static [(u8, &'static str)] = &[$(($value, $name)),*];
-            /// The names of the values, which a tree writes them by.
             #[cfg(feature = "tree")]
             pub(crate) const NAMED: &'static [&'static str] = &[$($crate::named_values!(@tree_name $name $($tree_name)?)),*];
-            /// The width of the field, in bits.
+            /// The width of the field in bits.
             pub const BITS: u32 = $bits;
-            /// The values that the tables reserve, and those that a note of theirs has a
-            /// receiver reject: a receiver takes the IE as incorrect, where it ignores a
-            /// spare one.
+            /// Values that make the IE incorrect for a receiver.
             pub const RESERVED: &'static [u8] = $crate::named_values!(@reserved [$($($reserved),*)?] $([$rejected_from $rejected_to])?);
-            /// The values that a sender does not send and a receiver reads as another, as
-            /// the tables say: from, to, and the value that they are read as.
+            /// Ranges that a receiver reads as another value: from, to, value.
             pub const READ_AS: &'static [(u8, u8, u8)] = &[$($(($from, $to, $target)),+)?];
-            /// The value that a receiver reads each value that the tables do not name as,
-            /// where they say so ("all other values are interpreted as").
+            /// The value that a receiver uses for every unknown value, if there
+            /// is one.
             pub const OTHERS_AS: Option<u8> = $crate::named_values!(@others $($other)?);
 
-            /// The variant of a number.
+            /// Returns the variant for a number. A number without a name gives
+            /// `Other`.
             pub const fn from_value(value: u8) -> Self {
                 match value {
                     $( $value => Self::$variant, )*
@@ -1095,8 +1100,8 @@ macro_rules! named_values {
                 }
             }
 
-            /// The variant that the tables name for a number: `None` for a number that they do
-            /// not name, which [`from_value`](Self::from_value) gives as `Other`.
+            /// Returns the variant for a number, or `None` if the number has no
+            /// name.
             pub const fn named(value: u8) -> Option<Self> {
                 match value {
                     $( $value => Some(Self::$variant), )*
@@ -1104,7 +1109,7 @@ macro_rules! named_values {
                 }
             }
 
-            /// The number.
+            /// Returns the number.
             pub const fn value(self) -> u8 {
                 match self {
                     $( Self::$variant => $value, )*
@@ -1112,8 +1117,7 @@ macro_rules! named_values {
                 }
             }
 
-            /// The value as a receiver takes it: a value that the table has a sender not
-            /// send, and a receiver read as another, is that other.
+            /// Returns the value that a receiver uses for this one.
             pub const fn effective(self) -> Self {
                 match self.value() {
                     $($( $from..=$to => Self::from_value($target), )+)?
@@ -1122,7 +1126,7 @@ macro_rules! named_values {
                 }
             }
 
-            /// The name that the table gives the value: `None` for `Other`.
+            /// Returns the name in the table, or `None` for `Other`.
             pub const fn name(self) -> Option<&'static str> {
                 match Self::from_value(self.value()) {
                     $( Self::$variant => Some($name), )*
@@ -1130,8 +1134,7 @@ macro_rules! named_values {
                 }
             }
 
-            /// The name of the value in a tree: the table's, or the one written after
-            /// `tree`. `None` for `Other`.
+            /// Returns the name used in a tree, or `None` for `Other`.
             pub const fn tree_name(self) -> Option<&'static str> {
                 match Self::from_value(self.value()) {
                     $( Self::$variant => Some($crate::named_values!(@tree_name $name $($tree_name)?)), )*
@@ -1139,7 +1142,6 @@ macro_rules! named_values {
                 }
             }
 
-            /// The name in a tree, or the number of a value that the table does not name.
             #[cfg(feature = "tree")]
             pub(crate) fn tree(self) -> $crate::tree::Value {
                 match self.tree_name() {
@@ -1148,7 +1150,6 @@ macro_rules! named_values {
                 }
             }
 
-            /// A name of the table in any spelling, or a number up to `upper`.
             #[cfg(feature = "tree")]
             pub(crate) fn read_tree(
                 value: &$crate::tree::Value,
@@ -1165,7 +1166,7 @@ macro_rules! named_values {
         }
 
         impl core::default::Default for $ty {
-            /// The value 0.
+            /// Returns the variant for 0.
             fn default() -> Self {
                 Self::from_value(0)
             }
@@ -1184,7 +1185,7 @@ macro_rules! named_values {
         }
 
         impl core::fmt::Display for $ty {
-            /// The name, or the number of a value that the table does not name.
+            /// Writes the name, or the number for `Other`.
             fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
                 match self.name() {
                     Some(name) => f.write_str(name),
@@ -1193,8 +1194,6 @@ macro_rules! named_values {
             }
         }
 
-        /// A whole octet; a value of fewer bits, whose octet has spare bits, is a
-        /// `Narrow` field.
         impl<'a> $crate::fields::Field<'a> for $ty {
             const OCTETS: Option<usize> = Some(1);
             fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {

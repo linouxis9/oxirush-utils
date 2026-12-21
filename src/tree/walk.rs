@@ -15,8 +15,7 @@
    limitations under the License.
 */
 
-//! Paths on a tree: `select`, `paths`, `set`, `remove` and `insert`, and what a family of
-//! messages adds to them where its trees are more than objects and lists.
+//! Functions that select and edit values by path, and the [`Family`] trait.
 
 use super::forms::{key, same_name};
 use super::members::not_a_member;
@@ -29,33 +28,28 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-// ── What a family says ──────────────────────────────────────────────────────
-
-/// The first segment of the paths of a family: [`Root::new`] makes one.
+/// The first segment of the paths of a family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Root<'a> {
-    /// The name of the root, as `nas`: a path starts with `/nas`. Empty for a family
-    /// whose paths start at the tree itself.
+    /// The name, such as `nas`. Empty if there is no root.
     pub name: &'a str,
-    /// The segments that the root is short for, from the tree: none when the root is the
-    /// tree itself.
+    /// The segments that the root replaces. Empty if the root is the whole
+    /// tree.
     pub stands_for: &'a [&'a str],
-    /// Whether a path has to start with the root. A path that does not is one from the
-    /// tree itself, where it need not.
+    /// Whether every path must start with the root.
     pub required: bool,
 }
 
 impl<'a> Root<'a> {
-    /// No root: a path starts at the tree itself.
+    /// No root: paths start at the top of the tree.
     pub const NONE: Root<'static> = Root {
         name: "",
         stands_for: &[],
         required: false,
     };
 
-    /// The root `name`, which is short for the segments `stands_for` from the tree, and
-    /// which a path has to start with when it is `required`.
+    /// Creates a root.
     pub const fn new(name: &'a str, stands_for: &'a [&'a str], required: bool) -> Self {
         Self {
             name,
@@ -65,84 +59,78 @@ impl<'a> Root<'a> {
     }
 }
 
-/// What an edit does at its path.
+/// The kind of an edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Edit {
-    /// Give a member or an entry a value.
+    /// Sets a member or an entry.
     Set,
-    /// Take a member or an entry out.
+    /// Removes a member or an entry.
     Remove,
-    /// Add an entry to a list.
+    /// Inserts an entry into a list.
     Insert,
-    /// Show a value on the way of the path as the family opens it: see [`open_in`].
+    /// Replaces a value by its decoded form. See [`open_in`].
     Open,
 }
 
-/// One step from the tree to a place of it: the name of a member as the tree has it, the
-/// position of an entry of a list, or the end of a list, where `insert` adds.
+/// One step from a value to a value inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Key {
-    /// A member, by its name.
+    /// A member, by its exact name.
     Name(String),
-    /// An entry, by its position.
+    /// An entry, by its index.
     Position(usize),
-    /// After the last entry of a list.
+    /// The end of a list.
     End,
 }
 
-/// The keys from the tree to a place, last first: each place holds its own and shares
-/// those before it.
+// A linked list, last key first, so that places share their prefix.
 #[derive(Debug)]
 struct Link {
     key: Key,
     before: Option<Rc<Link>>,
 }
 
-/// A place on the way of a path: a value of the tree, or none where the tree has no
-/// value and could have one, with what the family knows of it.
+/// A place that a path has reached. It may have no value yet.
 #[derive(Debug, Clone)]
 pub struct Place<'v, S> {
     value: Option<&'v Value>,
     shape: S,
-    /// The keys to the place, when the walk is that of an edit.
+    // Only kept for an edit.
     at: Option<Rc<Link>>,
-    /// The entry of a list that holds the value by a name, where
-    /// [`entry_member`](Next::entry_member) took it.
+    // Set by `Next::entry_member`.
     entry: Option<&'v Map>,
 }
 
 impl<'v, S> Place<'v, S> {
-    /// The value at the place: `None` for a member that is not there.
+    /// Returns the value, or `None` if it is absent.
     pub fn value(&self) -> Option<&'v Value> {
         self.value
     }
 
-    /// What the family knows of the place.
+    /// Returns what the family knows about the place.
     pub fn shape(&self) -> &S {
         &self.shape
     }
 }
 
-/// What a segment selects, from one place: the family adds to it in its
-/// [`step`](Family::step), and the engine in the others.
+/// Collects the places that a segment selects.
+///
+/// A family receives it in [`step`](Family::step) and adds places to it.
 #[derive(Debug)]
 pub struct Next<'v, S> {
     found: Vec<Place<'v, S>>,
-    /// The keys to the place that is being stepped from, and whether keys are kept.
     from: Option<Rc<Link>>,
     tracking: bool,
     edit: Option<Edit>,
     last: bool,
-    /// The position of the segment in the path as it is written.
+    // The index of the segment in the path as written.
     index: Option<usize>,
-    /// The keys of each place that the family opens, and the value that it opens there.
+    // Places to replace, with their decoded values.
     opened: Vec<(Option<Rc<Link>>, Value)>,
-    /// Index used by [`absent_once`](Self::absent_once) in a walk that selects: how many
-    /// entries of `found` it has already scanned, and the positions in `found` of the
-    /// valueless places seen so far, one per distinct shape. It avoids rescanning
-    /// `found` on every call.
+    // For `absent_once`: how much of `found` is indexed, and the first absent
+    // place of each shape. This keeps repeated calls linear.
     scanned: usize,
     valueless: Vec<usize>,
 }
@@ -157,8 +145,7 @@ impl<'v, S> Next<'v, S> {
         })
     }
 
-    /// The member `name` of the place, which has the value `value`: `name` is the name
-    /// as the tree has it.
+    /// Adds a member. `name` is its exact name in the tree.
     pub fn member(&mut self, name: &str, value: &'v Value, shape: S) {
         let at = self.link(|| Key::Name(name.to_string()));
         let value = Some(value);
@@ -170,7 +157,7 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// The entry at `position` of the place, which is a list.
+    /// Adds an entry of a list.
     pub fn entry(&mut self, position: usize, value: &'v Value, shape: S) {
         let at = self.link(|| Key::Position(position));
         let value = Some(value);
@@ -182,11 +169,11 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// The member `name` of `entry`, the entry at `position` of the place, which is a
-    /// list: one segment that goes through an entry to the value that it holds by a name,
-    /// as an information element in a list of them, `[{"Cause": …}]`. `name` is the name
-    /// as the entry has it. An edit of the place edits the member, and the entry stays;
-    /// [`beside`](Self::beside) goes from the place to another member of the entry.
+    /// Adds the member `name` of an entry of a list.
+    ///
+    /// Use it if one segment selects a value inside an entry, as in `[{"Cause":
+    /// 3, "criticality": "ignore"}]`. An edit then changes the member, not the
+    /// entry. See also [`beside`](Self::beside).
     pub fn entry_member(&mut self, position: usize, entry: &'v Map, name: &str, shape: S) {
         let link = self.link(|| Key::Position(position));
         let at = link.map(|link| {
@@ -203,12 +190,10 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// The member `name` of the entry that holds the value at `place`, as
-    /// [`entry_member`](Self::entry_member) took it: a segment from that value to a
-    /// member beside it, as the criticality beside an information element,
-    /// `[{"Cause": …, "criticality": "ignore"}]`. The member is a place without a value
-    /// when the entry does not have it, which `set` gives the entry. Nothing for a place
-    /// that `entry_member` did not add.
+    /// Adds another member of the same entry as `place`.
+    ///
+    /// `place` must come from [`entry_member`](Self::entry_member), otherwise
+    /// this does nothing. If the entry has no such member, `set` can add it.
     pub fn beside(&mut self, place: &Place<'v, S>, name: &str, shape: S) {
         let Some(entry) = place.entry else {
             return;
@@ -228,8 +213,7 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// A member `name` that the place does not have and could have. `select` finds
-    /// nothing there, and `set` gives the place the member.
+    /// Adds a member that is absent. `select` ignores it and `set` creates it.
     pub fn absent(&mut self, name: &str, shape: S) {
         let at = self.link(|| Key::Name(name.to_string()));
         let value = None;
@@ -241,8 +225,7 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// The entry at `position` of a list that has as many entries, or of a list that is not
-    /// there yet, at position 0: where `set` adds an entry.
+    // For `set` at the index after the last entry.
     fn added(&mut self, position: usize, shape: S) {
         let at = self.link(|| Key::Position(position));
         self.found.push(Place {
@@ -253,8 +236,7 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// The end of the list at the place, where [`insert_in`] adds an entry: what `-`
-    /// selects, as the last segment of an insertion.
+    /// Adds the end of a list, where [`insert_in`] puts an entry.
     pub fn end(&mut self, shape: S) {
         let at = self.link(|| Key::End);
         self.found.push(Place {
@@ -265,18 +247,10 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// [`absent`](Self::absent), unless a place without a value of the same shape is
-    /// there already: a family that selects by its types, where a tree has no value,
-    /// adds each type once.
+    /// Like [`absent`](Self::absent), but only once for each distinct shape.
     ///
-    /// In the walk of an edit it is [`absent`](Self::absent). A place is then where the
-    /// edit goes, and the member that one object lacks is another place than the member
-    /// that another object lacks: through `*`, `set` gives the member to every entry that
-    /// lacks it, as a path to one entry gives it to that entry.
-    ///
-    /// A call costs time proportional to the number of distinct shapes among the
-    /// valueless places, not to the number of places found: calling it once per entry
-    /// of a long list is linear in the length of the list.
+    /// Use it when selecting through a list, so that many entries that lack the
+    /// same member count once. For an edit it is the same as `absent`.
     pub fn absent_once(&mut self, name: &str, shape: S)
     where
         S: PartialEq,
@@ -285,8 +259,6 @@ impl<'v, S> Next<'v, S> {
             self.absent(name, shape);
             return;
         }
-        // Index the places added since the last call, by any method: keep the first
-        // valueless place of each shape.
         for at in self.scanned..self.found.len() {
             let place = &self.found[at];
             let known = |kept: &usize| self.found[*kept].shape == place.shape;
@@ -301,8 +273,7 @@ impl<'v, S> Next<'v, S> {
         }
     }
 
-    /// The same place again, as `place`, with what the family now knows of it: for a
-    /// segment that says what the place is and does not go into it.
+    /// Adds the same place again with a new shape.
     pub fn stay(&mut self, place: &Place<'v, S>, shape: S) {
         let (value, at, entry) = (place.value, place.at.clone(), place.entry);
         self.found.push(Place {
@@ -313,20 +284,17 @@ impl<'v, S> Next<'v, S> {
         });
     }
 
-    /// Show the value at `place` as `value`, which the family opens from it, where the
-    /// edit is [`Edit::Open`]: the value takes the place of the one there once the
-    /// segment is taken at every place, and the path is taken again from the tree. See
-    /// [`open_in`].
+    /// Replaces the value at `place` by its decoded form, for [`Edit::Open`].
+    ///
+    /// See [`open_in`].
     pub fn open(&mut self, place: &Place<'v, S>, value: Value) {
         self.opened.push((place.at.clone(), value));
     }
 
-    /// Take the segment in the member `name` of `place` as if the name stood before it,
-    /// as [`Step::Through`] does, with the family's own rule there: `step` adds what the
-    /// segment selects in that member, which the places that it adds are under. What
-    /// `step` returns is returned, so that a family words what the member refuses as
-    /// its own refusal. The member is a place without a value when `place` has no such
-    /// member.
+    /// Runs `step` on the member `name` of `place`.
+    ///
+    /// The places that `step` adds are inside that member. If there is no such
+    /// member, `step` gets a place without a value.
     pub fn through<R>(
         &mut self,
         place: &Place<'v, S>,
@@ -352,88 +320,83 @@ impl<'v, S> Next<'v, S> {
         taken
     }
 
-    /// What the path is for: `None` for `select`.
+    /// Returns the kind of edit, or `None` for a selection.
     pub fn edit(&self) -> Option<Edit> {
         self.edit
     }
 
-    /// Whether the segment is the last of its path.
+    /// Returns `true` for the last segment of the path.
     pub fn is_last(&self) -> bool {
         self.last
     }
 
-    /// The position of the segment in the path as it is written, which
-    /// [`segments`](super::segments) of the path has at that position: a family that
-    /// refuses a segment can say which path the tree has without it. `None` for a
-    /// segment that the root stands for.
+    /// Returns the index of the segment in the path as written.
+    ///
+    /// Returns `None` for a segment that comes from the root.
     pub fn index(&self) -> Option<usize> {
         self.index
     }
 }
 
-/// What a family does with a segment at a place.
+/// The result of [`Family::step`].
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Step<S> {
-    /// The family added to [`Next`] what the segment selects there, which may be nothing.
+    /// The family has handled the segment.
     Taken,
-    /// The plain rule applies: a member by its name, an entry by its position, `*`.
+    /// Use the default rule.
     Plain,
-    /// The segment is taken in the member of this name, as if the name stood before it:
-    /// the value of an information element, the decoded content of a container.
+    /// Look for the segment inside this member instead.
     Through(String, S),
 }
 
-/// What a family says of a name that an object does not have.
+/// What a family knows about a name that an object lacks.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Absent<S> {
-    /// The family knows nothing of the name. `select` refuses it with the kind
-    /// `NoSuchMember`, so that a misspelt name is not a member that is absent; `set`
-    /// adds the member.
+    /// The name is unknown. `select` fails and `set` adds the member.
     Unknown,
-    /// A member that the value could have: `select` finds nothing, and `set` adds it.
+    /// The member is optional. `select` finds nothing and `set` adds the
+    /// member.
     Optional(S),
-    /// A name that the value cannot have, with the error that says why.
+    /// The name is not allowed.
     Refused(Error),
 }
 
-/// How [`paths`] lists a member.
+/// How [`paths_in`] lists a member.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Listed {
-    /// Under its name.
+    /// With its own name.
     Member,
-    /// Under another name.
+    /// With another name.
     As(&'static str),
-    /// Not at all: what a view keeps of what was received.
+    /// Not at all.
     Hidden,
-    /// In the place of the value that has it, without a segment of its own.
+    /// As if its content belonged to the parent.
     Through,
-    /// Under the root of the family: the member that the root is short for.
+    /// With the root of the family instead of its name.
     Root,
 }
 
-/// How a member is taken out.
+/// How a member is removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Removal {
-    /// The member goes.
+    /// Remove it.
     Take,
-    /// The member stays, as `null`: a view that keeps the name of each information
-    /// element that its message can have.
+    /// Set it to `null`.
     Null,
 }
 
-/// What a family of messages adds to the paths of its trees, where they are more than
-/// objects and lists: an entry of a list that is selected by a name, a member whose
-/// content is selected as if its name stood in the path, a member that is absent and
-/// could be there.
+/// Path rules for the trees of a protocol.
 ///
-/// Every method has the plain rule as its default, and [`Plain`] has nothing else. A
-/// family keeps what it knows of a place in its [`Shape`](Self::Shape), which the engine
-/// carries along a path without looking at it: the family reads its own tables with it,
-/// and the engine knows no codec.
+/// Implement it if a path needs more than member names and indexes, for example
+/// to select an entry of a list by an ID inside it. Every method has a default
+/// that follows the plain rules.
+///
+/// A family can attach a [`Shape`](Self::Shape) to each place, such as the type
+/// of the value there. It receives the shape again for the next segment.
 ///
 /// ```
 /// use oxirush_utils::{tree, tree::{Family, Next, Place, Root, Step, Value}};
@@ -475,29 +438,29 @@ pub enum Removal {
 /// # Ok::<(), tree::Error>(())
 /// ```
 pub trait Family {
-    /// What the family knows of a place of a tree: `()` for one that knows nothing.
+    /// What the family knows about a place. Use `()` if it needs nothing.
     type Shape: Clone + Default;
 
-    /// The root of the paths of the family.
+    /// Returns the first segment of all paths.
     fn root(&self) -> Root<'_> {
         Root::NONE
     }
 
-    /// What the family knows of a tree, where a path starts. `rooted` says whether the
-    /// path starts with the root.
+    /// Returns the shape of the whole tree.
+    ///
+    /// `rooted` is `true` if the path starts with the root.
     fn start(&self, tree: &Value, rooted: bool) -> Self::Shape {
         let _ = (tree, rooted);
         Self::Shape::default()
     }
 
-    /// What `segment` selects at `place`, where the family has a rule of its own.
+    /// Handles a segment at `place`, or returns [`Step::Plain`].
     ///
     /// # Errors
     ///
-    /// Why the segment selects nothing at the place. An error of the kind `Refused`
-    /// ends the path. One of another kind ends it only when the segment selects nothing
-    /// at any place: after `*`, a name that one entry does not have is no error when
-    /// another has it.
+    /// - `Refused` ends the selection.
+    /// - Any other kind counts only if the segment selects nothing at all. This
+    ///   lets `*` skip entries that lack a member.
     fn step<'v>(
         &self,
         place: &Place<'v, Self::Shape>,
@@ -508,81 +471,70 @@ pub trait Family {
         Ok(Step::Plain)
     }
 
-    /// What the family knows of the member `name` of a value of `shape`, which the plain
-    /// rule reached. `value` is the member, or `None` for one that `set` adds.
+    /// Returns the shape of a member. `value` is `None` if `set` creates it.
     fn member(&self, shape: &Self::Shape, name: &str, value: Option<&Value>) -> Self::Shape {
         let _ = (shape, name, value);
         Self::Shape::default()
     }
 
-    /// What the family knows of an entry of a list of `shape`.
+    /// Returns the shape of an entry of a list.
     fn entry(&self, shape: &Self::Shape, value: Option<&Value>) -> Self::Shape {
         let _ = (shape, value);
         Self::Shape::default()
     }
 
-    /// What a name is that an object of `shape` does not have.
+    /// Says what a name means that the object lacks.
     fn absent(&self, shape: &Self::Shape, name: &str) -> Absent<Self::Shape> {
         let _ = (shape, name);
         Absent::Unknown
     }
 
-    /// The names that the type of a value of `shape` has, where the family knows them: a
-    /// name that [`absent`](Self::absent) knows nothing of is refused with them, in the
-    /// words of [`Reading::members`](super::Reading::members). `None` refuses it with the
-    /// members that the value has.
+    /// Returns the names that the type allows, for error messages.
+    ///
+    /// `None` lists the members that the value has.
     fn names(&self, shape: &Self::Shape) -> Option<Vec<&str>> {
         let _ = shape;
         None
     }
 
-    /// How [`paths`] lists the member `name` of a value of `shape`. `*` leaves out the
-    /// members that are hidden.
+    /// Says how [`paths_in`] lists a member. `*` skips hidden members.
     fn listed(&self, shape: &Self::Shape, name: &str) -> Listed {
         let _ = (shape, name);
         Listed::Member
     }
 
-    /// The segment that selects each entry of a list of `shape` alone, where an entry is
-    /// selected by a name: `None` for a list whose entries go by their position, and for
-    /// an entry that does.
+    /// Returns the segment that selects each entry of a list.
     ///
-    /// It is asked once for a list, so that the paths of a tree take a time that grows
-    /// with the size of the tree and no faster: a family counts the names that are there
-    /// twice in one pass.
+    /// `None` stands for the index. This is called once per list.
     fn entry_names(&self, shape: &Self::Shape, list: &[Value]) -> Option<Vec<Option<String>>> {
         let _ = (shape, list);
         None
     }
 
-    /// How the member at a place of `shape` is taken out.
+    /// Says how a member is removed.
     fn removal(&self, shape: &Self::Shape) -> Removal {
         let _ = shape;
         Removal::Take
     }
 
-    /// Whether `null` at a place of `shape` is a value: the one value of a type that has
-    /// no other, as the NULL of ASN.1, which a CHOICE has as an alternative. A tree is
-    /// written so, `{"pLMNWide": null}`; elsewhere `null` is read as a member that is
-    /// absent, and selects nothing.
+    /// Returns `true` if `null` is a value here, not an absent member.
+    ///
+    /// This is the case for the ASN.1 type NULL.
     fn null_is_value(&self, shape: &Self::Shape) -> bool {
         let _ = shape;
         false
     }
 
-    /// What else an edit changes: it is called for each place that was edited, with the
-    /// tree as the edit left it, the keys to the place and what the family knew of the
-    /// place when the path reached it. It cannot refuse the edit, which is done: a family
-    /// refuses one in its [`step`](Self::step), which sees what the edit is
-    /// ([`Next::edit`]) and whether the segment is the last, before anything of the tree
-    /// changes.
+    /// Called after an edit, once for each edited place, to update other
+    /// values.
+    ///
+    /// It cannot refuse the edit. Do that in [`step`](Self::step).
     fn edited(&self, tree: &mut Value, at: &[Key], shape: &Self::Shape, edit: Edit) {
         let _ = (tree, at, shape, edit);
     }
 }
 
-/// The family of the trees that are objects and lists and nothing more: every rule is
-/// the plain one, and a path starts at the tree itself.
+/// The family without extra rules.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Plain;
 
@@ -590,10 +542,6 @@ impl Family for Plain {
     type Shape = ();
 }
 
-// ── The walk ────────────────────────────────────────────────────────────────
-
-/// The segments of `path` from the tree: what the root is short for, and the segments
-/// after the root; and whether the path starts with the root.
 fn resolve<'a, 'p>(
     root: Root<'a>,
     path: &'p Path,
@@ -617,8 +565,6 @@ fn resolve<'a, 'p>(
     Ok((&[], parts, false))
 }
 
-/// Why a name selects nothing in an object of `shape`: the names that its type has,
-/// where the family knows them, or those of its members.
 fn no_member<F: Family>(
     family: &F,
     shape: &F::Shape,
@@ -636,7 +582,6 @@ fn no_member<F: Family>(
     Error::new(ErrorKind::NoSuchMember, path, reason)
 }
 
-/// Add to `next` what `part` selects at `place`, by the plain rule.
 fn plain<'v, F: Family>(
     family: &F,
     place: &Place<'v, F::Shape>,
@@ -646,8 +591,7 @@ fn plain<'v, F: Family>(
 ) -> Result<(), Error> {
     let shape = &place.shape;
     let setting = next.edit == Some(Edit::Set);
-    // An entry that `set` adds, which is empty: of a list or of an object, as the path
-    // goes on.
+    // `set` is about to create this entry, so its type is still open.
     let added = place.value.is_none()
         && matches!(
             place.at.as_deref(),
@@ -657,8 +601,7 @@ fn plain<'v, F: Family>(
             })
         );
     match place.value {
-        // A list that `set` makes, of the entry at position 0, of a place that is null or
-        // of an entry that it adds.
+        // `set` creates a list with one entry.
         Some(Value::Null) | None
             if setting
                 && position(part) == Some(0)
@@ -667,7 +610,7 @@ fn plain<'v, F: Family>(
             next.added(0, family.entry(shape, None));
             Ok(())
         }
-        // The member of an entry that `set` adds, as of an empty object.
+        // `set` creates an object.
         None if added && part != "*" && position(part).is_none() => {
             match family.absent(shape, part) {
                 Absent::Optional(shape) => next.absent(part, shape),
@@ -679,7 +622,6 @@ fn plain<'v, F: Family>(
             }
             Ok(())
         }
-        // Nothing is there, and nothing is selected in it.
         None => Ok(()),
         Some(Value::Null) if !family.null_is_value(shape) => Ok(()),
         Some(Value::Object(members)) => {
@@ -699,7 +641,6 @@ fn plain<'v, F: Family>(
             match family.absent(shape, part) {
                 Absent::Optional(shape) => next.absent(part, shape),
                 Absent::Refused(error) => return Err(error),
-                // An object that the family knows nothing of takes a new member.
                 Absent::Unknown if next.last && next.edit == Some(Edit::Set) => {
                     next.absent(part, family.member(shape, part, None));
                 }
@@ -715,8 +656,7 @@ fn plain<'v, F: Family>(
             } else if part == "-" && next.last && next.edit == Some(Edit::Insert) {
                 next.end(family.entry(shape, None));
             } else if let Some(position) = position(part) {
-                // An entry past the end is one that is not there, but for `set` at the
-                // position of the length, which adds it.
+                // `set` may append at the index after the last entry.
                 if let Some(entry) = entries.get(position) {
                     next.entry(position, entry, family.entry(shape, Some(entry)));
                 } else if setting && position == entries.len() {
@@ -738,8 +678,6 @@ fn plain<'v, F: Family>(
     }
 }
 
-/// Add to `next` what `part` selects at `place`: by the rule of the family where it has
-/// one, and by the plain rule otherwise.
 fn advance<'v, F: Family>(
     family: &F,
     place: &Place<'v, F::Shape>,
@@ -757,7 +695,7 @@ fn advance<'v, F: Family>(
         Step::Taken => Ok(()),
         Step::Plain => plain(family, place, part, path, next),
         Step::Through(name, shape) => {
-            // A family that goes through member after member without an end has a fault.
+            // The family would loop forever.
             if through == MAX_SEGMENTS {
                 let reason = "the segment is taken through more members than a path has segments";
                 return Err(Error::new(ErrorKind::Refused, path, reason));
@@ -780,7 +718,6 @@ fn advance<'v, F: Family>(
     }
 }
 
-/// The places that `path` selects in `tree`, for `select` or for an edit.
 fn walk<'v, F: Family>(
     family: &F,
     tree: &'v Value,
@@ -790,7 +727,6 @@ fn walk<'v, F: Family>(
     let (path, parsed) = (path.as_str(), path);
     match walk_to_open(family, tree, parsed, edit)? {
         Walked::Places(places) => Ok(places),
-        // Only an edit that opens is told that a value is opened.
         Walked::Open(..) => Err(Error::new(
             ErrorKind::Refused,
             path,
@@ -799,15 +735,11 @@ fn walk<'v, F: Family>(
     }
 }
 
-/// Where a walk ends: at the places that the path selects, or at the first segment where
-/// the family opens values, with the places that it opens there and their values.
 enum Walked<'v, S> {
     Places(Vec<Place<'v, S>>),
     Open(Vec<(Vec<Key>, Value)>),
 }
 
-/// The places that `path` selects in `tree`, or the places of the first segment on the
-/// way where the family opens values.
 fn walk_to_open<'v, F: Family>(
     family: &F,
     tree: &'v Value,
@@ -819,8 +751,7 @@ fn walk_to_open<'v, F: Family>(
     let count = stands_for.len() + after.len();
     let parts = (stands_for.iter().copied()).chain(after.iter().map(String::as_str));
     let path = path.as_str();
-    // The segments that the root stands for are in the place of the root, the first
-    // segment as the path is written.
+    // The root counts as one segment of the path as written.
     let stands_for = stands_for.len();
     let written = |index: usize| match rooted {
         true => index.checked_sub(stands_for).map(|after| after + 1),
@@ -832,7 +763,7 @@ fn walk_to_open<'v, F: Family>(
         at: None,
         entry: None,
     }];
-    // The list of the places before the last segment, kept for those after the next.
+    // Reused to avoid an allocation per segment.
     let mut spare = Vec::new();
     for (index, part) in parts.enumerate() {
         let mut next = Next {
@@ -860,14 +791,13 @@ fn walk_to_open<'v, F: Family>(
                 return Err(Error::new(ErrorKind::Limit, path, reason));
             }
         }
-        // What the family opens at this segment, at every place, is opened at once.
         if !next.opened.is_empty() {
             let opened = next.opened.into_iter();
             return Ok(Walked::Open(
                 opened.map(|(at, value)| (keys(&at), value)).collect(),
             ));
         }
-        // What one place refuses, another may have: an error when none has it.
+        // A refusal counts only if no place has the segment.
         if let (true, Some(refusal)) = (next.found.is_empty(), refusal) {
             return Err(refusal);
         }
@@ -877,22 +807,18 @@ fn walk_to_open<'v, F: Family>(
     Ok(Walked::Places(places))
 }
 
-// ── Select ──────────────────────────────────────────────────────────────────
-
-/// The values at `path` in a tree of the family `family`, in the order of the tree.
+/// Returns the values at `path`, with the rules of a family.
 ///
-/// A segment is the name of a member, written [however](super::same_name), the position
-/// of an entry of a list, or `*` for each member or each entry. What is not there
-/// selects nothing: a member that is `null`, an entry past the end of a list, and what a
-/// path goes on to under them.
+/// An absent or `null` member and an index past the end select nothing.
 ///
 /// # Errors
 ///
-/// The kinds `Path` and `Limit` of [`segments`](super::segments), and `Limit` for more
-/// than 65,536 values; `NoSuchMember` for a name that the value at that place does not
-/// have, so that a misspelt name is not a member that is absent; `NotAList` for a segment
-/// that is no position in a list; `Scalar` for a path that goes on into a number or a
-/// string; and what the family refuses.
+/// - `Path`: the path is malformed.
+/// - `Limit`: the path is too long or selects more than 65,536 values.
+/// - `NoSuchMember`: the value cannot have a member with this name.
+/// - `NotAList`: a list needs an index here.
+/// - `Scalar`: the path goes below a number, a string or a boolean.
+/// - Any error of the family.
 pub fn select_in<'v, F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &'v Value,
@@ -903,22 +829,19 @@ pub fn select_in<'v, F: Family, P: AsPath + ?Sized>(
     Ok(values.collect())
 }
 
-/// The value of a place that is there: one that is not `null`, or `null` where the family
-/// says that it is a value.
 fn there<'v, F: Family>(family: &F, place: &Place<'v, F::Shape>) -> Option<&'v Value> {
     let value = place.value?;
     (!value.is_null() || family.null_is_value(&place.shape)).then_some(value)
 }
 
-/// The places that `path` selects in a tree of the family `family`, in the order of the
-/// tree: each with its value, or with none where the family says that one could be
-/// ([`Next::absent`]), and with what the family knows of it. [`select_in`] gives the
-/// values of those that have one; a family that reads its own tables at the places
-/// takes them all.
+/// Returns the places at `path`, including those without a value.
+///
+/// Use this instead of [`select_in`] if you need the [shape](Place::shape) of a
+/// place.
 ///
 /// # Errors
 ///
-/// Those of [`select_in`].
+/// Same as [`select_in`].
 pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &'v Value,
@@ -927,7 +850,9 @@ pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
     walk(family, tree, &*path.as_path()?, None)
 }
 
-/// The values at `path` in a tree of objects and lists: [`select_in`] for [`Plain`].
+/// Returns the values at `path`.
+///
+/// An absent or `null` member and an index past the end select nothing.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -936,7 +861,7 @@ pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
 /// assert_eq!(tree::select(&tree, "/slices/*/sst")?, [&tree!(1), &tree!(2)]);
 /// assert_eq!(tree::select(&tree, "/Slices/1/SD")?, [&tree!("0000ff")]);
 ///
-/// // What is not there selects nothing, and a name that the value has not is an error
+/// // An absent value selects nothing, but an unknown name is an error
 /// assert!(tree::select(&tree, "/slices/5/sst")?.is_empty());
 /// assert!(tree::select(&tree, "/t3512/unit")?.is_empty());
 /// assert!(tree::select(&tree, "/slices/0/sts").is_err());
@@ -945,41 +870,33 @@ pub fn places_in<'v, F: Family, P: AsPath + ?Sized>(
 ///
 /// # Errors
 ///
-/// Those of [`select_in`].
+/// Same as [`select_in`].
 pub fn select<'v, P: AsPath + ?Sized>(tree: &'v Value, path: &P) -> Result<Vec<&'v Value>, Error> {
     select_in(&Plain, tree, path)
 }
 
-// ── Paths ───────────────────────────────────────────────────────────────────
-
-/// Each value of a tree of the family `family` with the path that selects it, in the
-/// order of the tree.
+/// Returns every value of a tree with its path, with the rules of a family.
 ///
-/// A value is a number, a string, a boolean, an empty object, or a list that has neither
-/// an object nor a list: such a list is one value. A member or an entry that is `null`
-/// is not listed, as it is not selected. What is nested deeper than a path has segments, 64, is one value at the
-/// deepest path, so every path that is listed is one that [`select_in`] takes.
-///
-/// The time grows with the size of the tree and no faster: a family names the entries
-/// of a list once for the list.
+/// Objects and lists are not listed themselves, unless they are empty or a list
+/// holds only plain values. `null` is skipped. A value deeper than 64 levels is
+/// listed as a whole.
 pub fn paths_in<F: Family>(family: &F, tree: &Value) -> Vec<(String, Value)> {
     let root = family.root();
-    // The root is the tree itself, or short for a place in it that the family marks.
     let (mut path, depth) = match root.name.is_empty() || !root.stands_for.is_empty() {
         true => (String::new(), 0),
         false => (format!("/{}", root.name), 1),
     };
     let mut found = Vec::new();
     let shape = family.start(tree, true);
-    // What is null is not there.
     if !tree.is_null() {
         list(family, tree, &shape, &mut path, depth, &mut found);
     }
     found
 }
 
-/// Each value of a tree of objects and lists with the path that selects it:
-/// [`paths_in`] for [`Plain`].
+/// Returns every value of a tree with its path.
+///
+/// A list of plain values counts as one value, and `null` is skipped.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -996,7 +913,6 @@ pub fn paths(tree: &Value) -> Vec<(String, Value)> {
     paths_in(&Plain, tree)
 }
 
-/// Whether a value is an object or a list with nothing in it.
 fn is_empty(value: &Value) -> bool {
     match value {
         Value::Object(members) => members.is_empty(),
@@ -1005,7 +921,6 @@ fn is_empty(value: &Value) -> bool {
     }
 }
 
-/// List `child`, which is under `segment` in the value at `path`.
 fn inside<F: Family>(
     family: &F,
     segment: &str,
@@ -1022,7 +937,6 @@ fn inside<F: Family>(
     path.truncate(length);
 }
 
-/// List `value`, which is at `path`, and what it holds.
 fn list<F: Family>(
     family: &F,
     value: &Value,
@@ -1032,7 +946,6 @@ fn list<F: Family>(
     found: &mut Vec<(String, Value)>,
 ) {
     match value {
-        // A path has no more segments than this.
         _ if depth >= MAX_SEGMENTS => found.push((path.clone(), value.clone())),
         Value::Object(members) if !members.is_empty() => {
             for (name, member) in members.iter() {
@@ -1046,16 +959,12 @@ fn list<F: Family>(
                         inside(family, other, member, &of_member, path, depth, found);
                     }
                     Listed::Hidden => {}
-                    // A member that is listed in the place of its holder and has nothing
-                    // in it lists nothing: its own value is not one at that place.
                     Listed::Through if is_empty(member) => {}
                     Listed::Through => list(family, member, &of_member, path, depth, found),
                     Listed::Root => {
                         let mut rooted = format!("/{}", family.root().name);
                         let before = found.len();
                         list(family, member, &of_member, &mut rooted, 1, found);
-                        // The member that the root is short for is there, with nothing
-                        // in it.
                         if found.len() == before {
                             found.push((rooted, member.clone()));
                         }
@@ -1064,7 +973,7 @@ fn list<F: Family>(
             }
         }
         Value::Array(entries) if entries.iter().any(|e| e.is_object() || e.is_array()) => {
-            // Once for the list, whatever its length.
+            // Called once, so that a long list stays linear.
             let names = family.entry_names(shape, entries);
             for (index, entry) in entries.iter().enumerate() {
                 let of_entry = family.entry(shape, Some(entry));
@@ -1087,23 +996,18 @@ fn list<F: Family>(
     }
 }
 
-// ── Edits ───────────────────────────────────────────────────────────────────
-
-/// Give the member or the entry at `path` the value `value`, in a tree of the family
-/// `family`. `null` takes it out, as [`remove_in`] does.
+/// Sets the value at `path`, with the rules of a family.
 ///
-/// A member that an object does not have is added to it, at its end, unless the family
-/// says that the value cannot have it; so is an entry at the position of the length of a
-/// list, and a place that is `null`, or not there, becomes the object or the list that
-/// the path goes into. Through `*`, each entry is edited as a path to that entry alone
-/// edits it: every entry that lacks the member is given it.
+/// - A missing member is added at the end of its object.
+/// - An index equal to the length of a list appends an entry.
+/// - Missing objects and lists on the way are created.
+/// - `*` edits every entry.
+/// - Setting `null` removes the value.
 ///
 /// # Errors
 ///
-/// Those of [`select_in`], and the kind `NothingSelected` for a path that selects
-/// nothing, as an entry past the length of a list. After an error the tree is as it was: an edit is done in the place of the
-/// tree, which keeps what it changes and puts it back when a place cannot take the
-/// edit, so that it is done whole or not at all, and nothing of the tree is copied.
+/// Same as [`select_in`], and `NothingSelected` if the path selects nothing.
+/// The tree is then unchanged.
 pub fn set_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
@@ -1119,8 +1023,6 @@ pub fn set_in<F: Family, P: AsPath + ?Sized>(
     }
 }
 
-/// Whether `path` selects places where `null` is a value, and only such places: `null`
-/// is then set there, where elsewhere it takes a member out.
 fn null_is_value_at<F: Family>(family: &F, tree: &Value, path: &Path) -> bool {
     match walk(family, tree, path, Some(Edit::Set)) {
         Ok(places) => {
@@ -1133,13 +1035,12 @@ fn null_is_value_at<F: Family>(family: &F, tree: &Value, path: &Path) -> bool {
     }
 }
 
-/// Take the member or the entry at `path` out of a tree of the family `family`. The
-/// entries after one that is taken out move up.
+/// Removes the value at `path`, with the rules of a family.
 ///
 /// # Errors
 ///
-/// Those of [`set_in`]: a member that is not there, or that is `null`, is nothing to
-/// take out.
+/// Same as [`select_in`], and `NothingSelected` if the value is absent. The
+/// tree is then unchanged.
 pub fn remove_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
@@ -1148,12 +1049,15 @@ pub fn remove_in<F: Family, P: AsPath + ?Sized>(
     edit(family, tree, &*path.as_path()?, Edit::Remove, None)
 }
 
-/// Add `value` to a list of a tree of the family `family`: before the entry at `path`,
-/// or at the end of the list for a path that ends with `-`.
+/// Inserts an entry into a list, with the rules of a family.
+///
+/// The new entry goes before the index at the end of `path`, or to the end of
+/// the list for `-`.
 ///
 /// # Errors
 ///
-/// Those of [`set_in`], and the kind `NotAList` for a path that ends at a member.
+/// Same as [`set_in`], and `NotAList` if the path ends at a member of an
+/// object. The tree is then unchanged.
 pub fn insert_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
@@ -1169,7 +1073,10 @@ pub fn insert_in<F: Family, P: AsPath + ?Sized>(
     )
 }
 
-/// [`set_in`] for [`Plain`]: a tree of objects and lists.
+/// Sets the value at `path`.
+///
+/// Missing members and lists on the way are created. An index equal to the
+/// length of a list appends an entry. Setting `null` removes the value.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -1181,14 +1088,14 @@ pub fn insert_in<F: Family, P: AsPath + ?Sized>(
 /// tree::remove(&mut tree, "/slices/1/sst")?;
 /// assert_eq!(tree, tree!({"slices": [{"sst": 0}, {"sd": "0000ff"}, {"sst": 2}]}));
 ///
-/// // An edit that selects nothing is an error, and the tree is as it was
+/// // An edit that selects nothing is an error
 /// assert!(tree::set(&mut tree, "/slices/7/sst", tree!(1)).is_err());
 /// # Ok::<(), tree::Error>(())
 /// ```
 ///
 /// # Errors
 ///
-/// Those of [`set_in`].
+/// Same as [`set_in`].
 pub fn set<P: AsPath + ?Sized>(
     tree: &mut Value,
     path: &P,
@@ -1197,12 +1104,12 @@ pub fn set<P: AsPath + ?Sized>(
     set_in(&Plain, tree, path, value)
 }
 
-/// [`remove_in`] for [`Plain`].
+/// Removes the value at `path`.
 ///
 /// ```
 /// use oxirush_utils::tree;
 ///
-/// // A member by its name, an entry by its position
+/// // A member of an object, then an entry of a list
 /// let mut tree = tree!({"sst": 1, "sd": "0000ff", "slices": [1, 2]});
 /// tree::remove(&mut tree, "/sd")?;
 /// tree::remove(&mut tree, "/slices/0")?;
@@ -1212,30 +1119,33 @@ pub fn set<P: AsPath + ?Sized>(
 ///
 /// # Errors
 ///
-/// Those of [`remove_in`].
+/// Same as [`remove_in`].
 pub fn remove<P: AsPath + ?Sized>(tree: &mut Value, path: &P) -> Result<(), Error> {
     remove_in(&Plain, tree, path)
 }
 
-/// [`insert_in`] for [`Plain`].
+/// Inserts an entry into a list.
+///
+/// The new entry goes before the index at the end of `path`, or to the end of
+/// the list for `-`.
 ///
 /// ```
 /// use oxirush_utils::tree;
 ///
-/// // Before an entry, and at the end of a list (`-`)
+/// // Before an entry, then at the end
 /// let mut tree = tree!({"slices": [{"sst": 2}]});
 /// tree::insert(&mut tree, "/slices/0", tree!({"sst": 1}))?;
 /// tree::insert(&mut tree, "/slices/-", tree!({"sst": 3}))?;
 /// assert_eq!(tree.to_string(), r#"{"slices":[{"sst":1},{"sst":2},{"sst":3}]}"#);
 ///
-/// // A member is set, and not inserted
+/// // Use `set` for a member
 /// assert!(tree::insert(&mut tree, "/default", tree!(1)).is_err());
 /// # Ok::<(), tree::Error>(())
 /// ```
 ///
 /// # Errors
 ///
-/// Those of [`insert_in`].
+/// Same as [`insert_in`].
 pub fn insert<P: AsPath + ?Sized>(
     tree: &mut Value,
     path: &P,
@@ -1244,7 +1154,6 @@ pub fn insert<P: AsPath + ?Sized>(
     insert_in(&Plain, tree, path, value)
 }
 
-/// The keys of a place, from the tree.
 fn keys(at: &Option<Rc<Link>>) -> Vec<Key> {
     let mut keys = Vec::new();
     let mut link = at.as_deref();
@@ -1265,12 +1174,11 @@ fn edit<F: Family>(
 ) -> Result<(), Error> {
     let (path, parsed) = (path.as_str(), path);
     let nothing = || Error::new(ErrorKind::NothingSelected, path, "the path selects nothing");
-    // The places of the edit, as keys: nothing of the tree is borrowed after this.
+    // Owned keys, so that the tree can be changed.
     let places: Vec<(Vec<Key>, Removal, F::Shape)> = {
         let places = walk(family, tree, parsed, Some(operation))?;
         let edited = places.iter().filter(|place| match operation {
             Edit::Set | Edit::Open => true,
-            // What is not there is not taken out, and nothing is inserted before it.
             Edit::Remove | Edit::Insert => {
                 there(family, place).is_some()
                     || matches!(place.at.as_deref(), Some(Link { key: Key::End, .. }))
@@ -1289,8 +1197,7 @@ fn edit<F: Family>(
         let reason = "an edit takes a path into the tree, and this is the path of the tree itself";
         return Err(Error::new(ErrorKind::Path, path, reason));
     }
-    // The last place first: an entry that goes, or comes, moves those after it alone.
-    // A run of entries of the same list is removed or inserted in a single pass.
+    // Last place first, so that earlier indexes stay valid.
     let mut undo = Vec::new();
     let mut left = &places[..];
     while let Some(((keys, removal, _), _)) = left.split_last() {
@@ -1319,12 +1226,11 @@ fn edit<F: Family>(
     Ok(())
 }
 
-/// Show the values on the way of `path` in a tree of the family `family` as the family
-/// opens them: octets that carry a value of a type, say, which the tree then shows as
-/// that value. Where the [`step`](Family::step) of the family opens a value
-/// ([`Next::open`]) for an edit [`Edit::Open`], the value that it gives takes the place
-/// of the one there, and the path is taken again from the tree. Nothing else changes,
-/// and a path that selects nothing is no error.
+/// Replaces the values on the way of `path` by their decoded form.
+///
+/// Use it for octets that contain another message. The family decodes them with
+/// [`Next::open`] when [`Next::edit`] is [`Edit::Open`]. A path that selects
+/// nothing is not an error.
 ///
 /// ```
 /// use oxirush_utils::{tree, tree::{Edit, Family, Next, Place, Step}};
@@ -1363,7 +1269,7 @@ fn edit<F: Family>(
 ///
 /// # Errors
 ///
-/// Those of [`select_in`]: the tree is then as it was, with nothing opened.
+/// Same as [`select_in`]. The tree is then unchanged.
 pub fn open_in<F: Family, P: AsPath + ?Sized>(
     family: &F,
     tree: &mut Value,
@@ -1372,9 +1278,7 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
     let parsed = &*path.as_path()?;
     let path = parsed.as_str();
     let mut undo = Vec::new();
-    // Each turn opens what the family opens at one segment, at each of its places, and
-    // the next takes the path again from the tree to the segments after it: a path has
-    // as many turns as segments at most, and a turn walks the tree once.
+    // Each turn opens the values of one segment, then walks the path again.
     for _ in 0..=MAX_SEGMENTS {
         let walked = walk_to_open(family, tree, parsed, Some(Edit::Open));
         let opened = match walked {
@@ -1385,7 +1289,6 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
                 return Err(error);
             }
         };
-        // The last first, as an edit does: no place is in another one.
         for (at, value) in opened.into_iter().rev() {
             let Some(place) = at_mut(tree, &at) else {
                 take_back(tree, undo);
@@ -1400,28 +1303,21 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
     Err(Error::new(ErrorKind::Limit, path, reason))
 }
 
-/// What an edit changed in a tree, to put it back when a later place cannot take it.
+// Restores the tree if a later place refuses the edit.
 #[derive(Debug)]
 enum Undo {
-    /// The value at these keys was this one.
+    // The old value.
     Was(Vec<Key>, Value),
-    /// The member at these keys was added.
     Added(Vec<Key>),
-    /// The object at these keys had this member at this position.
     Taken(Vec<Key>, usize, String, Value),
-    /// The list at these keys had this entry at this position.
     Removed(Vec<Key>, usize, Value),
-    /// The list at these keys took an entry at this position.
     Inserted(Vec<Key>, usize),
-    /// Several entries were removed from the list at these keys: their positions in
-    /// the list before the removal, ascending, and their values.
+    // Indexes before the removal, ascending.
     RemovedEach(Vec<Key>, Vec<usize>, Vec<Value>),
-    /// Several entries were inserted into the list at these keys: their positions in
-    /// the list after the insertion, ascending.
+    // Indexes after the insertion, ascending.
     InsertedEach(Vec<Key>, Vec<usize>),
 }
 
-/// The value at `keys` in `tree`.
 fn at_mut<'t>(tree: &'t mut Value, keys: &[Key]) -> Option<&'t mut Value> {
     let mut holder = tree;
     for key in keys {
@@ -1434,8 +1330,7 @@ fn at_mut<'t>(tree: &'t mut Value, keys: &[Key]) -> Option<&'t mut Value> {
     Some(holder)
 }
 
-/// Put back what `undo` says an edit changed, from the last change: each one finds the
-/// tree as the change left it.
+// Last change first.
 fn take_back(tree: &mut Value, undo: Vec<Undo>) {
     for done in undo.into_iter().rev() {
         match done {
@@ -1480,8 +1375,7 @@ fn take_back(tree: &mut Value, undo: Vec<Undo>) {
     }
 }
 
-/// Removes the entries at `positions` (ascending) from `entries` in a single pass, and
-/// returns them in order.
+// In one pass. `positions` is ascending.
 fn take_entries(entries: &mut Vec<Value>, positions: &[usize]) -> Vec<Value> {
     let mut taken = Vec::with_capacity(positions.len());
     let mut positions = positions.iter().copied().peekable();
@@ -1497,8 +1391,7 @@ fn take_entries(entries: &mut Vec<Value>, positions: &[usize]) -> Vec<Value> {
     taken
 }
 
-/// Inserts `values` into `entries` in a single pass. `positions` (ascending) are the
-/// positions that the values have in the resulting list.
+// In one pass. `positions` is ascending and refers to the resulting list.
 fn put_entries(
     entries: &mut Vec<Value>,
     positions: &[usize],
@@ -1519,20 +1412,12 @@ fn put_entries(
     }
 }
 
-/// Finds the run of places at the end of `places` that can be edited in a single pass:
-/// entries of the same list, at strictly ascending positions, for a removal or an
-/// insertion. Returns the keys of the list and the positions in ascending order, or
-/// `None` if the edit is not a removal or an insertion, or the last place is not a list
-/// entry.
-///
-/// Editing these entries one at a time, from the last, gives the same list, but each
-/// `Vec::remove` or `Vec::insert` shifts the tail of the list: quadratic in the length
-/// of the list when a path selects many of its entries.
+// The last places, if they are entries of one list. Removing or inserting them
+// one by one would shift the rest of the list each time, which is quadratic.
 fn entries_of_one_list<S>(
     places: &[(Vec<Key>, Removal, S)],
     operation: Edit,
 ) -> Option<(&[Key], Vec<usize>)> {
-    /// Splits the keys of a list entry into its position and the keys of its list.
     fn entry(keys: &[Key]) -> Option<(usize, &[Key])> {
         match keys.split_last() {
             Some((Key::Position(position), list)) => Some((*position, list)),
@@ -1556,10 +1441,7 @@ fn entries_of_one_list<S>(
     Some((list, positions))
 }
 
-/// Removes the entries at `positions` from the list at `list`, or inserts `value`
-/// before each of them, depending on `operation`. `positions` must be ascending, as
-/// [`entries_of_one_list`] returns them. The result is the same as editing each entry
-/// separately, from the last to the first. Records what it changes in `undo`.
+// Same result as editing each entry, from the last to the first.
 fn apply_to_entries(
     tree: &mut Value,
     list: &[Key],
@@ -1573,8 +1455,7 @@ fn apply_to_entries(
     let Value::Array(entries) = holder(tree, list, path, undo)? else {
         return Err(gone());
     };
-    // One at a time, the last entry would be edited first: if it does not exist, fail
-    // before changing anything.
+    // Fail before changing anything.
     if positions.last().is_none_or(|last| *last >= entries.len()) {
         return Err(gone());
     }
@@ -1603,8 +1484,7 @@ fn apply_to_entries(
     Ok(())
 }
 
-/// Make `holder`, at `keys`, an object for a member or a list for an entry, where it is
-/// `null`, and keep in `undo` that it was.
+// Turns `null` into an object or a list, as the key needs.
 fn open(holder: &mut Value, key: &Key, keys: &[Key], undo: &mut Vec<Undo>) {
     let opened = match key {
         Key::Name(_) if holder.is_null() => Value::Object(Map::new()),
@@ -1614,9 +1494,8 @@ fn open(holder: &mut Value, key: &Key, keys: &[Key], undo: &mut Vec<Undo>) {
     undo.push(Undo::Was(keys.to_vec(), core::mem::replace(holder, opened)));
 }
 
-/// Walks `keys` from the root of `tree` and returns the value that they lead to, under
-/// which an edit is applied. On the way it creates a missing member, and an entry at the
-/// end of a list, as `set` allows, and records these changes in `undo`.
+// Finds the value that contains the last key, creating missing values on the
+// way.
 fn holder<'t>(
     tree: &'t mut Value,
     keys: &[Key],
@@ -1626,8 +1505,6 @@ fn holder<'t>(
     let gone = || Error::new(ErrorKind::NothingSelected, path, "the path selects nothing");
     let mut holder = tree;
     for (depth, key) in keys.iter().enumerate() {
-        // A member that is added goes into an object, and an entry into a list, which a
-        // place that is null becomes.
         open(holder, key, &keys[..depth], undo);
         holder = match (key, holder) {
             (Key::Name(name), Value::Object(members)) => {
@@ -1636,7 +1513,6 @@ fn holder<'t>(
                 }
                 members.entry(name.clone()).or_insert(Value::Null)
             }
-            // An entry at the position of the length is added, which the path goes into.
             (Key::Position(position), Value::Array(entries)) => {
                 if *position == entries.len() {
                     undo.push(Undo::Inserted(keys[..depth].to_vec(), *position));
@@ -1650,8 +1526,6 @@ fn holder<'t>(
     Ok(holder)
 }
 
-/// Do `operation` at `keys` in `tree`, and keep in `undo` what it changes. Removing a
-/// list entry, or inserting one before it, is handled by [`apply_to_entries`].
 fn apply(
     tree: &mut Value,
     keys: &[Key],
