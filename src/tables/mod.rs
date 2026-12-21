@@ -857,6 +857,35 @@ pub struct On {
     pub most: Repeat,
 }
 
+/// Fails to compile if two rows of a table have the same key.
+#[doc(hidden)]
+pub const fn check_keys(keys: &[(u16, Option<u8>)]) {
+    let mut at = 1;
+    while at < keys.len() {
+        let mut before = 0;
+        while before < at {
+            let ((a, a_instance), (b, b_instance)) = (keys[before], keys[at]);
+            let same = match (a_instance, b_instance) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => true,
+                _ => false,
+            };
+            assert!(a != b || !same, "two rows have the same IE type");
+            before += 1;
+        }
+        at += 1;
+    }
+}
+
+/// Fails to compile if `table!` has another number than `ies!` or `messages!`.
+#[doc(hidden)]
+pub const fn check_number(table: u16, list: u16) {
+    assert!(
+        table == list,
+        "`table!` has another number than `ies!` or `messages!`"
+    );
+}
+
 /// Returns how many IEs the roles allow together, `usize::MAX` for any number.
 #[allow(dead_code)]
 pub const fn capacity<P: Protocol>(roles: &[Role<P>]) -> usize {

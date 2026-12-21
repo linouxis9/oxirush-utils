@@ -693,3 +693,22 @@ mod instances {
         assert_eq!(found.len(), 1, "{found:?}");
     }
 }
+
+/// `table!` calls these at compile time.
+#[test]
+fn a_table_does_not_compile_with_a_wrong_number() {
+    let refused = |check: fn()| std::panic::catch_unwind(check).is_err();
+    assert!(refused(|| tables::check_keys(&[
+        (1, None),
+        (2, None),
+        (1, None)
+    ])));
+    assert!(refused(|| tables::check_keys(&[
+        (1, Some(0)),
+        (1, Some(0))
+    ])));
+    tables::check_keys(&[(1, None), (2, None)]);
+    tables::check_keys(&[(1, Some(0)), (1, Some(1)), (2, Some(0))]);
+    assert!(refused(|| tables::check_number(9, 2)));
+    tables::check_number(2, 2);
+}

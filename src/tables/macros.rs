@@ -23,7 +23,7 @@
 /// | `raw: RawIe` | Only if [`Protocol::Raw`](crate::tables::Protocol::Raw) is a type of your own: its name |
 /// | `tree: true` | Whether to write the trees, see [below](#trees) |
 /// | `message` or `group` | A message, or a grouped IE |
-/// | `= 1` | The number of the message type or of the IE type |
+/// | `= 1` | The number of the message type or of the IE type, as in [`messages!`](crate::messages) or [`ies!`](crate::ies) |
 /// | `"Session Request", "Table 6-1"` | The name, and the number of the table |
 /// | `by [A B]` | Optional, before the `{`: one constructor for each interface, such as `new_a()`, instead of `new()` |
 /// | `@ function;` | Optional, before the first row: calls `function(&self, path, context, found)` in a check, for grouped IEs that depend on an IE of this table |
@@ -46,7 +46,8 @@
 /// | `if \|scope\| scope.name.is_some()` | A check reports the IE if it is missing although the condition holds |
 ///
 /// `roles` is for rows of the specification that have the same IE type: they
-/// share one field.
+/// share one field. Two rows of a table cannot have the same IE type and
+/// instance.
 ///
 /// The type of a value implements [`Codec`](crate::tables::Codec), and
 /// [`ies!`](crate::ies) gives it its number. A table can have up to
@@ -159,6 +160,8 @@ macro_rules! __table {
             <[&str]>::len(&[$($row),*]) <= $crate::tables::MAX_ROWS,
             "a table has at most MAX_ROWS rows"
         );
+        const _: () = $crate::tables::check_keys(&[$( $crate::__table!(@number $vty $($instance)?) ),*]);
+        $crate::__table!(@code $kind $ty $code);
         // The field must have room for the IEs of all its roles.
         const _: () = {$(
             let roles: &[$crate::tables::Role<$proto>] = $crate::__table!(@roles $proto, $row $p [$(* $($max)?)?] [$([$($interface)*])?] $([$($role $rp [$(* $($rmax)?)?] [$([$($ri)*])?]),*])?);
@@ -445,6 +448,12 @@ macro_rules! __table {
 
     (@raw [] $lt:lifetime, $proto:ty) => { $crate::tables::RawIe<$lt, $proto> };
     (@raw [$raw:ident] $lt:lifetime, $proto:ty) => { $raw<$lt> };
+    (@number $vty:ident) => { (<$vty as $crate::tables::IeType>::IE_TYPE, None) };
+    (@number $vty:ident $instance:literal) => { (<$vty as $crate::tables::IeType>::IE_TYPE, Some($instance)) };
+    (@code group $ty:ident $code:literal) => {
+        const _: () = $crate::tables::check_number($code, <$ty as $crate::tables::IeType>::IE_TYPE);
+    };
+    (@code message $ty:ident $code:literal) => {};
     (@key $vty:ident) => { <$vty as $crate::tables::IeType>::IE_TYPE };
     (@key $vty:ident $instance:literal) => { (<$vty as $crate::tables::IeType>::IE_TYPE, $instance) };
     (@field [] Cb ($t:ty) $lt:tt) => { Option<$crate::__alloc::boxed::Box<$t>> };
@@ -1050,6 +1059,8 @@ macro_rules! messages {
                 table: <$ty as $crate::tables::Scope>::TABLE,
             },
         )*];
+
+        $( const _: () = $crate::tables::check_number($code, <$ty as $crate::tables::Scope>::TABLE.code); )*
 
         impl $crate::tables::Messages for $proto {
             fn message_types() -> &'static [$crate::tables::MessageTypeInfo<$proto>] {
