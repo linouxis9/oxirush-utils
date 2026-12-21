@@ -240,7 +240,7 @@ impl Tree for Sample {
             self.list
                 .iter()
                 .map(|entry| tree::unsigned(*entry))
-                .collect(),
+                .collect::<Value>(),
         );
         members.put_optional("maybe", self.maybe.map(tree::unsigned));
         members.finish()
@@ -410,13 +410,13 @@ fn a_refusal_says_the_member_and_why() {
     );
     assert_eq!(
         refused(&|tree| tree["mask"] = tree!({"value": "c1", "length": 3})),
-        value("/mask", "expected zeros after the first 3 bits")
+        value("/mask", "expected zeros after bit 3")
     );
     // The four bits after 12, whichever of them is set
     for last in ["fff8", "ffe2"] {
         assert_eq!(
             refused(&|tree| tree["mask"] = tree!({"value": last, "length": 12})),
-            value("/mask", "expected zeros after the first 12 bits"),
+            value("/mask", "expected zeros after bit 12"),
             "{last}"
         );
     }

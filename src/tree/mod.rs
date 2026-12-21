@@ -71,7 +71,7 @@
 //! | A name | A member of an object |
 //! | A number | An entry of a list, from 0 |
 //! | `*` | Every member or entry |
-//! | `-` | The end of a list, for [`insert`] only |
+//! | `-` | The end of a list, for [`insert`] and [`set`] |
 //!
 //! Write `~1` for a `/` and `~0` for a `~` inside a segment. The empty path is
 //! the whole tree.

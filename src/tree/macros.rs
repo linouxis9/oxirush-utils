@@ -75,11 +75,11 @@ macro_rules! __tree {
     // rest.
     (@object $object:ident () () ()) => {};
     (@object $object:ident [$($name:tt)+] ($value:expr) , $($rest:tt)*) => {
-        let _ = $object.insert(($($name)+).into(), $value);
+        let _ = $object.insert($($name)+, $value);
         $crate::__tree!(@object $object () ($($rest)*) ($($rest)*));
     };
     (@object $object:ident [$($name:tt)+] ($value:expr)) => {
-        let _ = $object.insert(($($name)+).into(), $value);
+        let _ = $object.insert($($name)+, $value);
     };
     (@object $object:ident ($($name:tt)+) (: null $($rest:tt)*) $copy:tt) => {
         $crate::__tree!(@object $object [$($name)+] ($crate::__tree!(null)) $($rest)*);

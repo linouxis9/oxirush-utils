@@ -224,8 +224,8 @@ impl Members {
     }
 
     /// Adds a member.
-    pub fn put(&mut self, name: impl Into<Cow<'static, str>>, value: Value) {
-        self.0.insert(name.into(), value);
+    pub fn put(&mut self, name: impl Into<Cow<'static, str>>, value: impl Into<Value>) {
+        self.0.insert(name, value);
     }
 
     /// Adds a member if it is `Some`.
@@ -698,7 +698,7 @@ impl Reading {
             .last()
             .is_some_and(|last| last & ((1_u16 << unused) - 1) as u8 != 0)
         {
-            let why = format!("expected zeros after the first {length} bits");
+            let why = format!("expected zeros after bit {length}");
             return Err(self.refuse(ErrorKind::Value, why));
         }
         Ok((octets, length))

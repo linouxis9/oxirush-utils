@@ -908,7 +908,7 @@ fn the_plain_rule_selects_members_entries_and_each_of_them() {
     assert_eq!(select("/list/0/b"), Ok(vec![]));
     assert_eq!(select("/list/7"), Ok(vec![]));
     assert_eq!(select("/list/*/b"), Ok(vec![]));
-    // `-` is the end of a list for an insertion alone.
+    // `-` is the end of a list for an edit alone.
     assert_eq!(select("/list/-").unwrap_err().kind(), ErrorKind::NotAList);
 }
 
@@ -961,7 +961,7 @@ fn an_edit_is_done_whole_or_not_at_all() {
             ErrorKind::NothingSelected,
         ),
         (
-            tree::insert(&mut tree, "/list/3", tree!(1)),
+            tree::insert(&mut tree, "/list/4", tree!(1)),
             ErrorKind::NothingSelected,
         ),
         (
@@ -1023,6 +1023,31 @@ fn set_adds_a_member_or_an_entry_at_the_length_of_a_list() {
     let mut tree = tree!({"lists": [{"a": []}, {"a": [7]}]});
     tree::set(&mut tree, "/lists/*/a/0", tree!(1)).unwrap();
     assert_eq!(tree, tree!({"lists": [{"a": [1]}, {"a": [1]}]}));
+}
+
+/// The end of a list is `-` or its length, for `insert` and for `set`.
+#[test]
+fn the_end_of_a_list_has_two_names() {
+    for edit in [
+        tree::insert::<str> as fn(&mut Value, &str, Value) -> _,
+        tree::set::<str>,
+    ] {
+        let mut tree = tree!({"list": [1], "lists": [[], [7]]});
+        edit(&mut tree, "/list/-", tree!(2)).unwrap();
+        edit(&mut tree, "/list/2", tree!(3)).unwrap();
+        edit(&mut tree, "/lists/*/-", tree!(8)).unwrap();
+        let after = tree!({"list": [1, 2, 3], "lists": [[8], [7, 8]]});
+        assert_eq!(tree, after);
+        for path in ["/list/4", "/list/-/0", "/list/0/-"] {
+            assert!(edit(&mut tree, path, tree!(0)).is_err(), "{path}");
+            assert_eq!(tree, after);
+        }
+    }
+    // Only an edit has an end, and there is nothing to remove there.
+    let mut tree = tree!({"list": [1]});
+    assert!(tree::remove(&mut tree, "/list/-").is_err());
+    assert!(tree::set(&mut tree, "/list/-", Value::Null).is_err());
+    assert_eq!(tree, tree!({"list": [1]}));
 }
 
 /// A family that refuses an edit of an entry whose `locked` is true, in its step,
@@ -1811,7 +1836,7 @@ fn a_missing_name_is_refused_with_twelve_names_at_most() {
     let object = |count: usize| {
         let mut members = tree::Map::new();
         for name in 0..count {
-            members.insert(format!("m{name}").into(), tree!(1));
+            members.insert(format!("m{name}"), tree!(1));
         }
         Value::Object(members)
     };

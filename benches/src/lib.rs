@@ -73,9 +73,9 @@ impl Family for Tags {
 pub fn long_list() -> Value {
     let entry = |at: usize| {
         let mut entry = Map::new();
-        entry.insert("tag".into(), ["a", "b"][at % 2].into());
+        entry.insert("tag", ["a", "b"][at % 2]);
         if at < ENTRIES / 2 {
-            entry.insert("sd".into(), "0000ff".into());
+            entry.insert("sd", "0000ff");
         }
         Value::Object(entry)
     };

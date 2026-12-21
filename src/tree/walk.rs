@@ -643,17 +643,22 @@ fn plain<'v, F: Family>(
             Ok(())
         }
         Some(Value::Array(entries)) => {
+            // `-` and the index after the last entry are the end of the list.
+            let insert_last = next.last && next.edit == Some(Edit::Insert);
+            let at = match part {
+                "-" if set_last || insert_last => Some(entries.len()),
+                _ => position(part),
+            };
             if part == "*" {
                 for (position, entry) in entries.iter().enumerate() {
                     next.entry(position, entry, family.entry(shape, Some(entry)));
                 }
-            } else if part == "-" && next.last && next.edit == Some(Edit::Insert) {
-                next.end(family.entry(shape, None));
-            } else if let Some(position) = position(part) {
-                // `set` appends at the index after the last entry.
+            } else if let Some(position) = at {
                 if let Some(entry) = entries.get(position) {
                     next.entry(position, entry, family.entry(shape, Some(entry)));
-                } else if set_last && position == entries.len() {
+                } else if position == entries.len() && insert_last {
+                    next.end(family.entry(shape, None));
+                } else if position == entries.len() && set_last {
                     next.added(position, family.entry(shape, None));
                 }
             } else {
@@ -1057,8 +1062,8 @@ pub fn remove_in<F: Family, P: AsPath + ?Sized>(
 
 /// Inserts an entry into a list, with the rules of a family.
 ///
-/// The new entry goes before the index at the end of `path`, which must exist.
-/// Use `-` for the end of the list, also if the list is empty.
+/// The new entry goes before the index at the end of `path`. The index equal to
+/// the length of the list and `-` are its end.
 ///
 /// # Errors
 ///
@@ -1081,8 +1086,8 @@ pub fn insert_in<F: Family, P: AsPath + ?Sized>(
 
 /// Sets the value at `path`.
 ///
-/// Only the last segment of `path` can be new: a member, or an index equal to
-/// the length of a list. Set a missing object or list as a whole. Setting `null`
+/// Only the last segment of `path` can be new: a member, or the end of a list,
+/// as in [`insert`]. Set a missing object or list as a whole. Setting `null`
 /// removes the value.
 ///
 /// A misspelled last name adds a new member.
@@ -1136,8 +1141,8 @@ pub fn remove<P: AsPath + ?Sized>(tree: &mut Value, path: &P) -> Result<(), Erro
 
 /// Inserts an entry into a list.
 ///
-/// The new entry goes before the index at the end of `path`, which must exist.
-/// Use `-` for the end of the list, also if the list is empty.
+/// The new entry goes before the index at the end of `path`. The index equal to
+/// the length of the list and `-` are its end.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -1528,7 +1533,7 @@ fn holder<'t, 'k>(
             (Key::Name(name), Value::Object(members)) => {
                 let position = members.position(name).unwrap_or_else(|| {
                     undo.push(Undo::Added(&keys[..=depth]));
-                    members.push(name.clone().into(), Value::Null);
+                    members.push(name.clone(), Value::Null);
                     members.len() - 1
                 });
                 members.at_mut(position)
@@ -1577,7 +1582,7 @@ fn apply<'k>(
                     undo.push(Undo::Was(keys.into(), was));
                 }
                 None => {
-                    members.push(name.clone().into(), written());
+                    members.push(name.clone(), written());
                     undo.push(Undo::Added(keys));
                 }
             }

@@ -392,7 +392,7 @@ fn no_error_of_a_table_shows_a_secret() {
                 ("unknown octets", tree!("s3cret")),
             ] {
                 let mut members = members.clone();
-                members.insert(name.into(), value);
+                members.insert(name, value);
                 forms.push(Value::Object(members));
             }
         }

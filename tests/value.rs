@@ -71,11 +71,11 @@ fn two_trees_are_equal_whatever_the_order_of_their_members() {
 fn an_object_keeps_its_members_where_they_are() {
     let mut map = Map::new();
     for name in ["z", "a", "m"] {
-        assert_eq!(map.insert(name.into(), tree!(name)), None);
+        assert_eq!(map.insert(name, tree!(name)), None);
     }
-    assert_eq!(map.insert("a".into(), tree!(1)), Some(tree!("a")));
+    assert_eq!(map.insert("a", tree!(1)), Some(tree!("a")));
     assert_eq!(map.keys().collect::<Vec<_>>(), ["z", "a", "m"]);
-    assert_eq!(map.insert("n".into(), tree!(3)), None);
+    assert_eq!(map.insert("n", tree!(3)), None);
     assert_eq!(map.keys().collect::<Vec<_>>(), ["z", "a", "m", "n"]);
     assert_eq!(map.shift_remove("z"), Some(tree!("z")));
     assert_eq!(map.keys().collect::<Vec<_>>(), ["a", "m", "n"]);
@@ -96,10 +96,10 @@ fn an_object_keeps_its_members_where_they_are() {
 #[test]
 fn a_pushed_member_goes_at_the_end() {
     let mut map = Map::new();
-    map.push("z".into(), tree!(1));
-    map.push("a".into(), tree!(2));
-    assert_eq!(map.insert("z".into(), tree!(3)), Some(tree!(1)));
-    map.push("m".into(), tree!(4));
+    map.push("z", tree!(1));
+    map.push("a", tree!(2));
+    assert_eq!(map.insert("z", tree!(3)), Some(tree!(1)));
+    map.push("m", tree!(4));
     assert_eq!(Value::Object(map).to_string(), r#"{"z":3,"a":2,"m":4}"#);
 }
 
@@ -119,7 +119,7 @@ fn a_name_that_the_program_holds_is_not_copied() {
     let held: Cow<'static, str> = Cow::Borrowed(NAME);
     assert_eq!(Value::from(held), tree!("registration-request"));
     let mut map = Map::new();
-    map.push(NAME.into(), tree!(1));
+    map.push(NAME, tree!(1));
     let (name, _) = map.iter().next().unwrap();
     assert!(std::ptr::eq(name, NAME));
     // A copy of the tree copies none of them, and is equal to a tree of its own text.
@@ -135,8 +135,8 @@ fn a_name_that_the_program_holds_is_not_copied() {
 #[should_panic(expected = "the object has a member \"a\" already")]
 fn a_debug_build_refuses_to_push_a_member_that_is_there() {
     let mut map = Map::new();
-    map.push("a".into(), tree!(1));
-    map.push("a".into(), tree!(2));
+    map.push("a", tree!(1));
+    map.push("a", tree!(2));
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn an_object_of_many_members_keeps_them_where_they_are() {
         .collect();
     let names = |map: &Map| map.keys().map(str::to_string).collect::<Vec<_>>();
     let mut expected = names(&map);
-    assert_eq!(map.insert("m7".into(), tree!("seven")), Some(tree!(7)));
+    assert_eq!(map.insert("m7", tree!("seven")), Some(tree!(7)));
     assert_eq!(map["m7"], tree!("seven"));
     assert_eq!(map.shift_remove("m50"), Some(tree!(50)));
     expected.retain(|name| name != "m50");
@@ -178,7 +178,7 @@ fn an_object_of_many_members_keeps_them_where_they_are() {
         names(&map),
         ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9"]
     );
-    assert_eq!(map.insert("m9".into(), tree!(true)), Some(tree!(9)));
+    assert_eq!(map.insert("m9", tree!(true)), Some(tree!(9)));
     map.clear();
     assert!(map.is_empty() && map.get("m1").is_none());
 }
@@ -323,8 +323,8 @@ fn a_value_says_what_it_is_and_gives_what_it_holds() {
 #[test]
 fn an_object_shows_its_members_in_their_order() {
     let mut map = Map::new();
-    map.insert("b".into(), tree!(1));
-    map.insert("a".into(), tree!([true]));
+    map.insert("b", tree!(1));
+    map.insert("a", tree!([true]));
     assert_eq!(
         format!("{map:?}"),
         r#"{"b": Number(1), "a": Array [Bool(true)]}"#
@@ -353,7 +353,7 @@ fn a_value_is_made_from_what_it_holds() {
         assert_eq!(made, expected);
     }
     let mut members = Map::new();
-    members.insert("a".into(), tree!(1));
+    members.insert("a", tree!(1));
     assert_eq!(Value::from(members.clone()), tree!({"a": 1}));
     // Through a mutable object, each member changes
     for (_, value) in &mut members {

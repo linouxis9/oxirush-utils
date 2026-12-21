@@ -107,11 +107,13 @@ pub trait TreeScope<'a>: Scope<'a> {
 }
 
 /// Returns the tree of value `nth` of a field.
+#[doc(hidden)]
 pub fn field_tree<T: tree::Tree, F: FieldValues<T>>(field: &F, nth: usize) -> Option<Value> {
     field.values().get(nth).map(tree::Tree::to_tree)
 }
 
 /// Reads a value from its tree and adds it to a field.
+#[doc(hidden)]
 pub fn read_field<T: tree::Tree, F: FieldValues<T>>(
     field: &mut F,
     value: &Value,
@@ -604,7 +606,7 @@ impl<P: TreeProtocol> Paths<P> {
         } else if next.edit() == Some(Edit::Open) {
             let mut members = Map::new();
             if let Some(is) = is {
-                members.insert(is.into(), scalar.clone());
+                members.insert(is, scalar.clone());
             }
             next.open(place, Value::Object(members));
         }

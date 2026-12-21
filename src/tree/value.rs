@@ -37,8 +37,8 @@ pub use serde_json::Number;
 /// use oxirush_utils::tree::{Map, Value};
 ///
 /// let mut slice = Map::new();
-/// slice.insert("sst".into(), 1.into());
-/// slice.insert("sd".into(), "0000ff".into());
+/// slice.insert("sst", 1);
+/// slice.insert("sd", "0000ff");
 /// let tree = Value::Object(slice);
 /// assert_eq!(tree.to_string(), r#"{"sst":1,"sd":"0000ff"}"#);
 /// assert_eq!(tree, tree!({"sd": "0000ff", "sst": 1}));
@@ -148,7 +148,12 @@ impl Map {
     /// Sets a member and returns its old value.
     ///
     /// A new member goes to the end. An existing one keeps its place.
-    pub fn insert(&mut self, name: Cow<'static, str>, value: Value) -> Option<Value> {
+    pub fn insert(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        value: impl Into<Value>,
+    ) -> Option<Value> {
+        let (name, value) = (name.into(), value.into());
         match self.get_mut(&name) {
             Some(was) => Some(core::mem::replace(was, value)),
             None => {
@@ -163,7 +168,8 @@ impl Map {
     /// The name must be new. A debug build panics if it is not. A release build
     /// then has the name twice, and lookups find the first one.
     #[inline]
-    pub fn push(&mut self, name: Cow<'static, str>, value: Value) {
+    pub fn push(&mut self, name: impl Into<Cow<'static, str>>, value: impl Into<Value>) {
+        let (name, value) = (name.into(), value.into());
         debug_assert!(
             self.position(&name).is_none(),
             "the object has a member {name:?} already"
@@ -251,11 +257,11 @@ pub enum Entry<'m> {
 
 impl<'m> Entry<'m> {
     /// Returns the value, after setting it to `value` if it was absent.
-    pub fn or_insert(self, value: Value) -> &'m mut Value {
+    pub fn or_insert(self, value: impl Into<Value>) -> &'m mut Value {
         match self {
             Entry::Occupied(value) => value,
             Entry::Vacant(map, name) => {
-                map.members.push((name, value));
+                map.members.push((name, value.into()));
                 &mut map
                     .members
                     .last_mut()

@@ -252,8 +252,8 @@ pub fn text(text: impl Into<Cow<'static, str>>) -> Value {
 /// ```
 pub fn bits(octets: &[u8], length: usize) -> Value {
     let mut members = Map::new();
-    members.push("value".into(), Value::String(hex(octets).into()));
-    members.push("length".into(), Value::Number(Number::from(length)));
+    members.push("value", Value::String(hex(octets).into()));
+    members.push("length", Value::Number(Number::from(length)));
     Value::Object(members)
 }
 
@@ -262,6 +262,6 @@ pub fn bits(octets: &[u8], length: usize) -> Value {
 /// For an alternative without content, use [`text`] with its name.
 pub fn alternative(name: impl Into<Cow<'static, str>>, value: Value) -> Value {
     let mut members = Map::new();
-    members.push(name.into(), value);
+    members.push(name, value);
     Value::Object(members)
 }
