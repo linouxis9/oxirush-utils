@@ -615,38 +615,8 @@ fn plain<'v, F: Family>(
     next: &mut Next<'v, F::Shape>,
 ) -> Result<(), Error> {
     let shape = &place.shape;
-    let setting = next.edit == Some(Edit::Set);
-    // `set` is about to create this entry, so its type is still open.
-    let added = place.value.is_none()
-        && matches!(
-            place.at.as_deref(),
-            Some(Link {
-                key: LinkKey::Position(_),
-                ..
-            })
-        );
+    let set_last = next.last && next.edit == Some(Edit::Set);
     match place.value {
-        // `set` creates a list with one entry.
-        Some(Value::Null) | None
-            if setting
-                && position(part) == Some(0)
-                && (added || place.value.is_some() && !family.null_is_value(shape)) =>
-        {
-            next.added(0, family.entry(shape, None));
-            Ok(())
-        }
-        // `set` creates an object.
-        None if added && part != "*" && position(part).is_none() => {
-            match family.absent(shape, part) {
-                Absent::Optional(shape) => next.absent(part, shape),
-                Absent::Refused(error) => return Err(error),
-                Absent::Unknown if next.last => {
-                    next.absent(part, family.member(shape, part, None));
-                }
-                Absent::Unknown => return Err(no_member(family, shape, &Map::new(), part, path)),
-            }
-            Ok(())
-        }
         None => Ok(()),
         Some(Value::Null) if !family.null_is_value(shape) => Ok(()),
         Some(Value::Object(members)) => {
@@ -665,7 +635,7 @@ fn plain<'v, F: Family>(
             match family.absent(shape, part) {
                 Absent::Optional(shape) => next.absent(part, shape),
                 Absent::Refused(error) => return Err(error),
-                Absent::Unknown if next.last && next.edit == Some(Edit::Set) => {
+                Absent::Unknown if set_last => {
                     next.absent(part, family.member(shape, part, None));
                 }
                 Absent::Unknown => return Err(no_member(family, shape, members, part, path)),
@@ -680,10 +650,10 @@ fn plain<'v, F: Family>(
             } else if part == "-" && next.last && next.edit == Some(Edit::Insert) {
                 next.end(family.entry(shape, None));
             } else if let Some(position) = position(part) {
-                // `set` may append at the index after the last entry.
+                // `set` appends at the index after the last entry.
                 if let Some(entry) = entries.get(position) {
                     next.entry(position, entry, family.entry(shape, Some(entry)));
-                } else if setting && position == entries.len() {
+                } else if set_last && position == entries.len() {
                     next.added(position, family.entry(shape, None));
                 }
             } else {

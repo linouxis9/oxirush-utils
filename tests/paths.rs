@@ -981,25 +981,44 @@ fn an_edit_is_done_whole_or_not_at_all() {
     }
 }
 
-/// `set` adds an entry at the position of the length of a list, and makes a list of a place
-/// that is `null` for the entry at position 0, also on the way of its path; past the length
-/// it selects nothing, and the tree is as it was.
+/// Only the last segment of a path of `set` can be new: a member, or an entry at the length of
+/// a list. A value on the way that is absent or `null` is an error, and the tree does not change.
 #[test]
-fn set_adds_an_entry_at_the_length_of_a_list() {
-    let mut tree = tree!({"list": [1, 2], "objects": [{"a": 1}], "empty": null, "slices": null});
+fn set_adds_a_member_or_an_entry_at_the_length_of_a_list() {
+    let mut tree = tree!({"list": [1, 2], "empty": [], "objects": [{"a": 1}], "null": null});
     tree::set(&mut tree, "/list/2", tree!(3)).unwrap();
-    tree::set(&mut tree, "/objects/1/a", tree!(2)).unwrap();
     tree::set(&mut tree, "/empty/0", tree!("x")).unwrap();
-    tree::set(&mut tree, "/slices/0/sst", tree!(1)).unwrap();
-    assert_eq!(
-        tree,
-        tree!({"list": [1, 2, 3], "objects": [{"a": 1}, {"a": 2}], "empty": ["x"], "slices": [{"sst": 1}]})
-    );
-    let before = tree.clone();
-    for path in ["/list/4", "/objects/3/a", "/empty/2", "/list/*/x/0"] {
-        assert!(tree::set(&mut tree, path, tree!(0)).is_err(), "{path}");
-        assert_eq!(tree, before, "{path}");
+    tree::set(&mut tree, "/objects/0/b", tree!(2)).unwrap();
+    tree::set(&mut tree, "/null", tree!(4)).unwrap();
+    let after = tree!({
+        "list": [1, 2, 3], "empty": ["x"], "objects": [{"a": 1, "b": 2}], "null": 4
+    });
+    assert_eq!(tree, after);
+
+    let before = tree!({"list": [1, 2], "empty": [], "objects": [{"a": 1}], "null": null});
+    let mut tree = before.clone();
+    for path in [
+        "/list/4",
+        // The entry before the last segment is not there
+        "/empty/0/a",
+        "/empty/0/0",
+        "/objects/1/a",
+        "/objects/3/a",
+        // `null` is an absent member
+        "/null/0",
+        "/null/a",
+        "/null/0/a",
+        "/absent/0",
+        "/absent/a",
+    ] {
+        for value in [tree!(0), tree!(null), tree!({"a": 1})] {
+            assert!(tree::set(&mut tree, path, value).is_err(), "{path}");
+            assert_eq!(tree, before, "{path}");
+        }
     }
+    assert!(tree::set(&mut tree, "/list/*/x/0", tree!(0)).is_err());
+    assert_eq!(tree, before);
+
     // Each place of `*`: an entry added to the empty list, the first entry of the other
     let mut tree = tree!({"lists": [{"a": []}, {"a": [7]}]});
     tree::set(&mut tree, "/lists/*/a/0", tree!(1)).unwrap();
@@ -2026,10 +2045,6 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
         path.reason(),
         "unknown member \"sts\", expected one of sst, sd, mapped-hplmn-sst, mapped-hplmn-sd"
     );
-    // So does one that `set` cannot add below an entry that it adds.
-    let mut edited = slices.clone();
-    let added = tree::set_in(&Slices, &mut edited, "/slices/1/sts/value", tree!(1));
-    assert_eq!(added.unwrap_err().reason(), path.reason());
     // The plain family knows no type: the members that the value has.
     let plain = tree::select(&slices, "/slices/0/sts").unwrap_err();
     assert_eq!(plain.reason(), "unknown member \"sts\", expected sst");

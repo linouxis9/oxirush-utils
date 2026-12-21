@@ -53,6 +53,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `Finding::Rule` has other texts: "value too large for its bits", "too
   many octets for the length field" and "too many values for the count field".
 - `Missing` prints the table as `table!` has it. Write `"Table 6-1"`, not `"6-1"`.
+- **Breaking:** only the last segment of a path of `tree::set` can be new. `/a/0/c` in
+  `{"a": []}` and `/a/0` in `{"a": null}` are now errors. Set `/a` as a whole.
 - `table!` does not compile if two rows have the same IE type, or if its number is not
   the one in `ies!` or `messages!`.
 - **Breaking:** `Imei::from_nas_octets_tolerant` is gone. It accepted the same octets
