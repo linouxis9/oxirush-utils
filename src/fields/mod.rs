@@ -181,9 +181,17 @@ pub use pastey as __pastey;
 pub const UNKNOWN_OCTETS: &str = "unknown octets";
 
 /// The reason that a value cannot be encoded.
+///
+/// ```
+/// use oxirush_utils::fields::FieldError;
+///
+/// let error = FieldError::Length { ie: "Priority", field: "Level" };
+/// assert_eq!(error.to_string(), "invalid Priority: Level is too large to encode");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldError {
-    /// A field is too long for its length field.
+    /// A field is too large: a number for its bits, or octets for their length
+    /// field.
     Length {
         /// The IE.
         ie: &'static str,
@@ -200,6 +208,20 @@ pub enum FieldError {
         clause: &'static str,
     },
 }
+
+impl fmt::Display for FieldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Length { ie, field } => write!(f, "invalid {ie}: {field} is too large to encode"),
+            Self::Inconsistent { ie, field, clause } => {
+                let finding = Finding::Inconsistent { field };
+                write!(f, "invalid {ie}: {finding} ({clause})")
+            }
+        }
+    }
+}
+
+impl core::error::Error for FieldError {}
 
 /// A value that is too large for the bits of its field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -273,6 +295,21 @@ pub enum Finding {
     },
     /// A broken rule, in words.
     Rule(&'static str),
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SpareBits => f.write_str("spare bits are set"),
+            Self::SpareValue { value } => write!(f, "spare value {value}"),
+            Self::ReservedValue { value } => write!(f, "reserved value {value}"),
+            Self::ReadAs { value, read } => write!(f, "value {value} is read as {read}"),
+            Self::Inconsistent { field } => {
+                write!(f, "{field} contradicts the flags or the other fields")
+            }
+            Self::Rule(rule) => f.write_str(rule),
+        }
+    }
 }
 
 /// Returns the field if there is exactly one.

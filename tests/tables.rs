@@ -21,7 +21,9 @@
 // For the table of 128 rows.
 #![recursion_limit = "512"]
 
-use oxirush_utils::fields::{Borrowing, FieldError, MakeOctets, Octets, Path, Rest, U24};
+use oxirush_utils::fields::{
+    Borrowing, FieldError, Finding, MakeOctets, Octets, Path, Rest, SecretTextLv8, U24,
+};
 use oxirush_utils::tables::{
     self, Checking, Codec, Deviation, IeFault, Missing, Protocol, Raw, Table, TableFinding,
     WrongMessage,
@@ -184,6 +186,7 @@ ies! {
     3 "Text" variable "2.3" => Text<'a>;
     4 "Pair" grouped "Table 2-1" => Pair<'a>;
     5 "Old" variable "2.4";
+    10 "Login" variable "2.5" => Login<'a>;
 }
 
 bits! {
@@ -207,6 +210,12 @@ layout! {
     /// Any octets.
     pub struct Text<'a> "2.3" {
         fields { text "Text": Rest<'a> }
+    }
+
+    /// A secret.
+    pub struct Login<'a> "2.5" {
+        flags(u8) { has_password "PWD": 1 }
+        password "Password": SecretTextLv8<'a> if has_password,
     }
 }
 
@@ -388,6 +397,133 @@ fn a_value_has_its_own_checks() {
         Interfaces::ALL
     );
     assert_eq!(MESSAGE_TYPES[1].interfaces, Interfaces::A);
+}
+
+/// Each error and each finding of a check has a text.
+#[test]
+fn an_error_and_a_finding_have_a_text() {
+    use tables::Problem;
+    for (finding, text) in [
+        (Finding::SpareBits, "spare bits are set"),
+        (Finding::SpareValue { value: 5 }, "spare value 5"),
+        (Finding::ReservedValue { value: 9 }, "reserved value 9"),
+        (
+            Finding::ReadAs { value: 3, read: 1 },
+            "value 3 is read as 1",
+        ),
+        (
+            Finding::Inconsistent { field: "Uplink" },
+            "Uplink contradicts the flags or the other fields",
+        ),
+        (Finding::Rule("no digit"), "no digit"),
+    ] {
+        assert_eq!(finding.to_string(), text);
+        let deviation = Deviation::<u16> {
+            path: "/toy/Limits".into(),
+            problem: Problem::Value(finding),
+        };
+        assert_eq!(deviation.to_string(), format!("{text} at /toy/Limits"));
+    }
+    for (finding, text) in [
+        (
+            TableFinding::MandatoryMissing(1),
+            "missing mandatory IE type 1",
+        ),
+        (
+            TableFinding::MandatoryIncorrect(1),
+            "invalid mandatory IE type 1",
+        ),
+        (
+            TableFinding::ConditionalMissing(1),
+            "missing conditional IE type 1",
+        ),
+        (TableFinding::NullLength(1), "required IE type 1 is empty"),
+        (
+            TableFinding::ConditionalIncorrect(1),
+            "invalid conditional IE type 1",
+        ),
+        (TableFinding::Incorrect(1), "invalid optional IE type 1"),
+        (TableFinding::Repeated(1), "IE type 1 is repeated too often"),
+        (
+            TableFinding::Excluded(1),
+            "unexpected IE type 1: its condition forbids it",
+        ),
+        (
+            TableFinding::NotOnInterface(1),
+            "unexpected IE type 1: this interface does not have it",
+        ),
+        (
+            TableFinding::WithRejection(1),
+            "unexpected IE type 1: the response rejects the request",
+        ),
+        (
+            TableFinding::InvalidLength(1),
+            "invalid length of IE type 1",
+        ),
+        (TableFinding::Unexpected(1), "unexpected IE type 1"),
+    ] {
+        assert_eq!(finding.to_string(), text);
+        let deviation = Deviation::new(&"/toy/Flags", finding);
+        assert_eq!(deviation.to_string(), format!("{text} at /toy/Flags"));
+    }
+    let with_instance = TableFinding::NullLength((87, 1));
+    assert_eq!(
+        with_instance.to_string(),
+        "required IE type 87, instance 1 is empty"
+    );
+    let (ie, field) = ("Limits", "Uplink");
+    assert_eq!(
+        FieldError::Length { ie, field }.to_string(),
+        "invalid Limits: Uplink is too large to encode"
+    );
+    let clause = "Clause 2.2";
+    assert_eq!(
+        FieldError::Inconsistent { ie, field, clause }.to_string(),
+        "invalid Limits: Uplink contradicts the flags or the other fields (Clause 2.2)"
+    );
+}
+
+/// No error and no finding shows a secret.
+#[test]
+fn an_error_and_a_finding_show_no_secret() {
+    let (mark, long) = ("s3cret", "s3cret".repeat(50));
+    let password = |text: &str| Some(SecretTextLv8(text.as_bytes().to_vec().into()));
+    let mut shown = 0;
+    for login in [
+        // Too long for its length field
+        Login {
+            has_password: true,
+            password: password(&long),
+            ..Default::default()
+        },
+        // A password without its flag, and a spare bit
+        Login {
+            password: password(mark),
+            spare: 0x80,
+            ..Default::default()
+        },
+        // Octets after the last field
+        Login {
+            has_password: true,
+            password: password(mark),
+            extra: mark.as_bytes().into(),
+            ..Default::default()
+        },
+    ] {
+        let mut texts = Vec::new();
+        if let Err(ToyError::Field(error)) = login.encode(&mut Vec::new()) {
+            texts.push(format!("{error} {error:?}"));
+        }
+        for deviation in login.deviations() {
+            texts.push(format!("{deviation} {deviation:?}"));
+            texts.push(format!("{}", deviation.problem));
+        }
+        for text in &texts {
+            assert!(!text.contains("s3c"), "{text}");
+        }
+        shown += texts.len();
+    }
+    assert!(shown >= 7, "{shown}");
 }
 
 /// The error of a mandatory row that a scope lacks names the row, the scope and its table:

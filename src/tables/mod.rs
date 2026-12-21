@@ -336,6 +336,11 @@ pub trait Key: Copy + Eq + Debug + 'static {
     fn ie_type(self) -> u16;
     /// Returns the key of a type, with instance 0.
     fn of_type(ie_type: u16) -> Self;
+    /// Returns the instance, or `None` if the type alone identifies an IE.
+    #[inline]
+    fn instance(self) -> Option<u8> {
+        None
+    }
 }
 
 impl Key for u16 {
@@ -359,6 +364,10 @@ impl Key for (u16, u8) {
     #[inline]
     fn of_type(ie_type: u16) -> Self {
         (ie_type, 0)
+    }
+    #[inline]
+    fn instance(self) -> Option<u8> {
+        Some(self.1)
     }
 }
 

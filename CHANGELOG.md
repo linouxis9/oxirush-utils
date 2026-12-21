@@ -19,6 +19,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `check_nas_octets_tolerant` of `Suci` and `ImsiSuci`: checks a SUCI without
   creating it.
 - `Tai5gs`, `TaiEps`, `STmsi5g` and `STmsiEps` can be parsed from their text.
+- `FieldError`, `Finding`, `TableFinding`, `Problem` and `tables::Deviation` can be
+  printed: `missing mandatory IE type 1 at /demo/Name`.
 - `fields::MakeOctets`: lets one decoder either borrow or copy its octets.
 - `bits!` accepts a type that borrows its octets: `impl Type<'_> (field)`.
 - `tables` has the code that each protocol had to write: `Codec`, `IeType`,

@@ -24,8 +24,8 @@ use core::fmt;
 
 use super::registry::ie_type_info;
 use super::{
-    Codec, FieldValues, IeFault, IeType, Key as _, Presence, Protocol, Raw, Registry, Row, Scope,
-    Table, ies, kept_positions, value_positions,
+    Codec, FieldValues, IeFault, IeType, Key, Presence, Protocol, Raw, Registry, Row, Scope, Table,
+    ies, kept_positions, value_positions,
 };
 use crate::fields::{Deviate, Finding, Path, Segment};
 
@@ -56,6 +56,34 @@ pub enum TableFinding<K> {
     InvalidLength(K),
     /// The table has no row for the IE.
     Unexpected(K),
+}
+
+impl<K: Key> fmt::Display for TableFinding<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (before, key, after) = match self {
+            Self::MandatoryMissing(key) => ("missing mandatory IE", key, ""),
+            Self::MandatoryIncorrect(key) => ("invalid mandatory IE", key, ""),
+            Self::ConditionalMissing(key) => ("missing conditional IE", key, ""),
+            Self::NullLength(key) => ("required IE", key, " is empty"),
+            Self::ConditionalIncorrect(key) => ("invalid conditional IE", key, ""),
+            Self::Incorrect(key) => ("invalid optional IE", key, ""),
+            Self::Repeated(key) => ("IE", key, " is repeated too often"),
+            Self::Excluded(key) => ("unexpected IE", key, ": its condition forbids it"),
+            Self::NotOnInterface(key) => {
+                ("unexpected IE", key, ": this interface does not have it")
+            }
+            Self::WithRejection(key) => {
+                ("unexpected IE", key, ": the response rejects the request")
+            }
+            Self::InvalidLength(key) => ("invalid length of IE", key, ""),
+            Self::Unexpected(key) => ("unexpected IE", key, ""),
+        };
+        write!(f, "{before} type {}", key.ie_type())?;
+        if let Some(instance) = key.instance() {
+            write!(f, ", instance {instance}")?;
+        }
+        f.write_str(after)
+    }
 }
 
 /// How a protocol reports what is wrong with a scope.
@@ -208,6 +236,13 @@ pub trait Checking: Registry {
 
 /// What is wrong with a message, for a protocol that needs no report of its
 /// own.
+///
+/// ```
+/// use oxirush_utils::tables::{Deviation, TableFinding};
+///
+/// let deviation = Deviation::new(&"/demo/Name", TableFinding::MandatoryMissing(1));
+/// assert_eq!(deviation.to_string(), "missing mandatory IE type 1 at /demo/Name");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Deviation<K> {
     /// The path of the IE or the field, such as `/demo/Name`.
@@ -224,6 +259,23 @@ pub enum Problem<K> {
     /// A value does not follow its clause.
     Value(Finding),
 }
+
+impl<K: Key> fmt::Display for Problem<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Table(finding) => finding.fmt(f),
+            Self::Value(finding) => finding.fmt(f),
+        }
+    }
+}
+
+impl<K: Key> fmt::Display for Deviation<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at {}", self.problem, self.path)
+    }
+}
+
+impl<K: Key> core::error::Error for Deviation<K> {}
 
 impl<K> Deviation<K> {
     /// Creates a deviation from a finding, as
@@ -245,7 +297,7 @@ impl<K> Deviate for Deviation<K> {
     }
 }
 
-type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
+type KeyOf<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 type Context<'a, S> = <<S as Scope<'a>>::P as Checking>::Context;
 type Found<'a, S> = Vec<<<S as Scope<'a>>::P as Checking>::Deviation>;
 
@@ -452,7 +504,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
     let table = S::TABLE;
     let raws = scope.raw();
     let positions = kept_positions(scope);
-    let mut handled: Vec<Key<'a, S>> = Vec::new();
+    let mut handled: Vec<KeyOf<'a, S>> = Vec::new();
     for (at, ie) in raws.iter().enumerate() {
         let Some(row) = table.row_of(ie.key()) else {
             let here = kept_path(scope, &positions, at, path);
