@@ -22,6 +22,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `bits!` with `over` accepts a type that borrows its octets:
   `impl Type<'_> (field)`.
 - `tree::Error::type_name()`: the type that was read, such as `S-NSSAI`.
+- `tree::Read::values()`: the members in the order of the names, without a search
+  for each one.
 
 ### Changed
 

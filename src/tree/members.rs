@@ -261,13 +261,13 @@ pub struct Reading {
 /// `Debug` prints the names only, because a value can be a secret.
 pub struct Read<'v> {
     names: &'static [&'static str],
-    // In the order of the names. `null` counts as absent.
+    // In the order of the names. A member may be `null`.
     values: Vec<Option<&'v Value>>,
 }
 
 impl core::fmt::Debug for Read<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let there = self.names.iter().zip(&self.values);
+        let there = self.names.iter().zip(self.values());
         let there = there.filter_map(|(name, value)| value.map(|_| name));
         f.write_str("Read")?;
         f.debug_set().entries(there).finish()
@@ -275,9 +275,34 @@ impl core::fmt::Debug for Read<'_> {
 }
 
 impl<'v> Read<'v> {
+    /// Returns the values in the order of the names passed to
+    /// [`members`](Reading::members).
+    ///
+    /// An absent member is `None`, and so is one that is `null`. This finds the
+    /// members of a type that a table describes without a search for each name.
+    ///
+    /// ```
+    /// use oxirush_utils::{tree, tree::Value};
+    ///
+    /// // The members in another order than the names, and one that is null
+    /// let slice = tree!({"sd": "0000ff", "sst": 1, "name": null});
+    /// let numbers = tree::read(&slice, "S-NSSAI", |value, reading| {
+    ///     let members = reading.members(value, &["sst", "sd", "name"])?;
+    ///     Ok(members.values().map(|value| value.and_then(Value::as_u64)).collect::<Vec<_>>())
+    /// })?;
+    /// assert_eq!(numbers, [Some(1), None, None]);
+    /// # Ok::<(), tree::Error>(())
+    /// ```
+    pub fn values(&self) -> impl ExactSizeIterator<Item = Option<&'v Value>> + '_ {
+        let values = self.values.iter();
+        values.map(|value| value.filter(|value| !value.is_null()))
+    }
+
+    // Returns `None` for `null`, which counts as absent.
     fn value(&self, name: &str) -> Option<&'v Value> {
         let position = self.names.iter().position(|known| *known == name);
         self.values[position.expect("a member that its type lists")]
+            .filter(|value| !value.is_null())
     }
 }
 
@@ -386,11 +411,12 @@ impl Reading {
             return Err(self.mismatch("an object", value));
         };
         let mut values = alloc::vec![None; names.len()];
-        let mut found = alloc::vec![false; names.len()];
+        let mut next = 0;
         for (written, held) in members {
-            // Fast path: an exact match.
-            let exact = names.iter().position(|name| *name == written);
-            let Some(position) = exact.or_else(|| named(names, written)) else {
+            // Fast path: the members are in the order of the names.
+            let exact = names[next..].iter().position(|name| *name == written);
+            let position = exact.map(|position| next + position);
+            let Some(position) = position.or_else(|| named(names, written)) else {
                 let why = match self.secret {
                     false => not_a_member(written, names),
                     true if names.is_empty() => "unknown member, expected none".to_string(),
@@ -398,12 +424,11 @@ impl Reading {
                 };
                 return Err(self.refuse(ErrorKind::NoSuchMember, why));
             };
-            if found[position] {
+            if values[position].replace(held).is_some() {
                 let why = format!("duplicate member {:?}", names[position]);
                 return Err(self.refuse(ErrorKind::Value, why));
             }
-            found[position] = true;
-            values[position] = Some(held).filter(|held| !held.is_null());
+            next = position + 1;
         }
         Ok(Read { names, values })
     }
