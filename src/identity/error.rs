@@ -57,7 +57,7 @@ pub enum Fault {
         given: usize,
         /// The minimum.
         min: usize,
-        /// The maximum.
+        /// The maximum. `usize::MAX` if there is none.
         max: usize,
         /// The unit, such as `digits` or `octets`.
         unit: &'static str,

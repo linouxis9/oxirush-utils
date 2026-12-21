@@ -83,7 +83,7 @@ pub mod tbcd {
     /// A filler (`0xf`) is not in the high half of the last octet.
     pub fn decode(octets: &[u8]) -> Result<String, Error> {
         characters(octets).map_err(|_| {
-            let expected = "a TBCD character from 0 to 14";
+            let expected = "a half octet from 0 to 14";
             let given = FILLER.into();
             Error::new("tbcd", Fault::Value { given, expected })
         })

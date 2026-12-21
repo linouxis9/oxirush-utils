@@ -1343,10 +1343,10 @@ address_with_default! {
 #[inline]
 pub fn fqdn_broken(labels: &[u8]) -> Option<&'static str> {
     match labels {
-        [] => Some("an FQDN without a label"),
-        _ if !fqdn_valid(labels) => Some(
-            "labels that are no FQDN of RFC 1035: each of 1 to 63 octets, after its length, and 255 octets at most with the trailing zero byte",
-        ),
+        [] => Some("empty FQDN"),
+        _ if !fqdn_valid(labels) => {
+            Some("invalid FQDN: a label has 1 to 63 octets, the name at most 255")
+        }
         _ => None,
     }
 }

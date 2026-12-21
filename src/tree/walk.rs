@@ -681,7 +681,7 @@ fn advance<'v, F: Family>(
     next.from = place.at.clone();
     match family.step(place, part, next)? {
         Step::Taken if !next.opened.is_empty() && next.edit != Some(Edit::Open) => {
-            let reason = "the family opened a value outside Edit::Open";
+            let reason = "`Next::open` is only for `Edit::Open`";
             Err(Error::new(ErrorKind::Refused, path, reason))
         }
         Step::Taken => Ok(()),
@@ -723,7 +723,7 @@ fn walk<'v, F: Family>(
         Walked::Open(..) => Err(Error::new(
             ErrorKind::Refused,
             path,
-            "the family opened a value outside Edit::Open",
+            "`Next::open` is only for `Edit::Open`",
         )),
     }
 }

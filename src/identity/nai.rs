@@ -17,7 +17,7 @@
 
 //! The SUCI in NAI format, and checks of an NAI's username and realm (RFC 7542).
 //!
-//! An NAI has the form `username@realm`. Every SUPI that is not an IMSI is a
+//! An NAI has the form `username@realm`. Every SUPI that is not an IMSI is an
 //! NAI.
 
 #[cfg(feature = "alloc")]

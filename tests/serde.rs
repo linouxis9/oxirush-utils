@@ -283,12 +283,18 @@ fn a_tree_reads_the_numbers_of_128_bits_and_the_options_of_a_format() {
     );
     for wide in [i128::from(u64::MAX) + 1, i128::from(i64::MIN) - 1] {
         let error: Error = read(wide).unwrap_err();
-        assert_eq!(error.to_string(), "a number that 64 bits do not hold");
+        assert_eq!(
+            error.to_string(),
+            "number out of range: expected at most 64 bits"
+        );
     }
     let read = |number: u128| Value::deserialize(number.into_deserializer());
     assert_eq!(read(7).unwrap(), oxirush_utils::tree!(7));
     let error: Error = read(u128::from(u64::MAX) + 1).unwrap_err();
-    assert_eq!(error.to_string(), "a number that 64 bits do not hold");
+    assert_eq!(
+        error.to_string(),
+        "number out of range: expected at most 64 bits"
+    );
 
     struct Optional(Option<i64>);
     impl<'de> serde_core::Deserializer<'de> for Optional {

@@ -481,6 +481,10 @@ fn an_error_and_a_finding_have_a_text() {
         FieldError::Inconsistent { ie, field, clause }.to_string(),
         "invalid Limits: Uplink contradicts the flags or the other fields (Clause 2.2)"
     );
+    assert_eq!(
+        IeFault::HeaderCut { octets: 1 }.to_string(),
+        "invalid IE header: octets left: 1"
+    );
 }
 
 /// No error and no finding shows a secret.

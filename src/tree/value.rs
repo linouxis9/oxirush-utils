@@ -845,14 +845,14 @@ impl<'de> serde_core::de::Visitor<'de> for Visitor {
         match (i64::try_from(number), u64::try_from(number)) {
             (Ok(number), _) => Ok(number.into()),
             (_, Ok(number)) => Ok(number.into()),
-            _ => Err(E::custom("a number that 64 bits do not hold")),
+            _ => Err(E::custom("number out of range: expected at most 64 bits")),
         }
     }
 
     fn visit_u128<E: serde_core::de::Error>(self, number: u128) -> Result<Value, E> {
         u64::try_from(number)
             .map(Value::from)
-            .map_err(|_| E::custom("a number that 64 bits do not hold"))
+            .map_err(|_| E::custom("number out of range: expected at most 64 bits"))
     }
 
     fn visit_f64<E>(self, number: f64) -> Result<Value, E> {

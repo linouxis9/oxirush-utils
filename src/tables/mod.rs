@@ -434,7 +434,7 @@ impl core::fmt::Display for IeFault {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::HeaderCut { octets } => {
-                write!(f, "invalid IE header: only {octets} octets left")
+                write!(f, "invalid IE header: octets left: {octets}")
             }
             Self::Length {
                 ie_type,

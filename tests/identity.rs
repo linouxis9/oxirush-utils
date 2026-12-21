@@ -2651,7 +2651,7 @@ fn a_misplaced_tbcd_filler_is_an_error() {
     for octets in [&[0x1f][..], &[0xf1, 0x01]] {
         assert_eq!(
             digits::tbcd::decode(octets).unwrap_err().to_string(),
-            "invalid tbcd: expected a TBCD character from 0 to 14, found 15"
+            "invalid tbcd: expected a half octet from 0 to 14, found 15"
         );
     }
 }
