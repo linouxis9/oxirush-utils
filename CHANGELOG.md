@@ -21,6 +21,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `fields::MakeOctets`: lets one decoder either borrow or copy its octets.
 - `bits!` with `over` accepts a type that borrows its octets:
   `impl Type<'_> (field)`.
+- `tree::Error::type_name()`: the type that was read, such as `S-NSSAI`.
 
 ### Changed
 
@@ -36,6 +37,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `Raw` type of `Protocol` have a lifetime. The table below shows each change.
 - **Breaking:** the place of an error of `tree::from_value` is a path: `/slices/0/sst`,
   not `slices/0/sst`. You can pass it to `tree::select`.
+- **Breaking:** `tree::Error::reason()` no longer starts with the name of the type.
+  Use `type_name()`, or `to_string()` for the whole message.
+- **Breaking:** `tree::read` takes a `&'static str` as the name of the type.
 - Error messages are shorter and have one form:
   `invalid mnc: expected 2 or 3 digits, found 1`.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.

@@ -132,7 +132,7 @@ pub fn from_value<T: Tree>(value: &Value) -> Result<T, Error> {
 /// `read` refuses the tree.
 pub fn read<T>(
     value: &Value,
-    name: &str,
+    name: &'static str,
     read: impl FnOnce(&Value, &mut Reading) -> Result<T, Refused>,
 ) -> Result<T, Error> {
     let mut reading = Reading::new();
@@ -264,12 +264,12 @@ impl Reading {
         }
     }
 
-    fn refused(self, name: &str) -> Error {
+    fn refused(self, name: &'static str) -> Error {
         let (kind, at, why) = self.refusal.unwrap_or_else(|| {
             let why = "no reason given".to_string();
             (ErrorKind::Value, String::new(), why)
         });
-        Error::new(kind, at, format!("invalid {name}: {why}"))
+        Error::new(kind, at, why).with_type_name(name)
     }
 
     /// Records an error. Only the first one is kept.

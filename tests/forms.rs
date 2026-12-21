@@ -331,11 +331,11 @@ fn a_refusal_says_the_member_and_why() {
         let mut tree = sample().to_tree();
         edit(&mut tree);
         let error = tree::from_value::<Sample>(&tree).unwrap_err();
-        assert!(error.reason().starts_with("invalid Sample: "), "{error}");
+        assert_eq!(error.type_name(), Some("Sample"));
         (
             error.kind(),
             error.at().to_string(),
-            error.reason()[16..].to_string(),
+            error.reason().to_string(),
         )
     };
     let value = |at: &str, why: &str| (ErrorKind::Value, at.to_string(), why.to_string());

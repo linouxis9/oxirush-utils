@@ -62,6 +62,7 @@ pub struct Error {
     kind: ErrorKind,
     at: String,
     reason: String,
+    type_name: Option<&'static str>,
     code: Option<u16>,
 }
 
@@ -72,6 +73,7 @@ impl Error {
             kind,
             at: at.into(),
             reason: reason.into(),
+            type_name: None,
             code: None,
         }
     }
@@ -80,6 +82,19 @@ impl Error {
     pub fn with_code(mut self, code: u16) -> Self {
         self.code = Some(code);
         self
+    }
+
+    /// Adds the name of the type that was read, such as `S-NSSAI`.
+    pub fn with_type_name(mut self, name: &'static str) -> Self {
+        self.type_name = Some(name);
+        self
+    }
+
+    /// Returns the name of the type that was read, if there is one.
+    ///
+    /// [`from_value`](super::from_value) sets it to [`Tree::NAME`](super::Tree::NAME).
+    pub fn type_name(&self) -> Option<&'static str> {
+        self.type_name
     }
 
     /// Returns the code of the protocol, if there is one.
@@ -99,6 +114,11 @@ impl Error {
         &self.at
     }
 
+    pub(crate) fn moved(mut self, path: String) -> Self {
+        self.at = path;
+        self
+    }
+
     // Does nothing if the error has a place already.
     pub(crate) fn located(mut self, path: &str) -> Self {
         if self.at.is_empty() {
@@ -107,7 +127,22 @@ impl Error {
         self
     }
 
-    /// Returns the reason, without the place.
+    /// Returns the reason, without the type and the place.
+    ///
+    /// ```
+    /// use oxirush_utils::tree;
+    ///
+    /// let slice = tree!({"sst": 256});
+    /// let error = tree::read(&slice, "S-NSSAI", |value, reading| {
+    ///     let members = reading.members(value, &["sst"])?;
+    ///     reading.member(&members, "sst", |value, reading| reading.unsigned(value, 0, 255))
+    /// })
+    /// .unwrap_err();
+    ///
+    /// assert_eq!(error.type_name(), Some("S-NSSAI"));
+    /// assert_eq!(error.reason(), "expected a number from 0 to 255, found 256");
+    /// assert_eq!(error.at(), "/sst");
+    /// ```
     pub fn reason(&self) -> &str {
         &self.reason
     }
@@ -115,9 +150,13 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(name) = self.type_name {
+            write!(f, "invalid {name}: ")?;
+        }
+        f.write_str(&self.reason)?;
         match self.at.is_empty() {
-            true => f.write_str(&self.reason),
-            false => write!(f, "{} at {}", self.reason, self.at),
+            true => Ok(()),
+            false => write!(f, " at {}", self.at),
         }
     }
 }

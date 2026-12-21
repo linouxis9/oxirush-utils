@@ -2002,7 +2002,7 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
     let read = |tree: Value| {
         let error = tree::from_value::<Slice>(&tree).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::NoSuchMember);
-        error.reason().replace("invalid S-NSSAI: ", "")
+        error.reason().to_string()
     };
     let slices = tree!({"slices": [{"sst": 1}]});
     let path = tree::select_in(&Slices, &slices, "/slices/0/sts").unwrap_err();
@@ -2030,7 +2030,7 @@ fn a_name_that_a_value_has_not_is_refused_in_one_wording() {
     let timers = tree::from_value::<Timers>(&tree!({"t35122": 1})).unwrap_err();
     assert_eq!(
         timers.reason(),
-        "invalid Timers: unknown member \"t35122\", expected one of 13, such as t3512, t3412, t3502"
+        "unknown member \"t35122\", expected one of 13, such as t3512, t3412, t3502"
     );
     let object = Value::Object(
         TIMERS

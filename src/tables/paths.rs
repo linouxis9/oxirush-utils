@@ -259,7 +259,7 @@ pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error
         }
         place = found.map(|(_, held)| held);
     }
-    tree::Error::new(error.kind(), path, error.reason())
+    error.moved(path)
 }
 
 fn names<P: TreeProtocol>(name: &str, label: &str) -> bool {
