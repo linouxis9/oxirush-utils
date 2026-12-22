@@ -698,8 +698,10 @@ impl FromStr for ImsiSuci {
 /// can both contain hyphens, so two SUCIs can have the same text. Parse an
 /// [`ImsiSuci`] or a [`NaiSuci`] instead.
 ///
-/// The text of an IMSI in NAI format has the realm in the place of the MCC and
-/// the MNC. The realm does not say whether the MNC has two or three digits.
+/// The service-based interfaces have no text for an IMSI in NAI format. This
+/// text has the realm in the place of the MCC and the MNC, because the realm
+/// does not say whether the MNC has two or three digits. Create an [`ImsiSuci`]
+/// to have the MCC and the MNC.
 ///
 /// ```
 /// use oxirush_utils::identity::{ImsiSuci, NaiSuci, Plmn, RoutingIndicator, Suci, SupiType};

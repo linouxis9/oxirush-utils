@@ -114,7 +114,9 @@ pub mod tbcd {
 /// Encodes the digits of an IMSI, IMEI or IMEISV as a mobile identity (TS
 /// 24.008 clause 10.5.1.4).
 ///
-/// `type_of_identity` goes into the three low bits of the first octet.
+/// `type_of_identity` goes into the three low bits of the first octet. 5GS, EPS and
+/// GPRS number the types differently: take the number from the type of your system,
+/// such as `MobileIdentityType5gs::Imeisv.into()`.
 ///
 /// # Errors
 ///

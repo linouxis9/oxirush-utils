@@ -243,7 +243,8 @@ pub fn text(text: impl Into<Cow<'static, str>>) -> Value {
 
 /// Returns the tree of a bit string of variable length.
 ///
-/// If the type fixes the length, use [`octets`] instead.
+/// If the type fixes the length, use [`octets`] instead. The unused bits must be
+/// 0, or [`Reading::bits`](super::Reading::bits) rejects the tree.
 ///
 /// ```
 /// use oxirush_utils::tree;

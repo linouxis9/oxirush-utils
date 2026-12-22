@@ -474,6 +474,9 @@ impl Reading {
 
     /// Reads a required member with `read`.
     ///
+    /// For a type that implements [`Tree`](super::Tree), pass its function:
+    /// `reading.member(&members, "slice", Slice::from_tree)`.
+    ///
     /// # Panics
     ///
     /// Panics if `name` was not passed to [`members`](Self::members).
@@ -513,6 +516,9 @@ impl Reading {
     }
 
     /// Reads a list, and each entry with `read`.
+    ///
+    /// For example, `reading.list(value, Slice::from_tree)` reads a list of
+    /// slices.
     pub fn list<'v, T>(
         &mut self,
         value: &'v Value,

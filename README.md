@@ -28,8 +28,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-- **Identities**: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI, as NAS octets and as
-  text. A PLMN also as NGAP/S1AP octets.
+- **Identities**: PLMN, IMSI, IMEI, SUCI, GUTI and TAI, as NAS octets and as text. A
+  SUPI as text, and a PLMN also as NGAP/S1AP octets.
 - **Trees**: messages as JSON, with paths to select and edit values.
 - **Codecs**: macros that write the codec of a message from its table of fields.
 - `no_std`, no `unsafe`, and no dependency unless you enable a feature.
@@ -316,8 +316,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Describe bit fields
 
 `named_values!` creates an enum from a table of values. `bits!` creates a getter
-and a setter for each field, from its octet, its lowest bit and its width. A
-setter returns an error if the value does not fit.
+and a setter for each field, from its octet, its lowest bit and its width. The
+setter of a number returns an error if the value does not fit.
 
 ```rust
 use oxirush_utils::{bits, named_values};

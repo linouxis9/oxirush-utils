@@ -20,7 +20,8 @@
 ///
 /// Members keep the order in which you write them. A value may be any
 /// expression that converts into a tree. A variable is moved, so pass `&name`
-/// to keep it.
+/// to keep it. For a `&str` that is not a literal, pass a `String` or a
+/// `&String`.
 ///
 /// ```
 /// use oxirush_utils::tree;
