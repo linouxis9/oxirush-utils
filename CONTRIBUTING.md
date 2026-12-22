@@ -28,7 +28,8 @@ cargo +nightly fuzz run forms -- -max_total_time=60
 | `forms` | Reading of any JSON as a value |
 
 CI runs each target for a minute on every push, and for longer on most nights. An input
-that made a target fail is in `fuzz/seeds/`.
+that made a target fail is in `fuzz/seeds/`. After a change of a target, run its tests with
+`cargo test --lib --manifest-path fuzz/Cargo.toml`.
 
 ## Benchmarks
 

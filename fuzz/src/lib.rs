@@ -295,13 +295,17 @@ pub fn paths(octets: &[u8]) {
     match tree::set(&mut edited, &path, value.clone()) {
         // The new value is the one selected.
         Ok(()) if !value.is_null() && plain && path.ends_with("/-") => {
-            // `-` is the end of a list, or a member with this name.
-            let lists = tree::select(&edited, &path[..path.len() - 2]).unwrap();
-            let last = |held: &Value| match held {
-                Value::Array(entries) => entries.last() == Some(&value),
-                held => held.get("-") == Some(&value),
-            };
-            assert!(!lists.is_empty() && lists.into_iter().all(last), "{path}");
+            let parents = tree::select(&edited, &path[..path.len() - 2]).unwrap();
+            let written = parents.into_iter().filter_map(|held| match held {
+                // `-` is the end of a list.
+                Value::Array(entries) => Some(entries.last() == Some(&value)),
+                // In an object it is a name, which also finds `_`.
+                Value::Object(_) => Some(tree::select(held, "/-").unwrap() == [&value]),
+                // After `*`, `set` skips a value that is neither.
+                _ => None,
+            });
+            let written: Vec<bool> = written.collect();
+            assert!(!written.is_empty() && !written.contains(&false), "{path}");
         }
         Ok(()) if !value.is_null() && plain => {
             let selected = tree::select(&edited, &path).unwrap();
@@ -568,6 +572,104 @@ pub fn forms(octets: &[u8]) {
                     !said.contains(&**key),
                     "a refusal of a secret says it: {said}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the target `paths`. A failed test prints the input.
+    fn run(path: &str, tree: &str, value: &str) {
+        println!("path {path:?}, tree {tree}, value {value}");
+        paths(format!("{path}\0{tree}\0{value}").as_bytes());
+    }
+
+    /// Every form of the last segment that `set` accepts, with the tree after it sets `true`.
+    #[test]
+    fn set_accepts_these_last_segments() {
+        let table = [
+            // The end of a list, an index and every entry
+            ("/-", "[]", "[true]"),
+            ("/-", "[1]", "[1,true]"),
+            ("/1", "[1]", "[1,true]"),
+            ("/0", "[1]", "[true]"),
+            ("/*", "[1,2]", "[true,true]"),
+            ("/a/-", r#"{"a":[1]}"#, r#"{"a":[1,true]}"#),
+            ("/A/1", r#"{"a":[1]}"#, r#"{"a":[1,true]}"#),
+            (
+                "/*/-",
+                r#"[[1],{"_":0},{},2]"#,
+                r#"[[1,true],{"_":true},{"-":true},2]"#,
+            ),
+            // A new member
+            ("/-", "{}", r#"{"-":true}"#),
+            ("/_", "{}", r#"{"_":true}"#),
+            ("/", "{}", r#"{"":true}"#),
+            ("/0", "{}", r#"{"0":true}"#),
+            ("/a", r#"{"b":0}"#, r#"{"b":0,"a":true}"#),
+            // A member with the same name
+            ("/-", r#"{"-":0}"#, r#"{"-":true}"#),
+            ("/a-b", r#"{"a-b":0,"a_b":1}"#, r#"{"a-b":true,"a_b":1}"#),
+            ("/*", r#"{"a":0,"b":1}"#, r#"{"a":true,"b":true}"#),
+            // A member with another separator, in another case, or without its separators
+            ("/-", r#"{"_":0}"#, r#"{"_":true}"#),
+            ("/_", r#"{"-":0}"#, r#"{"-":true}"#),
+            ("/-", r#"{" ":0}"#, r#"{" ":true}"#),
+            ("/-", r#"{"_":0,"-":1}"#, r#"{"_":0,"-":true}"#),
+            ("/A_B", r#"{"a-b":0}"#, r#"{"a-b":true}"#),
+            ("/a.b", r#"{"AB":0}"#, r#"{"AB":true}"#),
+            // An escaped name
+            ("/~0", r#"{"~":0}"#, r#"{"~":true}"#),
+            ("/~1-", r#"{"/-":0}"#, r#"{"/-":true}"#),
+            ("/a/~1-", r#"{"a":{}}"#, r#"{"a":{"/-":true}}"#),
+        ];
+        for (path, before, after) in table {
+            let mut tree: Value = serde_json::from_str(before).unwrap();
+            tree::set(&mut tree, path, Value::Bool(true)).unwrap();
+            assert_eq!(tree.to_string(), after, "{path} in {before}");
+            run(path, before, "true");
+        }
+    }
+
+    /// The target passes with each last segment in each small tree, at the root and below it.
+    #[test]
+    fn the_target_accepts_every_small_edit() {
+        let names = [
+            "", "-", "_", " ", ".", "0", "1", "01", "a", "A", "a-b", "a_b", "AB", "a.b", "~", "/-",
+        ];
+        let trees = ["[]", "[1]", "[null]", "[[1],2]", "{}", "1", "null"];
+        let mut trees: Vec<String> = trees.map(String::from).to_vec();
+        for (at, one) in names.iter().enumerate() {
+            trees.push(format!(r#"{{"{one}":0}}"#));
+            trees.push(format!(r#"{{"{one}":null,"b":[1]}}"#));
+            let other = names[(at + 1) % names.len()];
+            trees.push(format!(r#"{{"{one}":0,"{other}":[1]}}"#));
+        }
+        let mut segments: Vec<String> =
+            names.iter().map(|name| tree::escape(name).into()).collect();
+        segments.extend(["*", "2", "+1", "~", "~2"].map(String::from));
+        for tree in &trees {
+            for segment in &segments {
+                for value in ["true", "null", r#"[{"-":0}]"#] {
+                    run(&format!("/{segment}"), tree, value);
+                    for path in ["/*", "/0", "/-"] {
+                        run(
+                            &format!("{path}/{segment}"),
+                            &format!(r#"[{tree},[1],{{}}]"#),
+                            value,
+                        );
+                    }
+                    for path in ["/X-Y", "/*"] {
+                        run(
+                            &format!("{path}/{segment}"),
+                            &format!(r#"{{"x_y":{tree}}}"#),
+                            value,
+                        );
+                    }
+                }
             }
         }
     }
