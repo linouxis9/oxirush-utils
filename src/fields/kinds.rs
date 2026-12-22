@@ -393,6 +393,9 @@ signed_field!(i32, i64);
 pub trait Narrowable: Copy + for<'x> Field<'x> {
     /// The width in bits.
     const BITS: u32;
+    /// The largest number that has a name. A narrower field than `BITS` must have room
+    /// for it.
+    const LARGEST: u8 = 0;
     /// Returns the value for a number.
     fn from_value(value: u8) -> Self;
     /// Returns the number.

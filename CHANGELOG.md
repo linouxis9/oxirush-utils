@@ -36,6 +36,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `Vec<u8>`. `Text`, `TextLv8`, `TextLv16` and `SecretTextLv8` are created from a `&str`
   or a `String`.
 - `SecretTextLv8::text()`.
+- `tree::Reading::within` also takes a name that is a `String`.
 - `bits!` accepts an array: `struct Flags([u8; 2])`.
 - `tree::insert` and `tree::set` both take `-` and the length of a list as its end.
 - `push_null(type)` and `has_null(type)` on the structs of `table!`: they write and find
@@ -108,6 +109,14 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   every identity.
 - The macros that write trees do not compile if a field or a row has the name `Octets`:
   its tree could not be told from an IE kept as octets.
+- The macros do not compile if two fields, rows or named values have the same name, or
+  if a named value does not fit in the bits of a field `as` its enum. Give a second
+  `"spare"` another name for the tree: `tree "spare 2"`.
+- **Breaking:** the tree of a `layout!` value with one field has the name of the field if
+  the field itself is an object or a list: `{"Ports": {"Port": [1, 2]}}`. Without the
+  name, it was read as an IE kept as octets or as several IEs.
+- The path of an error in an IE without a row is the name in the tree, such as
+  `/99/octets`, not that of its type or `/IE/octets`.
 - Error messages are shorter and have one form:
   `invalid mnc: expected 2 or 3 digits, found 1`.
 - `Debug` of a `tree::Error` shows the message: `Error("expected ... at /sst")`.
@@ -139,6 +148,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `check()` took time in the square of the number of unknown IEs in a message.
 - `tables::set` created a value from one member if it was the first of a list. It now
   returns an error, as for a value that is not in a list.
+- `tables::set` copied the whole message for each edit.
+- `null` for an IE is an absent IE, as it is an absent member of a value. It was refused.
+- A number in JSON or YAML was an object if another crate of the build enabled the
+  feature `arbitrary_precision` of serde_json.
 - A scope with more than 65,535 IEs of one row, out of the order of the table, did not
   encode to the same octets.
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.

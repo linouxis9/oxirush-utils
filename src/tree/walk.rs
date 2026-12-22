@@ -1297,14 +1297,34 @@ pub fn open_in<F: Family, P: AsPath + ?Sized>(
     tree: &mut Value,
     path: &P,
 ) -> Result<(), Error> {
-    let parsed = &*path.as_path()?;
+    open_values(family, tree, &*path.as_path()?).map(drop)
+}
+
+// `open_in`, then `set_in`. The tree is unchanged if one of them fails.
+#[cfg(feature = "tables")]
+pub(crate) fn open_and_set<F: Family>(
+    family: &F,
+    tree: &mut Value,
+    path: &Path,
+    value: Value,
+) -> Result<(), Error> {
+    let undo = open_values(family, tree, path)?;
+    set_in(family, tree, path, value).inspect_err(|_| take_back(tree, undo))
+}
+
+// Returns what restores the tree.
+fn open_values<F: Family>(
+    family: &F,
+    tree: &mut Value,
+    parsed: &Path,
+) -> Result<Vec<Undo<'static>>, Error> {
     let path = parsed.as_str();
     let mut undo = Vec::new();
     // Each turn opens the values of one segment, then walks the path again.
     for _ in 0..=MAX_SEGMENTS {
         let walked = walk_to_open(family, tree, parsed, Some(Edit::Open));
         let opened = match walked {
-            Ok(Walked::Places(_)) => return Ok(()),
+            Ok(Walked::Places(_)) => return Ok(undo),
             Ok(Walked::Open(opened)) => opened,
             Err(error) => {
                 take_back(tree, undo);

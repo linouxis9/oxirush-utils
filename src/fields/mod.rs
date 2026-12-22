@@ -207,6 +207,39 @@ pub const fn mask_with(mask: u64, low: u32, width: u32, size: u32) -> u64 {
     mask | bits
 }
 
+/// Fails to compile if two fields, rows or values have the same name: a tree keeps
+/// one of them.
+#[doc(hidden)]
+pub const fn check_names(names: &[&str]) {
+    let mut at = 1;
+    while at < names.len() {
+        let mut before = 0;
+        while before < at {
+            let (a, b) = (names[before].as_bytes(), names[at].as_bytes());
+            let mut same = 0;
+            while same < a.len() && same < b.len() && a[same] == b[same] {
+                same += 1;
+            }
+            assert!(
+                same < a.len() || a.len() != b.len(),
+                "two fields, rows or values have the same name"
+            );
+            before += 1;
+        }
+        at += 1;
+    }
+}
+
+/// Returns `width`. Fails to compile if a named value of `E` does not fit in it.
+#[doc(hidden)]
+pub const fn width_for<E: Narrowable>(width: u32) -> u32 {
+    assert!(
+        (E::LARGEST as u32) < 1 << width,
+        "a named value does not fit in the bits of its field"
+    );
+    width
+}
+
 /// Returns `width` bits of an octet, starting at bit `low`.
 ///
 /// Bit 1 is the lowest bit. `low` is at least 1, and `low + width` at most 9.
@@ -573,6 +606,26 @@ pub(crate) fn octets_from_tree(
 ///     impl Flags (0) "1.2.3" octets 2 { a "A": 0 1 4, b "B": 1 1 4 }
 /// }
 /// Flags(0).set_b(1).unwrap();
+/// ```
+///
+/// Two fields, or two values, with the same name:
+/// ```compile_fail,E0080
+/// struct Flags(u8);
+/// oxirush_utils::bits! {
+///     impl Flags (0) "1.2.3" octets 1 { a "A": 0 1 4, b "A": 0 5 4 }
+/// }
+/// ```
+/// ```compile_fail,E0080
+/// oxirush_utils::named_values! { pub enum Gate "Table 1" bits 2 { 0 Low "spare", 1 High "spare" } }
+/// ```
+///
+/// A field that is too narrow for a named value:
+/// ```compile_fail,E0080
+/// oxirush_utils::named_values! { pub enum Gate "Table 1" bits 2 { 3 Closed "CLOSED" } }
+/// struct Flags(u8);
+/// oxirush_utils::bits! {
+///     impl Flags (0) "1.2.3" octets 1 { gate "Gate": 0 1 1 as Gate }
+/// }
 /// ```
 ///
 /// A number that does not fit in the bits of its enum:

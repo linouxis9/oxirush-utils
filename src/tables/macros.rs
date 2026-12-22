@@ -442,7 +442,10 @@ macro_rules! __table {
         $crate::__table!(@kind {$proto, $tree} $kind $ty);
 
         $crate::__if_tree! { $tree {
-            const _: () = $crate::tables::check_members(&[$($row),*]);
+            const _: () = {
+                $crate::fields::check_names(&[$($row),*]);
+                $crate::tables::check_members(&[$($row),*]);
+            };
             // A table without rows leaves the arguments unused.
             #[allow(unused_variables, unused_mut, unused_assignments)]
             impl<'a> $crate::tables::TreeScope<'a> for $ty<'a> {
@@ -905,6 +908,10 @@ macro_rules! __interfaces {
 ///
 /// A grouped IE can have several types, one for each kind of parent:
 /// `=> Session<'a>, SessionInUpdate<'a>`.
+///
+/// If you write the [`Tree`](crate::tree::Tree) of a type by hand, it cannot be a
+/// list or an object with the member `octets`: these are several IEs, and an IE kept
+/// as octets.
 ///
 /// `protocol` and `tree` are the same as in [`table!`](crate::table).
 ///

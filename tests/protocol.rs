@@ -18,12 +18,14 @@
 //! The trees of a small protocol: what an error and a `Debug` hide, and edits by path.
 
 use core::fmt;
-use oxirush_utils::fields::{Borrowing, FieldError, SecretLv8, SecretTextLv8, TextLv8};
+use oxirush_utils::fields::{
+    Borrowing, Each, FieldError, Narrow, SecretLv8, SecretTextLv8, TextLv8,
+};
 use oxirush_utils::tables::{
     self, AnyInterface, Checking, Deviation, IeFault, Protocol, RawIe, Table, TableFinding,
 };
 use oxirush_utils::tree::Value;
-use oxirush_utils::{ies, layout, messages, table, tree};
+use oxirush_utils::{ies, layout, messages, named_values, table, tree};
 
 /// A common alias, which the macros must not take for the `Result` of `core`.
 pub type Result<T> = core::result::Result<T, Error>;
@@ -116,6 +118,13 @@ ies! {
     5 "Group" grouped "Table 7.5" => Group<'a>;
     6 "Key" variable "Clause 7.6";
     7 "Proof" variable "Clause 7.7" => Proof<'a>;
+    8 "Ports" variable "Clause 7.8" => Ports;
+    9 "Mode" variable "Clause 7.9" => Mode;
+}
+
+named_values! {
+    /// How a value is sent.
+    pub enum Sent "Table 7.9" bits 4 { 0 Never "never", 1 Once "once" }
 }
 
 layout! {
@@ -128,6 +137,16 @@ layout! {
     /// A name and its password.
     pub struct Login<'a> "Clause 7.2" {
         fields { level "Level": u8, password "Password": SecretTextLv8<'a> }
+    }
+
+    /// The ports of an application.
+    pub struct Ports "Clause 7.8" {
+        fields { ports "Port": Each<u16> }
+    }
+
+    /// A value with spare bits above it.
+    pub struct Mode "Clause 7.9" {
+        fields { sent "Sent": Narrow<Sent> }
     }
 
     /// A secret between other fields.
@@ -177,6 +196,8 @@ table! {
         flows: "Flow" O* Flow<'a>,
         groups: "Group" O* Group<'a>,
         proof: "Proof" O Proof<'a>,
+        ports: "Ports" O Ports,
+        mode: "Mode" O Mode,
     }
 }
 
@@ -199,7 +220,7 @@ fn read(ies: &Value) -> core::result::Result<Body<'static>, tree::Error> {
 #[test]
 fn an_ie_with_a_secret_field_holds_a_secret() {
     let secret = |ie_type| tables::holds_secret::<Small>(ie_type);
-    let held: Vec<u16> = (0..=8).filter(|ie_type| secret(*ie_type)).collect();
+    let held: Vec<u16> = (0..=10).filter(|ie_type| secret(*ie_type)).collect();
     // The login, the session and the group that contain one, the key and the proof
     assert_eq!(held, [2, 3, 5, 6, 7]);
 }
@@ -219,7 +240,7 @@ fn an_ie_with_a_secret_is_hidden_when_it_is_octets() {
         ("Login", "/Login/octets"),
         ("Session", "/Session/octets"),
         ("Key", "/Key/octets"),
-        ("6", "/Key/octets"),
+        ("6", "/6/octets"),
     ] {
         let error = hidden(tree!({name: {"octets": mark}}));
         assert!(error.contains(found) && error.ends_with(at), "{error}");
@@ -478,4 +499,88 @@ fn an_edit_creates_no_value_from_one_member() {
     assert_eq!(message["ies"], tree!({}));
     tables::set::<Small>(&mut message, "/small/Group/0/Name", "a").unwrap();
     assert_eq!(message["ies"], tree!({"Group": [{"Name": "a"}]}));
+}
+
+/// An edit that fails removes the grouped IEs and the lists that it created.
+#[test]
+fn an_edit_that_fails_changes_nothing() {
+    let message = tree!({"message": "Request", "ies": {"Name": "a"}});
+    let mut edited = message.clone();
+    for path in [
+        "/small/Group/0/Session/Login/Level",
+        "/small/Group/0/Session/Flow/1",
+        "/small/Group/1",
+    ] {
+        let error = tables::set::<Small>(&mut edited, path, "b").unwrap_err();
+        assert_eq!(edited, message, "{path}: {error}");
+    }
+}
+
+/// The octets of a request come back from its tree.
+fn through_the_tree(octets: &[u8]) -> Value {
+    let request: Request = tables::decode_scope::<Borrowing, _>(octets).unwrap();
+    let written = tables::scope_to_tree::<Small, _>(&request);
+    let mut again = Vec::new();
+    read(&written).unwrap().encode(&mut again).unwrap();
+    assert_eq!(again, octets, "{written}");
+    written
+}
+
+/// A value with one field has the tree of that field, but not if a reader of the message
+/// would take that tree for something else.
+#[test]
+fn a_value_with_one_field_comes_back_from_its_tree() {
+    for (octets, ies) in [
+        (&[1, 3, 2, b'a', b'b'][..], tree!({"Name": "ab"})),
+        // Not UTF-8
+        (
+            &[1, 3, 2, 0xff, 0xfe],
+            tree!({"Name": {"Name": {"octets": "fffe"}}}),
+        ),
+        (&[8, 4, 0, 1, 0, 2], tree!({"Ports": {"Port": [1, 2]}})),
+        (&[8, 0], tree!({"Ports": {"octets": ""}})),
+        (&[9, 1, 1], tree!({"Mode": "once"})),
+        (
+            &[9, 1, 0xf1],
+            tree!({"Mode": {"Sent": {"value": "once", "Spare": 240}}}),
+        ),
+    ] {
+        assert_eq!(through_the_tree(octets), ies);
+    }
+}
+
+/// `null` is an absent IE, as it is an absent member of a value.
+#[test]
+fn null_is_an_absent_ie() {
+    let absent: Option<&str> = None;
+    let ies = tree!({"Name": absent, "Login": null, "Flow": null, "Mode": "once"});
+    let mut octets = Vec::new();
+    read(&ies).unwrap().encode(&mut octets).unwrap();
+    assert_eq!(octets, [9, 1, 1]);
+
+    let error = read(&tree!({"Naem": null})).unwrap_err();
+    assert_eq!(error.kind(), tree::ErrorKind::NoSuchMember, "{error}");
+}
+
+/// The path of an error is that of the wrong IE, also when no IE of the message has a
+/// name.
+#[test]
+fn an_error_has_the_path_of_the_wrong_ie() {
+    let message = tree!({
+        "message": "Request",
+        "ies": {"99": {"octets": "01"}, "98": {"octets": "xx"}},
+    });
+    let error = tree::read(&message, "Request", |message, reading| {
+        reading.within("ies", &message["ies"], |ies, reading| {
+            Body::from_ies_tree(Ok(0), ies, reading)
+        })
+    });
+    let error = error.unwrap_err();
+    assert_eq!(error.at(), "/ies/98/octets");
+    let error = tables::located::<Small>(&message, error);
+    assert_eq!(error.at(), "/small/98/octets");
+    assert_eq!(
+        tables::select::<Small>(&message, error.at()).unwrap(),
+        [&tree!("xx")]
+    );
 }

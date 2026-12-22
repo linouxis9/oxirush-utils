@@ -127,6 +127,7 @@ macro_rules! bits {
             pub const MASKS: [u8; $n] = {
                 let mut masks = [0u8; $n];
                 $( $crate::__bits!(@mask masks, $octet, $low, $width [$($kind)? $(+ $octet2 $low2 $width2)?]); )*
+                $crate::fields::check_names(&[$($name),*]);
                 masks
             };
             /// The layout, for a test that compares it with the specification.
@@ -182,6 +183,8 @@ macro_rules! bits {
         }
 
         $crate::__bits!(@new $ty $([$field $name $width [$($kind)? $(+ $octet2 $low2 $width2)?]])*);
+
+        const _: () = $crate::fields::check_names($ty::MEMBERS);
 
         impl $ty {
             pub(crate) const FIELDS: &'static [&'static str] = &[$($name),*];
@@ -533,7 +536,7 @@ macro_rules! __bits {
         $crate::__bits!(@mask $masks, $octet2, $low2, $width2 []);
     };
     (@mask $masks:ident, $octet:literal, $low:literal, $width:tt [$($kind:ident)?]) => {
-        $masks[$octet] = $crate::fields::mask_with($masks[$octet] as u64, $low, $width, 8) as u8;
+        $masks[$octet] = $crate::fields::mask_with($masks[$octet] as u64, $low, $crate::__bits!(@width $width [$($kind)?]), 8) as u8;
     };
     (@read $width:tt [+ $octet2:literal $low2:literal $width2:tt] $at:ident($octet:literal), $low:literal) => {
         (u16::from($crate::__bits!(@read $width [] $at($octet), $low)) << $width2) | u16::from($crate::__bits!(@read $width2 [] $at($octet2), $low2))
@@ -546,7 +549,8 @@ macro_rules! __bits {
         $octets[$octet] |= $crate::__bits!(@write $width [$($kind)?] u8, $value, $low);
     };
     // The same rules for the flags of `layout!`, over an integer.
-    (@width $width:tt [$($kind:ident)?]) => { $width };
+    (@width $width:tt []) => { $width };
+    (@width $width:tt [$kind:ident]) => { $crate::fields::width_for::<$kind>($width) };
     (@read 1 [] $integer:expr, $low:expr) => { $integer >> ($low - 1) & 1 == 1 };
     (@read $width:tt [] $integer:expr, $low:expr) => { (u32::from($integer >> ($low - 1)) & ((1u32 << $width) - 1)) as u8 };
     (@read $width:tt [$kind:ident] $integer:expr, $low:expr) => { $kind::from_value($crate::__bits!(@read $width [] $integer, $low)) };
@@ -665,7 +669,8 @@ macro_rules! reads_itself {
 /// ..Default::default() }`. Set a flag and its field together: encoding fails if
 /// they disagree.
 ///
-/// A value with one field and no flags has the tree of that field.
+/// A value with one field and no flags has the tree of that field, if this is not an
+/// object or a list.
 ///
 /// If the macro writes trees, a field cannot have the name `Octets`:
 /// `{"octets": ...}` is an IE kept as octets.
@@ -747,6 +752,8 @@ macro_rules! layout {
                 shown.finish()
             }
         }
+
+        const _: () = $crate::fields::check_names($ty::MEMBERS);
 
         $crate::__layout!(@read $ty [$($lt)?] [$($read $read_ty)?]);
 
@@ -959,11 +966,14 @@ macro_rules! layout {
                 const NAME: &'static str = Self::NAMED;
 
                 fn to_tree(&self) -> $crate::tree::Value {
-                    // A value with one field and no flags has the tree of that
-                    // field.
+                    // In the place of an IE, an object or a list would be read as IEs
+                    // kept as octets, as the members of the value or as several IEs.
                     $($(
                         if Self::FIELDS.len() == 1 && self.extra.is_empty() {
-                            return $crate::fields::FieldTree::to_tree(&self.$head);
+                            let field = $crate::fields::FieldTree::to_tree(&self.$head);
+                            if !field.is_object() && !field.is_array() {
+                                return field;
+                            }
                         }
                     )*)?
                     let mut members = $crate::tree::Members::new();
@@ -1243,6 +1253,11 @@ macro_rules! named_values {
 
         impl $crate::fields::Narrowable for $ty {
             const BITS: u32 = $bits;
+            const LARGEST: u8 = {
+                let mut largest = 0;
+                $( if $value > largest { largest = $value; } )*
+                largest
+            };
             fn from_value(value: u8) -> Self {
                 Self::from_value(value)
             }
@@ -1254,6 +1269,7 @@ macro_rules! named_values {
         const _: () = {
             let max = ((1u32 << $bits) - 1) as u8;
             $( assert!($value <= max, "a number of the enum does not fit in its bits"); )*
+            $crate::fields::check_names(&[$($crate::named_values!(@tree_name $name $($tree_name)?)),*]);
         };
 
         impl $ty {

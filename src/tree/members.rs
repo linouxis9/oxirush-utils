@@ -241,9 +241,9 @@ impl Members {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Name {
-    Member(&'static str),
+    Member(Cow<'static, str>),
     Entry(usize),
 }
 
@@ -486,7 +486,7 @@ impl Reading {
         name: &'static str,
         read: impl FnOnce(&'v Value, &mut Self) -> Result<T, Refused>,
     ) -> Result<T, Refused> {
-        self.at.push(Name::Member(name));
+        self.at.push(Name::Member(name.into()));
         let Some(value) = of.value(name) else {
             return Err(self.refuse(ErrorKind::Value, "missing member"));
         };
@@ -509,7 +509,7 @@ impl Reading {
         let Some(value) = of.value(name) else {
             return Ok(None);
         };
-        self.at.push(Name::Member(name));
+        self.at.push(Name::Member(name.into()));
         let value = read(value, self)?;
         self.at.pop();
         Ok(Some(value))
@@ -569,11 +569,11 @@ impl Reading {
     /// Runs `read` and adds `name` to the place of its errors.
     pub fn within<'v, T>(
         &mut self,
-        name: &'static str,
+        name: impl Into<Cow<'static, str>>,
         value: &'v Value,
         read: impl FnOnce(&'v Value, &mut Self) -> Result<T, Refused>,
     ) -> Result<T, Refused> {
-        self.at.push(Name::Member(name));
+        self.at.push(Name::Member(name.into()));
         let value = read(value, self)?;
         self.at.pop();
         Ok(value)

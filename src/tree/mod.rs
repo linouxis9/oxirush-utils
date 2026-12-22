@@ -74,7 +74,7 @@
 //! | `-` | The end of a list, for [`insert`] and [`set`] |
 //!
 //! Write `~1` for a `/` and `~0` for a `~` inside a segment. The empty path is
-//! the whole tree.
+//! the whole tree. A member with the name `*` has no path of its own.
 //!
 //! A path has at most 4096 octets and 64 segments, and selects at most 65,536
 //! values.
@@ -110,6 +110,8 @@ pub use members::{Members, Read, Reading, Refused, Tree, from_value, member, rea
 pub use path::{AsPath, Path, escape, position, segments};
 pub use takes::Takes;
 pub use value::{Entry, Map, Number, Value};
+#[cfg(feature = "tables")]
+pub(crate) use walk::open_and_set;
 
 // `tree!` needs `vec!` in a crate without `std`.
 #[doc(hidden)]

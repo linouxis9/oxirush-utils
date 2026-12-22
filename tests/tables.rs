@@ -22,7 +22,7 @@
 #![recursion_limit = "512"]
 
 use oxirush_utils::fields::{
-    Borrowing, FieldError, Finding, MakeOctets, Octets, Path, Rest, SecretTextLv8, U24,
+    Borrowing, FieldError, Finding, MakeOctets, Octets, Path, Rest, SecretTextLv8, U24, check_names,
 };
 use oxirush_utils::tables::{
     self, Checking, Codec, Deviation, IeFault, Missing, Protocol, Raw, Table, TableFinding,
@@ -841,5 +841,7 @@ fn a_table_does_not_compile_with_a_wrong_number() {
     assert!(refused(|| tables::check_number(9, 2)));
     assert!(refused(|| tables::check_members(&["Flags", "Octets"])));
     tables::check_members(&["Octet", "Octets of the user", "unknown octets"]);
+    assert!(refused(|| check_names(&["Flags", "Cause", "Flags"])));
+    check_names(&["Flags", "FLAGS", "Flag", ""]);
     tables::check_number(2, 2);
 }

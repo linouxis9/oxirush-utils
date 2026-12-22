@@ -55,10 +55,12 @@ pub trait TreeProtocol: RegistryTree + Messages + Checking {
     const HEADER_MEMBERS: &'static [&'static str] = &[];
     /// Describes the tree of an IE kept as octets.
     const KEPT: &'static Takes = &Takes::Members(None, &[("octets", &Takes::Octets(None))]);
-    /// Whether trees keep the original order of the IEs.
-    ///
-    /// If `false`, trees and the messages read from them use the order of the
+    /// Whether the IEs of a tree have the order of the message, not that of the
     /// table.
+    ///
+    /// In both cases, the IEs of one row are together. With `true`, they are at the
+    /// place of the first one. A message that is read from the tree has its IEs in the
+    /// order of the tree.
     const WIRE_ORDER: bool = false;
     /// Returns the tree of an IE kept as octets.
     ///
@@ -228,10 +230,6 @@ fn is_octets(value: &Value) -> bool {
         .is_some_and(|members| tree::member(members, "octets").is_some())
 }
 
-fn label_of<P: TreeProtocol>(ie_type: u16) -> &'static str {
-    ie_type_info::<P>(ie_type).map_or("IE", |info| info.name)
-}
-
 /// Adds the full path to an error of [`tree::from_value`].
 ///
 /// You can pass that path to [`select`].
@@ -243,7 +241,7 @@ pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error
     let mut place = Some(tree);
     for label in labels {
         let found = place.and_then(|place| match place {
-            Value::Object(members) => members.iter().find(|(name, _)| names::<P>(name, &label)),
+            Value::Object(members) => tree::member(members, &label),
             Value::Array(entries) => {
                 let entry = entries.get(label.parse::<usize>().ok()?)?;
                 Some((label.as_str(), entry))
@@ -260,11 +258,6 @@ pub fn located<P: TreeProtocol>(tree: &Value, error: tree::Error) -> tree::Error
         place = found.map(|(_, held)| held);
     }
     error.moved(path)
-}
-
-fn names<P: TreeProtocol>(name: &str, label: &str) -> bool {
-    tree::same_name(name, label)
-        || type_of_name::<P>(name).is_some_and(|ie_type| label_of::<P>(ie_type) == label)
 }
 
 fn type_of_name<P: TreeProtocol>(name: &str) -> Option<u16> {
@@ -298,12 +291,20 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     let mut rows_written: Vec<(usize, &str)> = Vec::new();
     for (index, (written, held)) in members.iter().enumerate() {
         let (at, ie_type) = written_ie::<P>(table, &names, written, &mut rows_written, reading)?;
+        // An absent member
+        if held.is_null() {
+            continue;
+        }
         let row = at.map(|at| &table.rows[at]);
         let octets = match held {
             Value::Array(entries) => entries.iter().all(is_octets),
             held => is_octets(held),
         };
-        let label = row.map_or_else(|| label_of::<P>(ie_type), |row| row.name);
+        let label = match row {
+            Some(row) => Cow::Borrowed(row.name),
+            None if reading.is_secret() => Cow::Borrowed("IE"),
+            None => Cow::Owned(String::from(written)),
+        };
         let read = reading.within(label, held, |held, reading| {
             if row.is_none() && !octets {
                 let why = alloc::format!(
@@ -905,10 +906,5 @@ pub fn set<P: TreeProtocol>(
     path: &(impl AsPath + ?Sized),
     value: impl Into<Value>,
 ) -> Result<(), tree::Error> {
-    let path = &*path.as_path()?;
-    let mut edited = tree.clone();
-    tree::open_in(&Paths::<P>::new(), &mut edited, path)?;
-    tree::set_in(&Paths::<P>::new(), &mut edited, path, value)?;
-    *tree = edited;
-    Ok(())
+    tree::open_and_set(&Paths::<P>::new(), tree, &*path.as_path()?, value.into())
 }
