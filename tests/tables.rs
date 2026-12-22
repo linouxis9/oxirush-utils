@@ -145,7 +145,7 @@ impl Protocol for Toy {
         let (ie_type, length) = (u16::from(header >> 4), u16::from(header & 0x0f));
         let Some((content, rest)) = rest.split_at_checked(length.into()) else {
             return Err(IeFault::Length {
-                ie_type,
+                key: ie_type,
                 length,
                 available: rest.len(),
             });
@@ -357,7 +357,7 @@ fn a_length_that_does_not_fit_is_an_error() {
     assert_eq!(
         Body::decode::<Borrowing>(1, &[0x32, 0]),
         Err(IeFault::Length {
-            ie_type: 3,
+            key: 3,
             length: 2,
             available: 1
         })
@@ -607,8 +607,18 @@ fn an_error_and_a_finding_have_a_text() {
         "invalid Limits: Uplink contradicts the flags or the other fields (Clause 2.2)"
     );
     assert_eq!(
-        IeFault::HeaderCut { octets: 1 }.to_string(),
+        IeFault::<u16>::HeaderCut { octets: 1 }.to_string(),
         "invalid IE header: expected a whole header, found 1 octet"
+    );
+    let (key, length, available) = ((87, 3), 9, 1);
+    assert_eq!(
+        IeFault::Length {
+            key,
+            length,
+            available
+        }
+        .to_string(),
+        "invalid length of IE type 87, instance 3: expected at most 1, found 9"
     );
 }
 
@@ -722,7 +732,7 @@ mod instances {
         const HEADER: usize = 3;
         const ROOT: &'static str = "/wide";
 
-        fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<((u16, u8), &'a [u8]), IeFault> {
+        fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<((u16, u8), &'a [u8]), IeFault<(u16, u8)>> {
             let [ie_type, instance, length, rest @ ..] = *octets else {
                 return Err(IeFault::HeaderCut {
                     octets: octets.len(),

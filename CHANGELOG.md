@@ -113,6 +113,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   every identity.
 - **Breaking:** the key of a `tables::Row` is `key`, not `ie_type`. Write `row.key`, or
   `row.key.ie_type()` for the number.
+- **Breaking:** `tables::IeFault` has the key of the IE too, as `IeFault<Key>`: the error of
+  a protocol with instances names the instance. `IeFault` alone is `IeFault<u16>`.
 - The macros that write trees do not compile if a field or a row has the name `Octets`:
   its tree could not be told from an IE kept as octets.
 - The macros do not compile if two fields, rows or named values have the same name.

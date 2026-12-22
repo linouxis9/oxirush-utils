@@ -55,7 +55,7 @@ macro_rules! protocol {
 
                 fn next_ie<'a>(
                     octets: &mut &'a [u8],
-                ) -> Result<((u16, u8), &'a [u8]), IeFault> {
+                ) -> Result<((u16, u8), &'a [u8]), IeFault<(u16, u8)>> {
                     let [ie_type, octet, length, rest @ ..] = *octets else {
                         return Err(IeFault::HeaderCut {
                             octets: octets.len(),

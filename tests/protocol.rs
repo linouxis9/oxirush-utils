@@ -64,7 +64,7 @@ impl Protocol for Small {
         let (ie_type, length) = (u16::from(*ie_type), u16::from(*length));
         let Some((content, rest)) = rest.split_at_checked(length.into()) else {
             return Err(IeFault::Length {
-                ie_type,
+                key: ie_type,
                 length,
                 available: rest.len(),
             });

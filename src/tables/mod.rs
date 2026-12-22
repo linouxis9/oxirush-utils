@@ -85,7 +85,7 @@
 //!         };
 //!         let (ie_type, length) = (u16::from(*ie_type), u16::from(*length));
 //!         let Some((content, rest)) = rest.split_at_checked(length.into()) else {
-//!             return Err(IeFault::Length { ie_type, length, available: rest.len() });
+//!             return Err(IeFault::Length { key: ie_type, length, available: rest.len() });
 //!         };
 //!         *octets = rest;
 //!         Ok((ie_type, content))
@@ -339,7 +339,8 @@ pub trait Protocol: Debug + Sized + 'static {
     /// # Errors
     ///
     /// `octets` do not contain the whole IE.
-    fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(Self::Key, &'a [u8]), IeFault>;
+    #[allow(clippy::type_complexity)]
+    fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(Self::Key, &'a [u8]), IeFault<Self::Key>>;
 
     /// Fills in the header of an IE.
     ///
@@ -437,8 +438,11 @@ impl Key for (u16, u8) {
 }
 
 /// Returns the IEs in `octets`. Stops after the first error.
+#[allow(clippy::type_complexity)]
 #[inline]
-pub fn ies<P: Protocol>(octets: &[u8]) -> impl Iterator<Item = Result<(P::Key, &[u8]), IeFault>> {
+pub fn ies<P: Protocol>(
+    octets: &[u8],
+) -> impl Iterator<Item = Result<(P::Key, &[u8]), IeFault<P::Key>>> {
     let mut rest = octets;
     core::iter::from_fn(move || {
         if rest.is_empty() {
@@ -472,10 +476,11 @@ pub fn write_ie<P: Protocol>(
     P::write_header(key, &mut out[start..])
 }
 
-/// The error of octets that are not a list of IEs.
+/// The error of octets that are not a list of IEs. `K` is the [`Key`](Protocol::Key) of the
+/// protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum IeFault {
+pub enum IeFault<K = u16> {
     /// Too few octets are left for the header of an IE.
     HeaderCut {
         /// The number of octets left.
@@ -483,8 +488,8 @@ pub enum IeFault {
     },
     /// An IE is longer than the octets left.
     Length {
-        /// The type of the IE.
-        ie_type: u16,
+        /// The key of the IE.
+        key: K,
         /// The length in its header.
         length: u16,
         /// The number of octets after its header.
@@ -492,7 +497,7 @@ pub enum IeFault {
     },
 }
 
-impl core::fmt::Display for IeFault {
+impl<K: Key> core::fmt::Display for IeFault<K> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::HeaderCut { octets } => {
@@ -503,18 +508,21 @@ impl core::fmt::Display for IeFault {
                 )
             }
             Self::Length {
-                ie_type,
+                key,
                 length,
                 available,
-            } => write!(
-                f,
-                "invalid length of IE type {ie_type}: expected at most {available}, found {length}"
-            ),
+            } => {
+                write!(f, "invalid length of IE type {}", key.ie_type())?;
+                if let Some(instance) = key.instance() {
+                    write!(f, ", instance {instance}")?;
+                }
+                write!(f, ": expected at most {available}, found {length}")
+            }
         }
     }
 }
 
-impl core::error::Error for IeFault {}
+impl<K: Key> core::error::Error for IeFault<K> {}
 
 /// An IE kept as octets, because its scope does not know it or cannot decode
 /// it.
@@ -1417,7 +1425,7 @@ pub fn decode_boxed<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
 /// Decodes a scope. `M` chooses whether it borrows the octets.
 pub fn decode_scope<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
     octets: &'i [u8],
-) -> Result<S, IeFault> {
+) -> Result<S, IeFault<<S::P as Protocol>::Key>> {
     let mut scope = S::default();
     decode_scope_sized::<M, S>(&mut scope, octets, false)?;
     Ok(scope)
@@ -1431,7 +1439,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     scope: &mut S,
     octets: &'i [u8],
     presize: bool,
-) -> Result<(), IeFault> {
+) -> Result<(), IeFault<<S::P as Protocol>::Key>> {
     if presizes::<S>(presize) {
         scope.presize(octets);
     }

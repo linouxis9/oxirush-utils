@@ -506,7 +506,7 @@ fn mandatory_missing<'a, S: Scope<'a>>(
 fn unframed_within<P: Checking>(row: &Row<P>, ie: &P::Raw<'_>) -> Option<P::Key> {
     row.content?;
     ies::<P>(ie.content()).find_map(|ie| match ie.err()? {
-        IeFault::Length { ie_type, .. } => Some(P::Key::of_type(ie_type)),
+        IeFault::Length { key, .. } => Some(key),
         IeFault::HeaderCut { .. } => Some(row.key),
     })
 }

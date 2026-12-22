@@ -1255,7 +1255,7 @@ macro_rules! messages {
                 self.table().map(|table| table.name)
             }
 
-            pub(crate) fn decode<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> core::result::Result<Self, $crate::tables::IeFault> {
+            pub(crate) fn decode<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> core::result::Result<Self, $crate::tables::IeFault<<$proto as $crate::tables::Protocol>::Key>> {
                 Ok(match message_type {
                     $( $code => {
                         // Decode in place, because the struct is large.
