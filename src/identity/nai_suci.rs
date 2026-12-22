@@ -23,6 +23,8 @@
 #[cfg(feature = "alloc")]
 use super::numbers::decimal;
 #[cfg(feature = "alloc")]
+use super::suci::{concealing_key, null_key};
+#[cfg(feature = "alloc")]
 use super::text::{is_plain, pad, write_hex};
 use super::{Error, Fault};
 #[cfg(feature = "alloc")]
@@ -322,7 +324,7 @@ fn ephemeral_key_octets(scheme: ProtectionScheme) -> Option<usize> {
 /// A SUPI that is not an IMSI always uses this format. The realm is never
 /// concealed.
 ///
-/// `Display` writes the NAI and [`parse`](Self::parse) reads it.
+/// `Display` writes the NAI and [`parse`](str::parse) reads it.
 ///
 /// ```
 /// use oxirush_utils::identity::{NaiSuci, ProtectionScheme, SupiType};
@@ -421,30 +423,9 @@ impl NaiSuci {
         output: Vec<u8>,
         realm: &str,
     ) -> Result<Self, Error> {
-        // 0 is for the null scheme only, and 255 is reserved.
-        let key = "home-network-public-key-identifier";
-        match (scheme.is_null(), key_id) {
-            (true, 0) | (false, 1..=254) => {}
-            (true, given) => {
-                let expected = "0 for the null scheme";
-                return Err(Error::new(
-                    key,
-                    Fault::Value {
-                        given: given.into(),
-                        expected,
-                    },
-                ));
-            }
-            (false, given) => {
-                let expected = "1 to 254 for a scheme that conceals";
-                return Err(Error::new(
-                    key,
-                    Fault::Value {
-                        given: given.into(),
-                        expected,
-                    },
-                ));
-            }
+        match scheme.is_null() {
+            true => null_key(key_id)?,
+            false => concealing_key(key_id)?,
         }
         // TS 23.003 clauses 28.15.5 and 28.16.5
         if matches!(supi_type, SupiType::Gci | SupiType::Gli) {
@@ -575,7 +556,7 @@ impl NaiSuci {
     /// # Errors
     ///
     /// - The first octet is not that of a SUCI in NAI format.
-    /// - The rest is not UTF-8, or [`parse`](Self::parse) rejects it.
+    /// - The rest is not UTF-8, or [`parse`](str::parse) rejects it.
     /// - The type of SUPI differs between the first octet and the text.
     pub fn from_nas_octets(octets: &[u8]) -> Result<Self, Error> {
         let (suci, faults) = Self::from_nas_octets_tolerant(octets)?;
@@ -653,7 +634,7 @@ fn missing(field: &'static str) -> Error {
 
 #[cfg(feature = "alloc")]
 // Rejects a leading zero, so that each number has one text form.
-fn number(field: &'static str, text: &str) -> Result<u8, Error> {
+pub(super) fn number(field: &'static str, text: &str) -> Result<u8, Error> {
     let digits = text.strip_prefix(field).ok_or(missing(field))?;
     let decimal = (1..=3).contains(&digits.len())
         && digits.bytes().all(|d| d.is_ascii_digit())
@@ -665,7 +646,7 @@ fn number(field: &'static str, text: &str) -> Result<u8, Error> {
 }
 
 #[cfg(feature = "alloc")]
-fn octets(
+pub(super) fn octets(
     field: &'static str,
     text: Option<&str>,
     fewest: usize,

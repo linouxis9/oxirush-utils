@@ -18,7 +18,9 @@
 //! The SUCI, its routing indicator and its protection scheme.
 
 #[cfg(feature = "alloc")]
-use super::nai_suci::{MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain};
+use super::nai_suci::{
+    MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain, number, octets,
+};
 use super::numbers::decimal;
 #[cfg(feature = "alloc")]
 use super::numbers::decimal_count;
@@ -560,7 +562,7 @@ impl<'a> Read<'a> {
 }
 
 #[cfg(feature = "alloc")]
-fn null_key(key_id: u8) -> Result<(), Error> {
+pub(super) fn null_key(key_id: u8) -> Result<(), Error> {
     if key_id != 0 {
         let expected = "0 for the null scheme";
         let given = key_id.into();
@@ -571,7 +573,8 @@ fn null_key(key_id: u8) -> Result<(), Error> {
 }
 
 #[cfg(feature = "alloc")]
-fn concealing_key(key_id: u8) -> Result<(), Error> {
+// 0 is for the null scheme, and 255 is reserved.
+pub(super) fn concealing_key(key_id: u8) -> Result<(), Error> {
     if matches!(key_id, 0 | 255) {
         let expected = "1 to 254 for a scheme that conceals";
         let given = key_id.into();
@@ -656,38 +659,14 @@ impl FromStr for ImsiSuci {
             _ => return Err(form),
         };
         let scheme = ProtectionScheme::new(scheme as u8)?;
-        // Rejects a leading zero, so that each number has one text form.
-        let key_id = part()?;
-        let decimal = key_id.bytes().all(|digit| digit.is_ascii_digit())
-            && (key_id == "0" || !key_id.starts_with('0'));
-        let key_id = match decimal {
-            true => key_id.parse::<u8>().map_err(|_| form)?,
-            false => return Err(form),
-        };
+        let key_id = number("", part()?).map_err(|_| form)?;
         let output = part()?;
         if scheme.is_null() {
-            if key_id != 0 {
-                let expected = "0 for the null scheme";
-                let given = key_id.into();
-                let fault = Fault::Value { given, expected };
-                return Err(Error::new("home-network-public-key-identifier", fault));
-            }
+            null_key(key_id)?;
             return Self::null(plmn, routing_indicator, output);
         }
-        let hexadecimal =
-            output.len() % 2 == 0 && output.bytes().all(|digit| digit.is_ascii_hexdigit());
-        if !hexadecimal {
-            return Err(form);
-        }
-        let octets = (0..output.len()).step_by(2);
-        let octets = octets.map(|at| u8::from_str_radix(&output[at..at + 2], 16).map_err(|_| form));
-        Self::concealed(
-            plmn,
-            routing_indicator,
-            scheme,
-            key_id,
-            octets.collect::<Result<_, _>>()?,
-        )
+        let output = octets("", Some(output), 0, usize::MAX).map_err(|_| form)?;
+        Self::concealed(plmn, routing_indicator, scheme, key_id, output)
     }
 }
 
