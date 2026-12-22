@@ -110,6 +110,8 @@
 /// | `present` | The number of octets that the value has |
 /// | `extra` | The octets after the last field |
 ///
+/// The documentation of a field can have more sentences: write `///` lines before it.
+///
 /// Create it with `Actions { forward: true, ..Default::default() }`. If the
 /// value has a single field that is not a flag, `new(value)` and `From` create it too.
 #[macro_export]
@@ -159,7 +161,7 @@ macro_rules! bits {
         protocol: $proto:ty, tree: $tree:tt;
         $(#[$meta:meta])*
         pub struct $ty:ident $clause:literal octets $n:literal $(min $min:literal)? {
-            $( $field:ident $name:literal : $octet:literal $low:literal $width:tt $(+ $octet2:literal $low2:literal $width2:tt)? $(as $kind:ident)? $(if $flag:ident)? ),* $(,)?
+            $( $(#[$field_meta:meta])* $field:ident $name:literal : $octet:literal $low:literal $width:tt $(+ $octet2:literal $low2:literal $width2:tt)? $(as $kind:ident)? $(if $flag:ident)? ),* $(,)?
         }
         $( check($this:ident, $path:ident, $found:ident) $rules:block )?
     ) => {
@@ -168,6 +170,7 @@ macro_rules! bits {
         pub struct $ty {
             $(
                 #[doc = concat!("The ", $name, " field.")]
+                $(#[$field_meta])*
                 pub $field: $crate::__bits!(@type $width [$($kind)? $(+ $octet2 $low2 $width2)?]),
             )*
             /// The spare bits of each octet. A sender sets them to 0.
@@ -679,6 +682,9 @@ macro_rules! reads_itself {
 /// Octets after the last field are kept in the member `extra`, and spare flags
 /// in `spare`.
 ///
+/// The documentation of a flag or a field can have more sentences: write `///` lines
+/// before it.
+///
 /// All members are public. Create a value with `Address { teid: 3,
 /// ..Default::default() }`. Set a flag and its field together: encoding fails if
 /// they disagree.
@@ -698,10 +704,10 @@ macro_rules! layout {
     (protocol: $proto:ty, tree: $tree:tt; $(
         $(#[$meta:meta])*
         pub struct $ty:ident $(<$lt:lifetime>)? $clause:literal $(part $part:literal)? $(read $read:ident : $read_ty:ty)? {
-            $( fields { $( $head:ident $head_name:literal : $hkind:ty ),* $(,)? } )?
+            $( fields { $( $(#[$head_meta:meta])* $head:ident $head_name:literal : $hkind:ty ),* $(,)? } )?
             $(
-                flags($fk:ty) { $( $flag:ident $flag_name:literal : $bit:literal $(/ $width:literal $(as $fkind:ident)?)? ),* $(,)? }
-                $( $field:ident $field_name:literal : $kind:ident $(<$klt:lifetime>)? $(<$param:ident $(<$plt:lifetime>>)? $(>)?)? $([$length:expr])? $(if $cond:expr)? ),* $(,)?
+                flags($fk:ty) { $( $(#[$flag_meta:meta])* $flag:ident $flag_name:literal : $bit:literal $(/ $width:literal $(as $fkind:ident)?)? ),* $(,)? }
+                $( $(#[$field_meta:meta])* $field:ident $field_name:literal : $kind:ident $(<$klt:lifetime>)? $(<$param:ident $(<$plt:lifetime>>)? $(>)?)? $([$length:expr])? $(if $cond:expr)? ),* $(,)?
             )?
         }
         $( check($this:ident, $path:ident, $found:ident) $rules:block )?
@@ -712,17 +718,20 @@ macro_rules! layout {
         pub struct $ty $(<$lt>)? {
             $($(
                 #[doc = concat!("The ", $head_name, " field.")]
+                $(#[$head_meta])*
                 pub $head: $hkind,
             )*)?
             $(
                 $(
                     #[doc = concat!("The ", $flag_name, " flag or field, at bit ", stringify!($bit), ".")]
+                    $(#[$flag_meta])*
                     pub $flag: $crate::__layout!(@bits type [$($width $(as $fkind)?)?]),
                 )*
                 /// The spare bits of the flags. A sender sets them to 0.
                 pub spare: $fk,
                 $(
                     #[doc = concat!("The ", $field_name, " field.")]
+                    $(#[$field_meta])*
                     pub $field: $crate::__layout!(@type [$($cond)?] $kind $(<$klt>)? $(<$param $(<$plt>)?>)?),
                 )*
             )?

@@ -167,7 +167,10 @@ layout! {
     protocol: Small, tree: true;
     /// A name.
     pub struct Name<'a> "Clause 7.1" {
-        fields { name "Name": TextLv8<'a> }
+        fields {
+            /// It has 255 octets at most.
+            name "Name": TextLv8<'a>
+        }
     }
 
     /// A name and its password.
@@ -187,7 +190,12 @@ layout! {
 
     /// A named value beside a flag.
     pub struct Route "Clause 7.10" {
-        flags(u8) { sent "Sent": 1 / 2 as Sent, has_port "HAS": 3 }
+        flags(u8) {
+            sent "Sent": 1 / 2 as Sent,
+            /// Whether there is a port.
+            has_port "HAS": 3
+        }
+        /// The port of the peer.
         port "Port": u16 if has_port,
     }
 

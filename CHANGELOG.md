@@ -38,6 +38,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `SecretTextLv8::text()`.
 - `fields::PlmnId::new("208", "93")?`, and `"208-93".parse::<PlmnId>()?`.
 - `tables::remove`: removes an IE from the tree of a message, by its path.
+- `bits!` and `layout!` accept `///` lines before a field, for its documentation.
 - `tree::Reading::within` also takes a name that is a `String`.
 - `u8`, `u16`, `u32` and `u64` implement `Tree`:
   `reading.member(&members, "sst", u8::from_tree)?`.
