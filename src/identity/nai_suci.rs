@@ -550,68 +550,6 @@ impl NaiSuci {
         Some((public_key, ciphertext, tag))
     }
 
-    /// Parses a SUCI in NAI format.
-    ///
-    /// The username depends on the scheme:
-    ///
-    /// | Scheme | Username |
-    /// |--------|----------|
-    /// | Null | `type1.rid678.schid0.userid<identity>` |
-    /// | ECIES | `type1.rid678.schid1.hnkey<id>.ecckey<hex>.cip<hex>.mac<hex>` |
-    /// | Of the operator | `type1.rid678.schid12.hnkey<id>.out<hex>` |
-    ///
-    /// # Errors
-    ///
-    /// - `text` is too long or has no `@`.
-    /// - The realm is invalid.
-    /// - A field is missing or malformed.
-    /// - The parts are not valid together, as in [`null`](Self::null) and
-    ///   [`concealed`](Self::concealed).
-    pub fn parse(text: &str) -> Result<Self, Error> {
-        if text.len() > LONGEST_NAI {
-            return Err(Error::length("nai", "octets", text.len(), 1, LONGEST_NAI));
-        }
-        let (username, realm) = text
-            .rsplit_once('@')
-            .ok_or(Error::new("nai", Fault::Form { expected: A_NAI }))?;
-        check_realm(realm)?;
-        // The last field may contain dots.
-        let mut fields = username.splitn(4, '.');
-        let mut field = |name: &'static str| fields.next().ok_or(missing(name));
-        let supi_type = SupiType::from_type_number(number("type", field("type")?)?)?;
-        let routing_indicator = field("rid")?.strip_prefix("rid").ok_or(missing("rid"))?;
-        let routing_indicator = RoutingIndicator::new(routing_indicator)?;
-        let scheme = ProtectionScheme::new(number("schid", field("schid")?)?)?;
-        if scheme.is_null() {
-            let rest = field("userid")?;
-            let clear = rest.strip_prefix("userid").ok_or(missing("userid"))?;
-            return Self::null(supi_type, routing_indicator, clear, realm);
-        }
-        let rest = field("hnkey")?;
-        let (key_id, output) = match ephemeral_key_octets(scheme) {
-            Some(key) => {
-                let mut parts = rest.split('.');
-                let key_id = number("hnkey", parts.next().unwrap_or_default())?;
-                let mut output = octets("ecckey", parts.next(), key, key)?;
-                output.extend(octets("cip", parts.next(), 1, LONGEST_USERNAME)?);
-                output.extend(octets("mac", parts.next(), MAC_TAG, MAC_TAG)?);
-                if parts.next().is_some() {
-                    let expected = "no field after mac";
-                    return Err(Error::new("mac", Fault::Form { expected }));
-                }
-                (key_id, output)
-            }
-            None => {
-                let (key_id, output) = rest.split_once('.').unwrap_or((rest, ""));
-                let key_id = number("hnkey", key_id)?;
-                let output = octets("out", Some(output), 1, LONGEST_OPERATOR_OUTPUT)?;
-                (key_id, output)
-            }
-        };
-        let (kind, routing) = (supi_type, routing_indicator);
-        Self::concealed(kind, routing, scheme, key_id, output, realm)
-    }
-
     /// Encodes the SUCI as a 5GS mobile identity (TS 24.501 clause 9.11.3.4).
     ///
     /// # Errors
@@ -687,7 +625,7 @@ impl NaiSuci {
         let expected = "UTF-8 text";
         let text =
             core::str::from_utf8(text).map_err(|_| Error::new("nai", Fault::Form { expected }))?;
-        let suci = Self::parse(text)?;
+        let suci = Self::from_str(text)?;
         if suci.supi_type.nas_format() != format {
             let expected = "the SUPI type of the first octet";
             let given = suci.supi_type.type_number().into();
@@ -759,7 +697,7 @@ fn octets(
 
 #[cfg(feature = "alloc")]
 impl fmt::Display for NaiSuci {
-    /// Writes the SUCI as [`parse`](NaiSuci::parse) reads it.
+    /// Writes the SUCI as [`from_str`](Self::from_str) reads it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if !is_plain(f) {
             return pad(f, self);
@@ -799,8 +737,65 @@ impl fmt::Debug for NaiSuci {
 impl FromStr for NaiSuci {
     type Err = Error;
 
-    /// Same as [`NaiSuci::parse`].
+    /// Parses a SUCI in NAI format.
+    ///
+    /// The username depends on the scheme:
+    ///
+    /// | Scheme | Username |
+    /// |--------|----------|
+    /// | Null | `type1.rid678.schid0.userid<identity>` |
+    /// | ECIES | `type1.rid678.schid1.hnkey<id>.ecckey<hex>.cip<hex>.mac<hex>` |
+    /// | Of the operator | `type1.rid678.schid12.hnkey<id>.out<hex>` |
+    ///
+    /// # Errors
+    ///
+    /// - `text` is too long or has no `@`.
+    /// - The realm is invalid.
+    /// - A field is missing or malformed.
+    /// - The parts are not valid together, as in [`null`](Self::null) and
+    ///   [`concealed`](Self::concealed).
     fn from_str(text: &str) -> Result<Self, Error> {
-        Self::parse(text)
+        if text.len() > LONGEST_NAI {
+            return Err(Error::length("nai", "octets", text.len(), 1, LONGEST_NAI));
+        }
+        let (username, realm) = text
+            .rsplit_once('@')
+            .ok_or(Error::new("nai", Fault::Form { expected: A_NAI }))?;
+        check_realm(realm)?;
+        // The last field may contain dots.
+        let mut fields = username.splitn(4, '.');
+        let mut field = |name: &'static str| fields.next().ok_or(missing(name));
+        let supi_type = SupiType::from_type_number(number("type", field("type")?)?)?;
+        let routing_indicator = field("rid")?.strip_prefix("rid").ok_or(missing("rid"))?;
+        let routing_indicator = RoutingIndicator::new(routing_indicator)?;
+        let scheme = ProtectionScheme::new(number("schid", field("schid")?)?)?;
+        if scheme.is_null() {
+            let rest = field("userid")?;
+            let clear = rest.strip_prefix("userid").ok_or(missing("userid"))?;
+            return Self::null(supi_type, routing_indicator, clear, realm);
+        }
+        let rest = field("hnkey")?;
+        let (key_id, output) = match ephemeral_key_octets(scheme) {
+            Some(key) => {
+                let mut parts = rest.split('.');
+                let key_id = number("hnkey", parts.next().unwrap_or_default())?;
+                let mut output = octets("ecckey", parts.next(), key, key)?;
+                output.extend(octets("cip", parts.next(), 1, LONGEST_USERNAME)?);
+                output.extend(octets("mac", parts.next(), MAC_TAG, MAC_TAG)?);
+                if parts.next().is_some() {
+                    let expected = "no field after mac";
+                    return Err(Error::new("mac", Fault::Form { expected }));
+                }
+                (key_id, output)
+            }
+            None => {
+                let (key_id, output) = rest.split_once('.').unwrap_or((rest, ""));
+                let key_id = number("hnkey", key_id)?;
+                let output = octets("out", Some(output), 1, LONGEST_OPERATOR_OUTPUT)?;
+                (key_id, output)
+            }
+        };
+        let (kind, routing) = (supi_type, routing_indicator);
+        Self::concealed(kind, routing, scheme, key_id, output, realm)
     }
 }

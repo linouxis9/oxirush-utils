@@ -146,7 +146,7 @@ const LONGEST_NAI: usize = 253 + 1 + 253;
 /// ```
 /// use oxirush_utils::identity::{Supi, SupiType};
 ///
-/// let supi = Supi::parse("imsi-208930000000001")?;
+/// let supi: Supi = "imsi-208930000000001".parse()?;
 /// assert_eq!((supi.supi_type(), supi.identity()), (SupiType::Imsi, "208930000000001"));
 /// assert_eq!(supi.as_imsi().unwrap().plmn(2)?.to_string(), "208-93");
 ///
@@ -223,31 +223,6 @@ impl Supi {
         }
     }
 
-    /// Parses a SUPI in its text form.
-    ///
-    /// # Errors
-    ///
-    /// `text` does not start with `imsi-`, `nai-`, `gli-` or `gci-`, or the
-    /// rest is not valid for that type.
-    pub fn parse(text: &str) -> Result<Self, Error> {
-        let kinds = [
-            SupiType::Imsi,
-            SupiType::NetworkSpecific,
-            SupiType::Gli,
-            SupiType::Gci,
-        ];
-        for kind in kinds {
-            if let Some(identity) = text.strip_prefix(kind.prefix()) {
-                return match kind {
-                    SupiType::Imsi => Self::imsi(identity),
-                    kind => Self::nai(kind, identity),
-                };
-            }
-        }
-        let expected = "imsi-, nai-, gci- or gli- and the identity, such as imsi-208930000000001";
-        Err(Error::new("supi", Fault::Form { expected }))
-    }
-
     /// Returns the type of the SUPI.
     pub fn supi_type(&self) -> SupiType {
         self.kind
@@ -294,8 +269,28 @@ impl fmt::Debug for Supi {
 impl FromStr for Supi {
     type Err = Error;
 
-    /// Same as [`Supi::parse`].
+    /// Parses a SUPI in its text form.
+    ///
+    /// # Errors
+    ///
+    /// `text` does not start with `imsi-`, `nai-`, `gli-` or `gci-`, or the
+    /// rest is not valid for that type.
     fn from_str(text: &str) -> Result<Self, Error> {
-        Self::parse(text)
+        let kinds = [
+            SupiType::Imsi,
+            SupiType::NetworkSpecific,
+            SupiType::Gli,
+            SupiType::Gci,
+        ];
+        for kind in kinds {
+            if let Some(identity) = text.strip_prefix(kind.prefix()) {
+                return match kind {
+                    SupiType::Imsi => Self::imsi(identity),
+                    kind => Self::nai(kind, identity),
+                };
+            }
+        }
+        let expected = "imsi-, nai-, gci- or gli- and the identity, such as imsi-208930000000001";
+        Err(Error::new("supi", Fault::Form { expected }))
     }
 }

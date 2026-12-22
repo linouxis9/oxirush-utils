@@ -179,7 +179,7 @@ fn each_kind_of_field_hides_a_secret() {
     kind::<fields::Each<fields::Lv8>>("Each");
     kind::<fields::Entries16<fields::Lv8>>("Entries16");
     hidden("name_from_tree", |value, reading| {
-        fields::name_from_tree(value, reading, &["octets"])
+        fields::name_from_tree(value, reading, "octets")
     });
 }
 

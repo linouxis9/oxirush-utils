@@ -888,7 +888,7 @@ pub fn select<'v, P: AsPath + ?Sized>(tree: &'v Value, path: &P) -> Result<Vec<&
 /// Objects and lists are not listed themselves, unless they are empty or a list
 /// holds only plain values. `null` is skipped. A value deeper than 64 levels is
 /// listed as a whole.
-pub fn paths_in<F: Family>(family: &F, tree: &Value) -> Vec<(String, Value)> {
+pub fn paths_in<'v, F: Family>(family: &F, tree: &'v Value) -> Vec<(String, &'v Value)> {
     let root = family.root();
     let (mut path, depth) = match root.name.is_empty() || !root.stands_for.is_empty() {
         true => (String::new(), 0),
@@ -912,12 +912,12 @@ pub fn paths_in<F: Family>(family: &F, tree: &Value) -> Vec<(String, Value)> {
 /// let tree = tree!({"cause": 3, "slices": [{"sst": 1}], "tac": [0, 0, 1], "t3512": null});
 /// let paths = tree::paths(&tree);
 /// assert_eq!(paths, [
-///     ("/cause".to_string(), tree!(3)),
-///     ("/slices/0/sst".to_string(), tree!(1)),
-///     ("/tac".to_string(), tree!([0, 0, 1])),
+///     ("/cause".to_string(), &tree!(3)),
+///     ("/slices/0/sst".to_string(), &tree!(1)),
+///     ("/tac".to_string(), &tree!([0, 0, 1])),
 /// ]);
 /// ```
-pub fn paths(tree: &Value) -> Vec<(String, Value)> {
+pub fn paths(tree: &Value) -> Vec<(String, &Value)> {
     paths_in(&Plain, tree)
 }
 
@@ -929,14 +929,14 @@ fn is_empty(value: &Value) -> bool {
     }
 }
 
-fn inside<F: Family>(
+fn inside<'v, F: Family>(
     family: &F,
     segment: &str,
-    child: &Value,
+    child: &'v Value,
     shape: &F::Shape,
     path: &mut String,
     depth: usize,
-    found: &mut Vec<(String, Value)>,
+    found: &mut Vec<(String, &'v Value)>,
 ) {
     let length = path.len();
     path.push('/');
@@ -945,16 +945,16 @@ fn inside<F: Family>(
     path.truncate(length);
 }
 
-fn list<F: Family>(
+fn list<'v, F: Family>(
     family: &F,
-    value: &Value,
+    value: &'v Value,
     shape: &F::Shape,
     path: &mut String,
     depth: usize,
-    found: &mut Vec<(String, Value)>,
+    found: &mut Vec<(String, &'v Value)>,
 ) {
     match value {
-        _ if depth >= MAX_SEGMENTS => found.push((path.clone(), value.clone())),
+        _ if depth >= MAX_SEGMENTS => found.push((path.clone(), value)),
         Value::Object(members) if !members.is_empty() => {
             for (name, member) in members.iter() {
                 let of_member = family.member(shape, name, Some(member));
@@ -974,7 +974,7 @@ fn list<F: Family>(
                         let before = found.len();
                         list(family, member, &of_member, &mut rooted, 1, found);
                         if found.len() == before {
-                            found.push((rooted, member.clone()));
+                            found.push((rooted, member));
                         }
                     }
                 }
@@ -1000,7 +1000,7 @@ fn list<F: Family>(
                 }
             }
         }
-        plain => found.push((path.clone(), plain.clone())),
+        plain => found.push((path.clone(), plain)),
     }
 }
 

@@ -17,7 +17,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `tree::Path`: a parsed path, for paths that you use often. Every path function
   accepts a `Path` or text.
 - `check_nas_octets_tolerant` of `Suci` and `ImsiSuci`: checks a SUCI without
-  creating it.
+  returning it.
 - `Tai5gs`, `TaiEps`, `STmsi5g` and `STmsiEps` can be parsed from their text.
 - `FieldError`, `Finding`, `TableFinding`, `Problem` and `tables::Deviation` can be
   printed: `missing mandatory IE type 1 at /demo/Name`.
@@ -100,6 +100,14 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `tree::Error::reason()` no longer starts with the name of the type.
   Use `type_name()`, or `to_string()` for the whole message.
 - **Breaking:** `tree::read` takes a `&'static str` as the name of the type.
+- **Breaking:** `tree::paths` and `paths_in` borrow the values from the tree. They
+  return a `Vec<(String, &Value)>`.
+- **Breaking:** `fields::name_tree`, `name_from_tree` and `text_tree` take the name of
+  the member, not a list with one name.
+- **Breaking:** `Supi::parse` and `NaiSuci::parse` are gone. Write `text.parse()`, as for
+  every identity.
+- The macros that write trees do not compile if a field or a row has the name `Octets`:
+  its tree could not be told from an IE kept as octets.
 - Error messages are shorter and have one form:
   `invalid mnc: expected 2 or 3 digits, found 1`.
 - `Debug` of a `tree::Error` shows the message: `Error("expected ... at /sst")`.
@@ -111,7 +119,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   not allocate.
 - `tree::set`, `remove` and `insert` take about 30 % fewer instructions, and
   `Map::insert` into a large object half as many.
-- Reading an object of up to 8 members with `Reading::members` does not allocate.
+- `Reading::members` does not allocate for a type with up to 8 members.
 
 ### Fixed
 
@@ -129,6 +137,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   received message keeps as octets, such as a second one. The next receiver could read
   that IE in place of the new value, or although the IE was removed.
 - `check()` took time in the square of the number of unknown IEs in a message.
+- `tables::set` created a value from one member if it was the first of a list. It now
+  returns an error, as for a value that is not in a list.
+- A scope with more than 65,535 IEs of one row, out of the order of the table, did not
+  encode to the same octets.
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.
 - An IE with a secret field is hidden when it is kept as octets, in errors and in
   `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.

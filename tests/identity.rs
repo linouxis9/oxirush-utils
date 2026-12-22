@@ -900,7 +900,7 @@ fn a_type_of_supi_has_two_numbers() {
 
 #[test]
 fn a_supi_is_written_with_its_type() {
-    let imsi = Supi::parse("imsi-208930000000001").unwrap();
+    let imsi = "imsi-208930000000001".parse::<Supi>().unwrap();
     assert_eq!(
         (imsi.supi_type(), imsi.identity()),
         (SupiType::Imsi, "208930000000001")
@@ -923,7 +923,7 @@ fn a_supi_is_written_with_its_type() {
     let (gci, gli) = (Supi::gci(nai).unwrap(), Supi::gli(nai).unwrap());
     assert_ne!(gci, gli);
     assert_eq!(gci.to_string(), format!("gci-{nai}"));
-    assert_eq!(Supi::parse(&format!("gli-{nai}")), Ok(gli));
+    assert_eq!(format!("gli-{nai}").parse::<Supi>(), Ok(gli));
     // A username may be empty, and a realm may not.
     assert!(Supi::network_specific("@example.com").is_ok());
     let error = |result: Result<Supi, Error>| result.unwrap_err().to_string();
@@ -951,10 +951,10 @@ fn a_supi_is_written_with_its_type() {
         "invalid imsi: expected 6 to 15 digits, found 5"
     );
     assert_eq!(
-        error(Supi::parse("208930000000001")),
+        error("208930000000001".parse::<Supi>()),
         "invalid supi: expected imsi-, nai-, gci- or gli- and the identity, such as imsi-208930000000001"
     );
-    assert!(Supi::parse("imsi-user@example.com").is_err());
+    assert!("imsi-user@example.com".parse::<Supi>().is_err());
 }
 
 /// TS 24.501 table 9.11.3.4.1: 1 to 4 digits in BCD, and 1111 for each that is not
@@ -2266,9 +2266,9 @@ fn the_faults_of_a_reading_show_and_compare_as_their_list() {
 /// SUPIs are ordered and hashed by their text.
 #[test]
 fn supis_are_ordered_and_hashed_by_their_text() {
-    let first = Supi::parse("imsi-208930000000001").unwrap();
-    let second = Supi::parse("imsi-208930000000002").unwrap();
-    let nai = Supi::parse("nai-user@example.com").unwrap();
+    let first = "imsi-208930000000001".parse::<Supi>().unwrap();
+    let second = "imsi-208930000000002".parse::<Supi>().unwrap();
+    let nai = "nai-user@example.com".parse::<Supi>().unwrap();
     let set: BTreeSet<_> = [nai.clone(), second.clone(), first.clone()]
         .into_iter()
         .collect();
@@ -2279,7 +2279,7 @@ fn supis_are_ordered_and_hashed_by_their_text() {
     assert!(first < second);
     let mut map = HashMap::new();
     map.insert(first.clone(), 1);
-    map.insert(Supi::parse("imsi-208930000000001").unwrap(), 2);
+    map.insert("imsi-208930000000001".parse::<Supi>().unwrap(), 2);
     map.insert(second.clone(), 3);
     assert_eq!((map.len(), map[&first], map[&second]), (2, 2, 3));
 }
@@ -2470,8 +2470,8 @@ fn the_parts_of_an_eps_guti_and_of_a_supi() {
         supi.hash(&mut hasher);
         hasher.finish()
     };
-    let first = Supi::parse("imsi-208930000000001").unwrap();
-    let second = Supi::parse("imsi-208930000000002").unwrap();
+    let first = "imsi-208930000000001".parse::<Supi>().unwrap();
+    let second = "imsi-208930000000002".parse::<Supi>().unwrap();
     assert_ne!(hash(&first), hash(&second));
 }
 
@@ -2683,7 +2683,7 @@ fn an_identity_is_aligned_in_a_table() {
         &guti,
         &guti.s_tmsi(),
         &Tai5gs::new(plmn, 1).unwrap(),
-        &Supi::parse("nai-user17@example.com").unwrap(),
+        &"nai-user17@example.com".parse::<Supi>().unwrap(),
         &null,
         &concealed.unwrap(),
         &Suci::from(null.clone()),

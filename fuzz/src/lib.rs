@@ -190,9 +190,8 @@ pub fn identity(octets: &[u8]) {
     if let Ok(imei) = Imei::with_check_digit(text) {
         assert!(imei.has_check_digit());
     }
-    if let Ok(supi) = Supi::parse(text) {
+    if let Ok(supi) = text.parse::<Supi>() {
         assert_eq!(supi.to_string(), text);
-        assert_eq!(text.parse(), Ok(supi.clone()));
         assert_eq!(supi.as_imsi().is_some(), text.starts_with("imsi-"));
     }
     if let Ok(suci) = text.parse::<ImsiSuci>() {
@@ -278,7 +277,7 @@ pub fn paths(octets: &[u8]) {
     for (listed, held) in tree::paths(&tree) {
         if plain && listed.len() <= 4096 {
             let selected = tree::select(&tree, &listed).unwrap();
-            assert!(selected.contains(&&held), "{listed}");
+            assert!(selected.contains(&held), "{listed}");
         }
     }
     for (listed, _) in tree::paths_in(&ById, &tree) {

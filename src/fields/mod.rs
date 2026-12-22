@@ -209,7 +209,7 @@ pub const fn mask_with(mask: u64, low: u32, width: u32, size: u32) -> u64 {
 
 /// Returns `width` bits of an octet, starting at bit `low`.
 ///
-/// Bit 1 is the lowest bit.
+/// Bit 1 is the lowest bit. `low` is at least 1, and `low + width` at most 9.
 #[inline]
 pub fn get_bits(storage: &impl Storage, octet: usize, low: u8, width: u8) -> u8 {
     let mask = ((1u16 << width) - 1) as u8;
@@ -218,7 +218,8 @@ pub fn get_bits(storage: &impl Storage, octet: usize, low: u8, width: u8) -> u8 
 
 /// Sets `width` bits of an octet, starting at bit `low`.
 ///
-/// Bit 1 is the lowest bit. Higher bits of `value` are ignored.
+/// Bit 1 is the lowest bit. `low` is at least 1, and `low + width` at most 9.
+/// Higher bits of `value` are ignored.
 #[inline]
 pub fn set_bits(storage: &mut impl Storage, octet: usize, low: u8, width: u8, value: u8) {
     let mask = (((1u16 << width) - 1) as u8) << (low - 1);
@@ -459,13 +460,13 @@ impl fmt::Display for Segment<'_> {
 /// Returns the tree of an APN, DNN or Network Instance.
 ///
 /// This is the name as text. If the octets are not a name, it is an object with
-/// the octets in hexadecimal. `field` has one entry: the name of that member.
+/// the member `member`, which has the octets in hexadecimal.
 #[cfg(feature = "tree")]
 #[inline]
-pub fn name_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::Value {
+pub fn name_tree(octets: &[u8], member: &'static str) -> crate::tree::Value {
     match fqdn_name(octets) {
         Some(name) => crate::tree::text(name),
-        None => crate::tree::alternative(field[0], crate::tree::octets(octets)),
+        None => crate::tree::alternative(member, crate::tree::octets(octets)),
     }
 }
 
@@ -477,25 +478,25 @@ pub fn name_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::
 pub fn name_from_tree(
     value: &crate::tree::Value,
     reading: &mut crate::tree::Reading,
-    field: &'static [&'static str],
+    member: &'static str,
 ) -> Result<alloc::vec::Vec<u8>, crate::tree::Refused> {
     if let Some(name) = value.as_str() {
         return fqdn_of(name)
             .ok_or_else(|| reading.mismatch("a domain name such as internet.example.com", value));
     }
-    octets_from_tree(value, reading, field[0])
+    octets_from_tree(value, reading, member)
 }
 
 /// Returns the tree of a UTF-8 string.
 ///
 /// This is the text. If the octets are not UTF-8, it is an object with the
-/// octets in hexadecimal. `field` has one entry: the name of that member.
+/// member `member`, which has the octets in hexadecimal.
 #[cfg(feature = "tree")]
 #[inline]
-pub fn text_tree(octets: &[u8], field: &'static [&'static str]) -> crate::tree::Value {
+pub fn text_tree(octets: &[u8], member: &'static str) -> crate::tree::Value {
     match core::str::from_utf8(octets) {
         Ok(text) => crate::tree::text(alloc::string::String::from(text)),
-        Err(_) => crate::tree::alternative(field[0], crate::tree::octets(octets)),
+        Err(_) => crate::tree::alternative(member, crate::tree::octets(octets)),
     }
 }
 

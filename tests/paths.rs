@@ -17,6 +17,12 @@ use oxirush_utils::tree::{
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+/// Copies the values that `tree::paths` borrows from the tree.
+fn owned(paths: Vec<(String, &Value)>) -> Vec<(String, Value)> {
+    let copy = |(path, value): (String, &Value)| (path, value.clone());
+    paths.into_iter().map(copy).collect()
+}
+
 // ── A family with the rules of a view of a NAS message ──────────────────────
 
 struct Nas;
@@ -160,7 +166,7 @@ fn a_path_names_an_ie_however_it_is_written_and_what_is_not_there_is_nothing() {
     assert_eq!(select("/nas/requested-nssai/value/1/sst"), Ok(vec![]));
     // The IE itself selects nothing either, and no path of it is listed.
     assert_eq!(select("/nas/5gmm-capability"), Ok(vec![]));
-    let listed = tree::paths_in(&Nas, &tree);
+    let listed = owned(tree::paths_in(&Nas, &tree));
     assert!(
         !listed
             .iter()
@@ -375,7 +381,7 @@ fn a_path_takes_a_name_by_its_letters_and_a_position_as_decimal_writes_it() {
 #[test]
 fn a_path_read_once_selects_and_edits_as_its_text() {
     let tree = registration_request();
-    let listed = tree::paths_in(&Nas, &tree);
+    let listed = owned(tree::paths_in(&Nas, &tree));
     let texts = (listed.iter().map(|(path, _)| path.as_str())).chain([
         "/nas/*",
         "/nas",
@@ -414,7 +420,7 @@ fn a_path_read_once_selects_and_edits_as_its_text() {
 #[test]
 fn every_path_that_is_listed_selects_its_value() {
     let tree = registration_request();
-    let paths = tree::paths_in(&Nas, &tree);
+    let paths = owned(tree::paths_in(&Nas, &tree));
     assert!(paths.len() > 12, "{paths:#?}");
     for (path, value) in &paths {
         assert!(path.starts_with("/nas/"), "{path}");
@@ -445,12 +451,12 @@ fn every_path_that_is_listed_selects_its_value() {
         tree!(["5g-ea0", "128-5g-ea1", "128-5g-ea2"])
     )));
     let pdu = initial_ue_message();
-    let paths = tree::paths_in(&Ap, &pdu);
+    let paths = owned(tree::paths_in(&Ap, &pdu));
     for (path, value) in &paths {
         assert_eq!(tree::select_in(&Ap, &pdu, path), Ok(vec![value]), "{path}");
     }
     let plain = tree!({"a": [{"b": 1}, [2, 3]], "c/d": {"~": true}, "e": {}, "f": []});
-    let paths = tree::paths(&plain);
+    let paths = owned(tree::paths(&plain));
     assert_eq!(
         paths,
         [
@@ -467,13 +473,13 @@ fn every_path_that_is_listed_selects_its_value() {
     // A member without a name is at "/", as a JSON pointer has it, and a tree that is one
     // value is at the empty path: what the `paths` fuzz target found unsaid.
     let unnamed = tree!({"": 1});
-    assert_eq!(tree::paths(&unnamed), [("/".to_string(), tree!(1))]);
+    assert_eq!(owned(tree::paths(&unnamed)), [("/".to_string(), tree!(1))]);
     assert_eq!(tree::select(&unnamed, "/"), Ok(vec![&tree!(1)]));
-    assert_eq!(tree::paths(&tree!(5)), [(String::new(), tree!(5))]);
+    assert_eq!(owned(tree::paths(&tree!(5))), [(String::new(), tree!(5))]);
     assert_eq!(tree::select(&tree!(5), ""), Ok(vec![&tree!(5)]));
-    assert!(tree::paths(&Value::Null).is_empty());
+    assert!(owned(tree::paths(&Value::Null)).is_empty());
     let with_nulls = tree!([null, {"a": null, "b": 1}]);
-    assert_eq!(tree::paths(&with_nulls), [("/1/b".to_string(), tree!(1))]);
+    assert_eq!(tree::paths(&with_nulls), [("/1/b".to_string(), &tree!(1))]);
     // A family with a root has no path without it.
     let error = tree::select_in(&Nas, &unnamed, "").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Path);
@@ -732,7 +738,7 @@ fn an_ie_is_selected_by_its_name_and_a_segment_is_taken_in_its_value() {
 #[test]
 fn the_ies_of_a_message_are_listed_by_their_names_under_the_root() {
     let pdu = initial_ue_message();
-    let paths: Vec<String> = tree::paths_in(&Ap, &pdu)
+    let paths: Vec<String> = owned(tree::paths_in(&Ap, &pdu))
         .into_iter()
         .map(|(path, _)| path)
         .collect();
@@ -763,7 +769,7 @@ fn the_ies_of_a_message_are_listed_by_their_names_under_the_root() {
     let mut twice = pdu.clone();
     let again = tree!({"id": 85, "criticality": "reject", "value": 8});
     tree::insert_in(&Ap, &mut twice, "/ngap/-", again).unwrap();
-    let paths = tree::paths_in(&Ap, &twice);
+    let paths = owned(tree::paths_in(&Ap, &twice));
     assert!(paths.contains(&("/ngap/0/value".to_string(), tree!(7))));
     assert!(paths.contains(&("/ngap/4/value".to_string(), tree!(8))));
     assert_eq!(
@@ -775,7 +781,7 @@ fn the_ies_of_a_message_are_listed_by_their_names_under_the_root() {
     // A message without an IE says so.
     let empty = tree!({"message": {"protocolIEs": []}});
     assert_eq!(
-        tree::paths_in(&Ap, &empty),
+        owned(tree::paths_in(&Ap, &empty)),
         [("/ngap".to_string(), tree!([]))]
     );
 }
@@ -1393,7 +1399,7 @@ fn null_is_a_value_where_the_type_of_the_place_is_null() {
     });
     // Listed and selected, by its name and by `*`.
     assert_eq!(
-        tree::paths_in(&Typed, &tree),
+        owned(tree::paths_in(&Typed, &tree)),
         [
             ("/areaScope/pLMNWide".to_string(), Value::Null),
             ("/reporting/noReporting".to_string(), Value::Null),
@@ -1414,7 +1420,7 @@ fn null_is_a_value_where_the_type_of_the_place_is_null() {
         Ok(2)
     );
     // The plain family knows no type, and reads every null as absent.
-    assert_eq!(tree::paths(&tree), []);
+    assert_eq!(owned(tree::paths(&tree)), []);
     assert_eq!(tree::select(&tree, "/areaScope/pLMNWide"), Ok(vec![]));
     // A null that is set where the type is NULL is the value; elsewhere it takes the
     // member out, as it did.
@@ -1477,7 +1483,7 @@ fn the_members_keep_the_order_in_which_they_are_written() {
         tree.to_string(),
         r#"{"startTimeStamp":1,"endTimeStamp":1,"message":1,"ies":1,"a":1}"#
     );
-    let listed: Vec<String> = tree::paths(&tree)
+    let listed: Vec<String> = owned(tree::paths(&tree))
         .into_iter()
         .map(|(path, _)| path)
         .collect();
@@ -1494,7 +1500,7 @@ fn the_members_keep_the_order_in_which_they_are_written() {
     let read: Value = serde_json::from_str(r#"{"z":1,"y":{"b":1,"a":2},"x":3}"#).unwrap();
     assert_eq!(read.to_string(), r#"{"z":1,"y":{"b":1,"a":2},"x":3}"#);
     assert_eq!(tree::select(&read, "/*").unwrap().len(), 3);
-    assert_eq!(tree::paths(&read)[1].0, "/y/b");
+    assert_eq!(owned(tree::paths(&read))[1].0, "/y/b");
 }
 
 /// The feature `tree` turned on `serde_json/preserve_order`, which changed every
@@ -1573,7 +1579,7 @@ fn the_operations_are_linear_in_the_size_of_the_tree() {
     let same: Vec<Value> = (0..MOST).map(|index| ie(10, index)).collect();
     let mut pdu = tree!({"message": {"protocolIEs": same}});
     let started = Instant::now();
-    let paths = tree::paths_in(&Ap, &pdu);
+    let paths = owned(tree::paths_in(&Ap, &pdu));
     assert_eq!(paths.len(), 3 * MOST);
     assert_eq!(
         paths[3 * MOST - 1],
@@ -1618,7 +1624,7 @@ fn the_operations_are_linear_in_the_size_of_the_tree() {
         .map(|index| (format!("m{index}").into(), tree!(index)))
         .collect();
     let wide = Value::Object(members);
-    assert_eq!(tree::paths(&wide).len(), 4096);
+    assert_eq!(owned(tree::paths(&wide)).len(), 4096);
     assert_eq!(tree::select(&wide, "/M4095"), Ok(vec![&tree!(4095)]));
     let elapsed = started.elapsed();
     // A count for each entry would be four thousand million steps: minutes.
@@ -1633,7 +1639,7 @@ fn a_tree_is_listed_as_deep_as_a_path_goes() {
     for _ in 0..200 {
         deep = tree!({"a": deep});
     }
-    let paths = tree::paths(&deep);
+    let paths = owned(tree::paths(&deep));
     assert_eq!(paths.len(), 1);
     let (path, value) = &paths[0];
     assert_eq!(path, &"/a".repeat(64));
@@ -1641,7 +1647,7 @@ fn a_tree_is_listed_as_deep_as_a_path_goes() {
     assert_eq!(tree::select(&deep, path), Ok(vec![value]));
     // With a root, the root is one of the 64.
     let view = tree!({"x": deep});
-    let paths = tree::paths_in(&Nas, &view);
+    let paths = owned(tree::paths_in(&Nas, &view));
     assert_eq!(paths[0].0, format!("/nas/x{}", "/a".repeat(62)));
     assert_eq!(
         tree::select_in(&Nas, &view, &paths[0].0),
@@ -1652,7 +1658,7 @@ fn a_tree_is_listed_as_deep_as_a_path_goes() {
     for _ in 0..100 {
         lists = tree!([[lists]]);
     }
-    let paths = tree::paths(&lists);
+    let paths = owned(tree::paths(&lists));
     assert_eq!(paths[0].0, "/0".repeat(64));
 }
 
@@ -1678,7 +1684,7 @@ fn a_member_listed_through_its_holder_lists_what_it_holds_there() {
         "g": {"value": 3},
         "h": {"value": [{"i": 4}]},
     });
-    let paths: Vec<(String, Value)> = tree::paths_in(&Through, &tree);
+    let paths: Vec<(String, Value)> = owned(tree::paths_in(&Through, &tree));
     let expected = [
         ("/a/b", tree!(1)),
         ("/a/c/d", tree!(2)),

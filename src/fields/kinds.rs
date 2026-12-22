@@ -742,9 +742,9 @@ macro_rules! __length_value {
         }
     };
     (@to_tree octets $octets:expr) => { $crate::tree::octets($octets) };
-    (@to_tree name($fields:expr, $takes:expr) $octets:expr) => { $crate::fields::name_tree($octets, $fields) };
+    (@to_tree name($fields:expr, $takes:expr) $octets:expr) => { $crate::fields::name_tree($octets, $fields[0]) };
     (@from_tree octets $value:ident, $reading:ident) => { $reading.octets($value) };
-    (@from_tree name($fields:expr, $takes:expr) $value:ident, $reading:ident) => { $crate::fields::name_from_tree($value, $reading, $fields) };
+    (@from_tree name($fields:expr, $takes:expr) $value:ident, $reading:ident) => { $crate::fields::name_from_tree($value, $reading, $fields[0]) };
     (@takes octets) => { &$crate::tree::Takes::Octets(None) };
     (@takes name($fields:expr, $takes:expr)) => { $takes };
 }
@@ -1368,7 +1368,7 @@ pub fn fqdn_broken(labels: &[u8]) -> Option<&'static str> {
     match labels {
         [] => Some("empty FQDN"),
         _ if !fqdn_valid(labels) => {
-            Some("invalid FQDN: a label has 1 to 63 octets, the name at most 255")
+            Some("invalid FQDN: a label has 1 to 63 octets, the labels at most 254 together")
         }
         _ => None,
     }
