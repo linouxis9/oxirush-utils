@@ -645,6 +645,26 @@ fn an_edit_that_fails_changes_nothing() {
     }
 }
 
+/// `remove` takes an IE, a member of its value, an entry of a list or the whole list.
+#[test]
+fn an_ie_is_removed_by_its_path() {
+    let mut message = tree!({"message": "Request", "ies": {
+        "Name": "a",
+        "Group": [{"Name": "b", "Proof": [{"Method": 1}, {"Method": 2}]}, {"Name": "c"}],
+    }});
+    let missing = tables::remove::<Small>(&mut message, "/small/Login").unwrap_err();
+    assert_eq!(missing.kind(), tree::ErrorKind::NothingSelected);
+    for path in ["/small/Group/0/Proof/0", "/small/Group/1", "/small/Name"] {
+        tables::remove::<Small>(&mut message, path).unwrap();
+    }
+    assert_eq!(
+        message["ies"],
+        tree!({"Group": [{"Name": "b", "Proof": [{"Method": 2}]}]})
+    );
+    tables::remove::<Small>(&mut message, "/small/Group").unwrap();
+    assert_eq!(message["ies"], tree!({}));
+}
+
 /// The octets of a request come back from its tree.
 fn through_the_tree(octets: &[u8]) -> Value {
     let request: Request = tables::decode_scope::<Borrowing, _>(octets).unwrap();

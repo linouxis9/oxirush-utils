@@ -265,7 +265,7 @@
 //! protocol written this way.
 //!
 //! Most users need only the macros, [`Protocol`], [`Checking`], [`TreeProtocol`],
-//! [`select`], [`set`] and [`located`].
+//! [`select`], [`set`], [`remove`] and [`located`].
 //!
 //! # Unexpected IEs
 //!
@@ -300,7 +300,7 @@ mod registry;
 
 #[cfg(feature = "tree")]
 pub use paths::{
-    Of, Paths, RowAt, TreeProtocol, TreeScope, field_tree, located, read_field, row_at,
+    Of, Paths, RowAt, TreeProtocol, TreeScope, field_tree, located, read_field, remove, row_at,
     scope_from_tree, scope_to_tree, select, set,
 };
 

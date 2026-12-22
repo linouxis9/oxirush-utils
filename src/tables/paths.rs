@@ -996,7 +996,7 @@ fn row_of_path<P: TreeProtocol>(
 /// length of a list appends to it.
 ///
 /// A new entry of a list can be set member by member. Any other absent value must
-/// be set as a whole.
+/// be set as a whole. Setting `null` removes the value, as [`remove`] does.
 ///
 /// `set` checks the path, not the value. The value is checked when the message
 /// is read from the tree.
@@ -1015,4 +1015,19 @@ pub fn set<P: TreeProtocol>(
     value: impl Into<Value>,
 ) -> Result<(), tree::Error> {
     tree::open_and_set(&Paths::<P>::new(), tree, &*path.as_path()?, value.into())
+}
+
+/// Removes the value at `path` from the tree of a message.
+///
+/// A path without the index of a list removes every IE of the list.
+///
+/// # Errors
+///
+/// Same as [`tree::select_in`], and `NothingSelected` if there is no value at
+/// `path`. The tree is then unchanged.
+pub fn remove<P: TreeProtocol>(
+    tree: &mut Value,
+    path: &(impl AsPath + ?Sized),
+) -> Result<(), tree::Error> {
+    tree::remove_in(&Paths::<P>::new(), tree, path)
 }
