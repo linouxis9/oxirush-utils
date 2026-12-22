@@ -536,7 +536,7 @@ macro_rules! __bits {
         $crate::__bits!(@mask $masks, $octet2, $low2, $width2 []);
     };
     (@mask $masks:ident, $octet:literal, $low:literal, $width:tt [$($kind:ident)?]) => {
-        $masks[$octet] = $crate::fields::mask_with($masks[$octet] as u64, $low, $crate::__bits!(@width $width [$($kind)?]), 8) as u8;
+        $masks[$octet] = $crate::fields::mask_with($masks[$octet] as u64, $low, $crate::__bits!(@room $width [$($kind)?]), 8) as u8;
     };
     (@read $width:tt [+ $octet2:literal $low2:literal $width2:tt] $at:ident($octet:literal), $low:literal) => {
         (u16::from($crate::__bits!(@read $width [] $at($octet), $low)) << $width2) | u16::from($crate::__bits!(@read $width2 [] $at($octet2), $low2))
@@ -549,8 +549,9 @@ macro_rules! __bits {
         $octets[$octet] |= $crate::__bits!(@write $width [$($kind)?] u8, $value, $low);
     };
     // The same rules for the flags of `layout!`, over an integer.
-    (@width $width:tt []) => { $width };
-    (@width $width:tt [$kind:ident]) => { $crate::fields::width_for::<$kind>($width) };
+    (@width $width:tt [$($kind:ident)?]) => { $width };
+    (@room $width:tt []) => { $width };
+    (@room $width:tt [$kind:ident]) => { $crate::fields::width_for::<$kind>($width) };
     (@read 1 [] $integer:expr, $low:expr) => { $integer >> ($low - 1) & 1 == 1 };
     (@read $width:tt [] $integer:expr, $low:expr) => { (u32::from($integer >> ($low - 1)) & ((1u32 << $width) - 1)) as u8 };
     (@read $width:tt [$kind:ident] $integer:expr, $low:expr) => { $kind::from_value($crate::__bits!(@read $width [] $integer, $low)) };
@@ -766,7 +767,7 @@ macro_rules! layout {
                 const FLAGS: $fk = {
                     #[allow(unused_mut)]
                     let mut mask = 0;
-                    $( mask = $crate::fields::mask_with(mask, $bit, $crate::__layout!(@bits width [$($width $(as $fkind)?)?]), <$fk>::BITS); )*
+                    $( mask = $crate::fields::mask_with(mask, $bit, $crate::__layout!(@bits room [$($width $(as $fkind)?)?]), <$fk>::BITS); )*
                     mask as $fk
                 };
             )?

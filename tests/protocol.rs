@@ -120,6 +120,7 @@ ies! {
     7 "Proof" variable "Clause 7.7" => Proof<'a>;
     8 "Ports" variable "Clause 7.8" => Ports;
     9 "Mode" variable "Clause 7.9" => Mode;
+    10 "Route" variable "Clause 7.10" => Route;
 }
 
 named_values! {
@@ -147,6 +148,12 @@ layout! {
     /// A value with spare bits above it.
     pub struct Mode "Clause 7.9" {
         fields { sent "Sent": Narrow<Sent> }
+    }
+
+    /// A named value beside a flag.
+    pub struct Route "Clause 7.10" {
+        flags(u8) { sent "Sent": 1 / 2 as Sent, has_port "HAS": 3 }
+        port "Port": u16 if has_port,
     }
 
     /// A secret between other fields.
@@ -198,6 +205,7 @@ table! {
         proof: "Proof" O Proof<'a>,
         ports: "Ports" O Ports,
         mode: "Mode" O Mode,
+        route: "Route" O Route,
     }
 }
 
@@ -529,7 +537,7 @@ fn through_the_tree(octets: &[u8]) -> Value {
 /// A value with one field has the tree of that field, but not if a reader of the message
 /// would take that tree for something else.
 #[test]
-fn a_value_with_one_field_comes_back_from_its_tree() {
+fn a_value_comes_back_from_its_tree() {
     for (octets, ies) in [
         (&[1, 3, 2, b'a', b'b'][..], tree!({"Name": "ab"})),
         // Not UTF-8
@@ -538,6 +546,10 @@ fn a_value_with_one_field_comes_back_from_its_tree() {
             tree!({"Name": {"Name": {"octets": "fffe"}}}),
         ),
         (&[8, 4, 0, 1, 0, 2], tree!({"Ports": {"Port": [1, 2]}})),
+        (
+            &[10, 3, 0b101, 0, 80],
+            tree!({"Route": {"Sent": "once", "HAS": true, "Port": 80}}),
+        ),
         (&[8, 0], tree!({"Ports": {"octets": ""}})),
         (&[9, 1, 1], tree!({"Mode": "once"})),
         (
