@@ -37,6 +37,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   or a `String`.
 - `SecretTextLv8::text()`.
 - `tree::Reading::within` also takes a name that is a `String`.
+- `u8`, `u16`, `u32` and `u64` implement `Tree`:
+  `reading.member(&members, "sst", u8::from_tree)?`.
 - `bits!` accepts an array: `struct Flags([u8; 2])`.
 - `tree::insert` and `tree::set` both take `-` and the length of a list as its end.
 - `push_null(type)` and `has_null(type)` on the structs of `table!`: they write and find

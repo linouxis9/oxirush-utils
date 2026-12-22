@@ -138,12 +138,12 @@ impl Error {
     /// Returns the reason, without the type and the place.
     ///
     /// ```
-    /// use oxirush_utils::tree;
+    /// use oxirush_utils::{tree, tree::Tree};
     ///
     /// let slice = tree!({"sst": 256});
     /// let error = tree::read(&slice, "S-NSSAI", |value, reading| {
     ///     let members = reading.members(value, &["sst"])?;
-    ///     reading.member(&members, "sst", |value, reading| reading.unsigned(value, 0, 255))
+    ///     reading.member(&members, "sst", u8::from_tree)
     /// })
     /// .unwrap_err();
     ///

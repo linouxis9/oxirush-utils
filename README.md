@@ -226,7 +226,7 @@ impl Tree for Slice {
 
     fn to_tree(&self) -> Value {
         let mut members = Members::new();
-        members.put("sst", tree::unsigned(self.sst.into()));
+        members.put("sst", self.sst);
         members.put_optional("sd", self.sd.map(|sd| tree::octets(&sd)));
         members.finish()
     }
@@ -234,9 +234,7 @@ impl Tree for Slice {
     fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused> {
         let members = reading.members(value, &["sst", "sd"])?;
         Ok(Self {
-            sst: reading.member(&members, "sst", |value, reading| {
-                reading.unsigned(value, 0, 255)
-            })? as u8,
+            sst: reading.member(&members, "sst", u8::from_tree)?,
             sd: reading.optional(&members, "sd", |value, reading| reading.octet_array(value))?,
         })
     }

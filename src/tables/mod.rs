@@ -47,7 +47,7 @@
 //! use oxirush_utils::tables::{
 //!     self, AnyInterface, Checking, Deviation, IeFault, Protocol, RawIe, Table, TableFinding,
 //! };
-//! use oxirush_utils::tree::Value;
+//! use oxirush_utils::tree::{Tree, Value};
 //! use oxirush_utils::{bits, ies, layout, messages, table, tree};
 //!
 //! /// The protocol. An IE has a type of 1 octet and a length of 1 octet.
@@ -218,13 +218,13 @@
 //!
 //!             let sequence = reading.member(&members, "header", |value, reading| {
 //!                 let header = reading.members(value, &["sequence"])?;
-//!                 reading.member(&header, "sequence", |value, reading| reading.unsigned(value, 0, 255))
+//!                 reading.member(&header, "sequence", u8::from_tree)
 //!             })?;
 //!
 //!             let body = reading.member(&members, "ies", |value, reading| {
 //!                 Body::from_ies_tree(Ok(kind), value, reading)
 //!             })?;
-//!             Ok(Message { sequence: sequence as u8, body })
+//!             Ok(Message { sequence, body })
 //!         })
 //!     }
 //! }

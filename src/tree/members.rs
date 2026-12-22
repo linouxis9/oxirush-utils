@@ -42,7 +42,7 @@ use core::cell::Cell;
 ///
 ///     fn to_tree(&self) -> Value {
 ///         let mut members = Members::new();
-///         members.put("sst", tree::unsigned(self.sst.into()));
+///         members.put("sst", self.sst);
 ///         members.put_optional("sd", self.sd.map(|sd| tree::octets(&sd)));
 ///         members.finish()
 ///     }
@@ -50,7 +50,7 @@ use core::cell::Cell;
 ///     fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused> {
 ///         let members = reading.members(value, &["sst", "sd"])?;
 ///         Ok(Self {
-///             sst: reading.member(&members, "sst", |value, reading| reading.unsigned(value, 0, 255))? as u8,
+///             sst: reading.member(&members, "sst", u8::from_tree)?,
 ///             sd: reading.optional(&members, "sd", |value, reading| reading.octet_array(value))?,
 ///         })
 ///     }
@@ -82,6 +82,23 @@ pub trait Tree: Sized {
     /// invalid.
     fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused>;
 }
+
+macro_rules! unsigned_tree {
+    ($($number:ident),*) => {$(
+        impl Tree for $number {
+            const NAME: &'static str = "number";
+
+            fn to_tree(&self) -> Value {
+                (*self).into()
+            }
+
+            fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused> {
+                Ok(reading.unsigned(value, 0, $number::MAX.into())? as $number)
+            }
+        }
+    )*};
+}
+unsigned_tree!(u8, u16, u32, u64);
 
 /// A marker that reading failed. The [`Reading`] holds the reason.
 #[derive(Debug)]
