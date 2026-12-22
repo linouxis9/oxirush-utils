@@ -119,6 +119,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `row.key.ie_type()` for the number.
 - **Breaking:** `tables::IeFault` has the key of the IE too, as `IeFault<Key>`: the error of
   a protocol with instances names the instance. `IeFault` alone is `IeFault<u16>`.
+- **Breaking:** the error of an accessor, `tables::Missing`, says when the IE is there but
+  is empty or not decoded. Its field `length` is the length of that IE.
 - **Breaking:** `new`, `with_`, `set_` and `push_` of `table!` take `impl Into<T>`, so that
   an IE of one value is created from the value. Write the type instead of `.into()` or
   `Default::default()` in their arguments.

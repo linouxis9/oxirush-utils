@@ -674,6 +674,7 @@ fn a_missing_row_is_named_with_its_table() {
         id: "Table 7.2.1-1",
         row: "RAT Type",
         mandatory: true,
+        length: None,
     };
     assert_eq!(
         missing.to_string(),
@@ -685,6 +686,7 @@ fn a_missing_row_is_named_with_its_table() {
         id: "Clause 7.2.2",
         row: "PAA",
         mandatory: false,
+        length: None,
     };
     assert_eq!(
         missing.to_string(),
@@ -692,6 +694,32 @@ fn a_missing_row_is_named_with_its_table() {
     );
     let error = Pair::default().flags().unwrap_err().to_string();
     assert_eq!(error, "missing mandatory Flags in Pair (Table 2-1)");
+}
+
+/// The error for an IE that is there and has no value does not call it missing.
+#[test]
+fn an_ie_that_does_not_decode_is_not_called_missing() {
+    // Flags of no octet, Limits without the Uplink that its flag promises, and a Pair whose
+    // IE is longer than the Pair
+    let octets = [0x10, 0x21, 0x01, 0x42, 0x13, 0];
+    let request: Request = tables::decode_scope::<Borrowing, _>(&octets).unwrap();
+    let flags = request.flags().unwrap_err();
+    assert_eq!(flags.length, Some(0));
+    let errors = [
+        flags,
+        request.limits().unwrap_err(),
+        request.pairs().unwrap_err(),
+        request.text().unwrap_err(),
+    ];
+    assert_eq!(
+        errors.map(|error| error.to_string()),
+        [
+            "empty mandatory Flags in Request (Table 1-1)",
+            "undecoded mandatory Limits in Request (Table 1-1): 1 octet",
+            "undecoded mandatory Pair in Request (Table 1-1): 2 octets",
+            "missing Text in Request (Table 1-1)",
+        ]
+    );
 }
 
 /// The error of a message of another type than the one asked for names both.

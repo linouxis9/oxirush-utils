@@ -1338,24 +1338,56 @@ const fn mandatory_rows<P: Protocol>(table: &Table<P>) -> u128 {
     rows
 }
 
-/// The error of an accessor when the message does not have the IE.
+/// The error of an accessor: the message does not have the IE, or the IE has no value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Missing {
     /// The name of the message or grouped IE.
     pub scope: &'static str,
-    /// Its table or clause, as [`table!`](crate::table) has it.
+    /// The number of its table or clause.
     pub id: &'static str,
-    /// The name of the missing IE.
+    /// The name of the IE.
     pub row: &'static str,
     /// Whether the table says that the IE is mandatory.
     pub mandatory: bool,
+    /// The length of the IE if it is there without a value: it has length 0, does not
+    /// decode, or comes from a tree with its octets. `None` if it is absent.
+    pub length: Option<usize>,
+}
+
+/// The error for an IE that the accessor cannot return.
+#[doc(hidden)]
+#[cold]
+pub fn missing<'a, S: Scope<'a>>(
+    scope: &S,
+    key: KeyOf<'a, S>,
+    row: &'static str,
+    mandatory: bool,
+) -> Missing {
+    let kept = scope.raw().iter().find(|ie| ie.key() == key);
+    Missing {
+        scope: S::TABLE.name,
+        id: S::TABLE.id,
+        row,
+        mandatory,
+        length: kept.map(|ie| ie.content().len()),
+    }
 }
 
 impl core::fmt::Display for Missing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mandatory = if self.mandatory { "mandatory " } else { "" };
         let (row, scope, id) = (self.row, self.scope, self.id);
-        write!(f, "missing {mandatory}{row} in {scope} ({id})")
+        let what = match self.length {
+            None => "missing",
+            Some(0) => "empty",
+            Some(_) => "undecoded",
+        };
+        write!(f, "{what} {mandatory}{row} in {scope} ({id})")?;
+        match self.length {
+            None | Some(0) => Ok(()),
+            Some(1) => write!(f, ": 1 octet"),
+            Some(length) => write!(f, ": {length} octets"),
+        }
     }
 }
 

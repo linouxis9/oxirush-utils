@@ -227,7 +227,7 @@ macro_rules! __table {
 
                 $crate::__table!(@setter [$(* $($max)?)?] ($vty $(<$vlt>)?) [$vty $($instance)?] $row [<set_ $field>] [<push_ $field>] $field);
 
-                $crate::__table!(@required $p [$(* $($max)?)?] ($vty $(<$vlt>)?) $row $field);
+                $crate::__table!(@required $p [$(* $($max)?)?] ($vty $(<$vlt>)?) [$vty $($instance)?] $row $field);
 
                 #[doc = concat!("Removes every ", $row, " IE, also those kept as octets.")]
                 pub fn [<clear_ $field>](&mut self) -> &mut Self {
@@ -726,40 +726,32 @@ macro_rules! __table {
         $crate::__table!(@new $pick $name $ty $doc $args [$($set)* $row] $($rest)*);
     };
 
-    (@required $p:ident [] ($vty:ty) $row:literal $field:ident) => {
-        #[doc = concat!("Returns the ", $row, " IE, or its value (see [`Read`](", "https://docs.rs/oxirush-utils/latest/oxirush_utils/fields/trait.Read.html", ")). Fails if it is missing or has length 0 (see [`has_null`](Self::has_null)).")]
+    (@required $p:ident [] ($vty:ty) [$($key:tt)*] $row:literal $field:ident) => {
+        #[doc = concat!("Returns the ", $row, ".")]
+        ///
+        /// Fails if it is absent, has length 0 or does not decode.
         #[inline]
         pub fn $field(&self) -> core::result::Result<<$vty as $crate::fields::Read>::Value<'_>, $crate::tables::Missing> {
             match $crate::tables::FieldValues::<$vty>::first(&self.$field) {
                 Some(value) => Ok($crate::fields::Read::read(value)),
-                None => Err($crate::__table!(@missing $p $row)),
+                None => Err($crate::tables::missing(self, $crate::__table!(@key $($key)*), $row, $crate::__table!(@mandatory $p))),
             }
         }
     };
-    (@required $p:ident [* $($max:literal)?] ($vty:ty) $row:literal $field:ident) => {
-        #[doc = concat!("Returns the ", $row, " IEs, without those of length 0 (see [`has_null`](Self::has_null)). Fails if there is none.")]
+    (@required $p:ident [* $($max:literal)?] ($vty:ty) [$($key:tt)*] $row:literal $field:ident) => {
+        #[doc = concat!("Returns the ", $row, " IEs, without those that have length 0 or do not decode.")]
+        ///
+        /// Fails if there is none.
         #[inline]
         pub fn $field(&self) -> core::result::Result<&[$vty], $crate::tables::Missing> {
             match $crate::tables::FieldValues::<$vty>::values(&self.$field) {
-                [] => Err($crate::__table!(@missing $p $row)),
+                [] => Err($crate::tables::missing(self, $crate::__table!(@key $($key)*), $row, $crate::__table!(@mandatory $p))),
                 values => Ok(values),
             }
         }
     };
-    (@missing M $row:literal) => {
-        $crate::__table!(@missing_of true $row)
-    };
-    (@missing $p:ident $row:literal) => {
-        $crate::__table!(@missing_of false $row)
-    };
-    (@missing_of $mandatory:literal $row:literal) => {
-        $crate::tables::Missing {
-            scope: <Self as $crate::tables::Scope>::TABLE.name,
-            id: <Self as $crate::tables::Scope>::TABLE.id,
-            row: $row,
-            mandatory: $mandatory,
-        }
-    };
+    (@mandatory M) => { true };
+    (@mandatory $p:ident) => { false };
     // A new value replaces the IEs of its type that are kept as octets, because a
     // receiver reads the first IE.
     (@replaced [] $scope:expr, $key:expr) => { $crate::tables::remove_kept(&mut $scope, $key, false); };
