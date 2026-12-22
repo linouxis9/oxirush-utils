@@ -112,7 +112,7 @@ macro_rules! protocol {
                 }
 
                 fn read_raw<'a>(
-                    ie_type: u16,
+                    (ie_type, _): (u16, u8),
                     value: &Value,
                     reading: &mut Reading,
                 ) -> Result<RawIe<'a, Self>, Refused> {

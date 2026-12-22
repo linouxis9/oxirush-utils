@@ -71,14 +71,18 @@ pub trait TreeProtocol: RegistryTree + Messages + Checking {
         tree::alternative("octets", tree::octets(ie.content()))
     }
     /// Reads an IE kept as octets from its tree.
+    ///
+    /// `key` is that of its row. An IE without a row has the key of its type.
+    ///
+    /// By default, the IE has this key. Write this function and `raw_tree` yourself if the
+    /// key of an IE has an instance or spare bits, so that the tree has them.
     fn read_raw<'a>(
-        ie_type: u16,
+        key: Self::Key,
         value: &Value,
         reading: &mut Reading,
     ) -> Result<Self::Raw<'a>, Refused> {
         let read = reading.members(value, &["octets"])?;
         let octets = reading.member(&read, "octets", |value, reading| reading.octets(value))?;
-        let key = <Self::Key as super::Key>::of_type(ie_type);
         Ok(Raw::new_with::<Copying>(key, &octets))
     }
 }
@@ -484,7 +488,16 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
         let row = match row {
             Some(row) if !is_octets(value) => row,
             _ => {
-                let raw = P::read_raw(ie_type, value, reading)?;
+                let key = row.map_or_else(|| P::Key::of_type(ie_type), |row| row.key);
+                let raw = P::read_raw(key, value, reading)?;
+                if let Some(row) = row
+                    && raw.key() != row.key
+                {
+                    let (name, expected, found) = (row.name, row.key, raw.key());
+                    let why =
+                        alloc::format!("expected the key {expected:?} of {name}, found {found:?}");
+                    return Err(reading.refuse(ErrorKind::Value, why));
+                }
                 if row.is_none()
                     && let Some(row) = S::TABLE.rows.iter().find(|row| row.key == raw.key())
                 {

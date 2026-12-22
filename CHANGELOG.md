@@ -121,6 +121,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   a protocol with instances names the instance. `IeFault` alone is `IeFault<u16>`.
 - **Breaking:** the error of an accessor, `tables::Missing`, says when the IE is there but
   is empty or not decoded. Its field `length` is the length of that IE.
+- **Breaking:** `TreeProtocol::read_raw` takes the key of the row, not the type. If your
+  key has an instance, write `key: Self::Key` instead of `ie_type: u16`. An IE kept as
+  octets under the name of a row must have the key of that row.
 - **Breaking:** `new`, `with_`, `set_` and `push_` of `table!` take `impl Into<T>`, so that
   an IE of one value is created from the value. Write the type instead of `.into()` or
   `Default::default()` in their arguments.
@@ -249,7 +252,7 @@ If you implement the traits yourself:
 | `impl FieldTree for X`, `impl TreeScope for X` | `impl<'a> FieldTree<'a> for X`, `impl<'a> TreeScope<'a> for X<'a>` |
 | `fn f<S: Scope>(scope: &S)` | `fn f<'a, S: Scope<'a>>(scope: &S)` |
 | `&Self::Raw` in `Checking` and `TreeProtocol` | `&Self::Raw<'_>` |
-| `fn read_raw(...) -> Result<Self::Raw, Refused>` | `fn read_raw<'a>(...) -> Result<Self::Raw<'a>, Refused>` |
+| `fn read_raw(ie_type, ...) -> Result<Self::Raw, Refused>` | `fn read_raw<'a>(key, ...) -> Result<Self::Raw<'a>, Refused>` |
 
 ## 0.5.0 - 2026-11-29
 
