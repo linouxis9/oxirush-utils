@@ -25,8 +25,8 @@ use oxirush_utils::fields::{
     Borrowing, FieldError, Finding, MakeOctets, Octets, Path, Rest, SecretTextLv8, U24, check_names,
 };
 use oxirush_utils::tables::{
-    self, Checking, Codec, Deviation, IeFault, Missing, Protocol, Raw, Table, TableFinding,
-    WrongMessage,
+    self, Checking, Codec, Deviation, IeFault, Missing, Presence, Protocol, Raw, Repeat, Role, Row,
+    Table, TableFinding, WrongMessage,
 };
 use oxirush_utils::{bits, ies, interfaces, layout, messages, table};
 
@@ -924,6 +924,64 @@ fn a_row_says_how_many_ies_an_interface_needs() {
     let needed = |set| Request::table().rows.iter().map(move |row| row.needed(set));
     assert_eq!(needed(I::A).collect::<Vec<_>>(), [1, 1, 0, 0]);
     assert_eq!(needed(I::B).collect::<Vec<_>>(), [1, 0, 1, 0]);
+
+    // A row that stands for two of the specification: mandatory on A, optional everywhere
+    let role = |presence, interfaces| Role {
+        name: "Flags",
+        presence,
+        repeat: Repeat::Once,
+        interfaces,
+    };
+    let roles = [
+        role(Presence::Mandatory, I::A),
+        role(Presence::Optional, I::ALL),
+    ];
+    let row = Row::<Toy> {
+        name: "Flags",
+        key: 1,
+        roles: Box::leak(Box::new(roles)),
+        content: None,
+        checked: false,
+    };
+    for set in sets {
+        assert_eq!(row.needed(set), row.on(set).unwrap().needed, "{set:?}");
+    }
+    assert_eq!([I::A, I::B, I::ALL].map(|set| row.needed(set)), [1, 0, 0]);
+}
+
+/// Each mandatory IE that is missing is reported, not only the first one.
+#[test]
+fn every_missing_mandatory_ie_is_reported() {
+    use tables::Problem::Table as Row;
+    let missing = |path: &str, ie_type| {
+        let finding = TableFinding::MandatoryMissing(ie_type);
+        (path.to_string(), Row(finding))
+    };
+    let (flags, pair) = (missing("/toy/Flags", 1), missing("/toy/Pair", 4));
+    let limits = missing("/toy/Limits", 2);
+    assert_eq!(
+        deviations(&[], Interfaces::A),
+        [flags.clone(), pair.clone()]
+    );
+    assert_eq!(deviations(&[], Interfaces::B), [flags, limits.clone()]);
+    assert_eq!(deviations(&[0x11, 0], Interfaces::A), [pair]);
+    assert_eq!(deviations(&[0x11, 0], Interfaces::B), [limits]);
+}
+
+/// A receiver uses the first IE of a row, also one that has no value.
+#[test]
+fn an_ie_after_one_without_a_value_is_kept_as_octets() {
+    // An empty Limits, or a malformed one, before one that decodes
+    for first in [&[0x20][..], &[0x21, 1]] {
+        let octets = [first, &[0x21, 0]].concat();
+        let request = request(&octets);
+        assert!(request.limits().is_err());
+        assert_eq!(request.raw.len(), 2);
+        assert_eq!(encoded(&request), octets);
+    }
+    // Every Text is used
+    let texts = request(&[0x30, 0x31, b'a']);
+    assert_eq!((texts.text.len(), texts.raw.len()), (1, 1));
 }
 
 /// The table of numbers that `ies!` writes finds what a search finds.

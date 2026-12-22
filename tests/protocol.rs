@@ -292,6 +292,57 @@ fn read(ies: &Value) -> core::result::Result<Body<'static>, tree::Error> {
     })
 }
 
+fn encoded(body: &Body<'_>) -> Vec<u8> {
+    let mut octets = Vec::new();
+    body.encode(&mut octets).unwrap();
+    octets
+}
+
+/// An IE that repeats more often than its row allows is an entry beside the value.
+#[test]
+fn the_tree_of_a_repeated_ie_has_its_value_and_its_octets() {
+    let octets = [1, 2, 1, b'a', 1, 2, 1, b'b'];
+    let body = Body::decode::<Borrowing>(1, &octets).unwrap();
+    let ies = tree!({"Name": ["a", {"octets": "0162", "Length": 2}]});
+    assert_eq!(body.ies_tree(), ies);
+    assert_eq!(encoded(&read(&ies).unwrap()), octets);
+}
+
+/// The IEs are encoded in the order of the tree, for a protocol that asks for it.
+#[test]
+fn a_tree_gives_its_order_to_the_ies() {
+    let ies = tree!({
+        "Mode": {"Sent": "once"},
+        "Name": {"Name": "a"},
+        "Flow": [{"Name": {"Name": "b"}}],
+    });
+    let octets = [9, 1, 1, 1, 2, 1, b'a', 4, 4, 1, 2, 1, b'b'];
+    assert_eq!(encoded(&read(&ies).unwrap()), octets);
+}
+
+/// Two members that name the same row.
+#[test]
+fn an_ie_that_a_tree_has_twice_is_an_error() {
+    let error = |ies: Value| read(&ies).unwrap_err().to_string();
+    assert_eq!(
+        error(tree!({"Login": null, "Ports": null, "ports": null})),
+        "invalid ies: duplicate IE Ports, written as \"Ports\" and \"ports\""
+    );
+    assert_eq!(
+        error(tree!({"name": null, "Mode": null, "NAME": null})),
+        "invalid ies: duplicate IE Name, written as \"name\" and \"NAME\""
+    );
+}
+
+/// `octets` is found without regard to case and punctuation, as every name.
+#[test]
+fn the_name_of_the_octets_can_be_written_in_other_ways() {
+    for name in ["octets", "Octets", "-octets", "_OCTETS_"] {
+        let body = read(&tree!({"Name": {name: "0161"}})).unwrap();
+        assert_eq!(encoded(&body), [1, 2, 1, b'a'], "{name}");
+    }
+}
+
 /// An IE that may hold a secret, alone or in a grouped IE.
 #[test]
 fn an_ie_with_a_secret_field_holds_a_secret() {
