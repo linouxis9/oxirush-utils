@@ -1177,6 +1177,57 @@ fn an_edit_in_the_place_of_the_tree_is_put_back_whole() {
     assert_eq!(tree.to_string(), before.to_string());
 }
 
+/// A family whose `each` selects a member that a list cannot have, then the member `a`,
+/// then the member `b` in a member that is absent. The last one is edited first.
+struct Three;
+
+impl Family for Three {
+    type Shape = ();
+
+    fn step<'v>(
+        &self,
+        place: &Place<'v, ()>,
+        segment: &str,
+        next: &mut Next<'v, ()>,
+    ) -> Result<Step<()>, Error> {
+        let (Some(Value::Object(members)), "each") = (place.value(), segment) else {
+            return Ok(Step::Plain);
+        };
+        next.through(place, "list", (), |inside, next| {
+            next.member("extra", inside.value().unwrap(), ());
+        });
+        next.member("a", &members["a"], ());
+        next.through(place, "new", (), |_, next| next.absent("b", ()));
+        Ok(Step::Taken)
+    }
+
+    fn removal(&self, _: &()) -> Removal {
+        Removal::Null
+    }
+}
+
+/// The edit of the first place fails after the others took it: a member that was
+/// replaced has its value again, and one that was added on the way is gone.
+#[test]
+fn members_are_put_back_when_another_place_fails() {
+    let before = tree!({"list": [], "a": {"x": 1}, "z": 2});
+    let mut tree = before.clone();
+    let error = tree::set_in(&Three, &mut tree, "/each", tree!(9)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NothingSelected);
+    assert_eq!(tree.to_string(), before.to_string());
+    let error = tree::remove_in(&Three, &mut tree, "/each").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NothingSelected);
+    assert_eq!(tree.to_string(), before.to_string());
+}
+
+/// `*` at the end of a path replaces every entry.
+#[test]
+fn every_entry_of_a_list_is_set() {
+    let mut tree = tree!({"list": [1, {"a": 2}, null], "other": [4]});
+    tree::set(&mut tree, "/list/*", tree!(7)).unwrap();
+    assert_eq!(tree, tree!({"list": [7, 7, 7], "other": [4]}));
+}
+
 /// A family that takes a segment that names no member of an entry in the `value` of
 /// the entry, with its own rule there, and words what the value refuses as its own
 /// error; and that selects by its types where a list has no entry.

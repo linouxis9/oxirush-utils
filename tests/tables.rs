@@ -1042,6 +1042,7 @@ fn an_ie_type_is_found_by_its_number() {
     // Numbers too high for a table are searched.
     assert_eq!(tables::places_len(&[1, 4095]), 4096);
     assert_eq!(tables::places_len(&[1, 4096]), 0);
+    assert_eq!(tables::places(&[1, 4096]), [0; 0]);
     assert_eq!(tables::places_len(&[]), 0);
 }
 

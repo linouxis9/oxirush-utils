@@ -308,6 +308,18 @@ fn the_tree_of_a_repeated_ie_has_its_value_and_its_octets() {
     assert_eq!(encoded(&read(&ies).unwrap()), octets);
 }
 
+/// A row that can repeat takes each value of a list. Another one takes one value.
+#[test]
+fn only_an_ie_that_can_repeat_has_two_values() {
+    let ies = tree!({"Flow": [{"Name": "a"}, {"Name": "b"}]});
+    let octets = [4, 4, 1, 2, 1, b'a', 4, 4, 1, 2, 1, b'b'];
+    assert_eq!(encoded(&read(&ies).unwrap()), octets);
+    assert_eq!(
+        read(&tree!({"Name": ["a", "b"]})).unwrap_err().to_string(),
+        "invalid ies: expected one value, and {\"octets\": ...} for each repetition at /Name/1"
+    );
+}
+
 /// The IEs are encoded in the order of the tree, for a protocol that asks for it.
 #[test]
 fn a_tree_gives_its_order_to_the_ies() {
