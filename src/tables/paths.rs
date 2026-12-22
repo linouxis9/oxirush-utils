@@ -87,7 +87,7 @@ pub type RowAt<P> = Option<(&'static Row<P>, &'static IeTypeInfo<P>)>;
 
 fn row_of_type<P: TreeProtocol>(table: &Table<P>, ie_type: u16) -> Option<&'static Row<P>> {
     let rows: &'static [Row<P>] = table.rows;
-    rows.iter().find(|row| row.ie_type.ie_type() == ie_type)
+    rows.iter().find(|row| row.key.ie_type() == ie_type)
 }
 
 fn is_header_field<P: TreeProtocol>(name: &str) -> bool {
@@ -99,11 +99,11 @@ fn is_header_field<P: TreeProtocol>(name: &str) -> bool {
 /// A scope that has a tree. The [`table!`](crate::table) macro implements it.
 pub trait TreeScope<'a>: Scope<'a> {
     /// Returns the tree of value `nth` of a field.
-    fn field_tree(&self, ie_type: Key<'a, Self>, nth: usize) -> Option<Value>;
+    fn field_tree(&self, key: Key<'a, Self>, nth: usize) -> Option<Value>;
     /// Reads a value from its tree and adds it to its field.
     fn read_field(
         &mut self,
-        ie_type: Key<'a, Self>,
+        key: Key<'a, Self>,
         value: &Value,
         reading: &mut Reading,
     ) -> Result<(), Refused>;
@@ -164,9 +164,9 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
         let row = &table.rows[present.trailing_zeros() as usize];
         present &= present - 1;
         let (at, list) = (members.len(), row.is_list());
-        each_entry(scope, row.ie_type, |entry| {
+        each_entry(scope, row.key, |entry| {
             let value = match entry {
-                Entry::Value(nth) => scope.field_tree(row.ie_type, nth),
+                Entry::Value(nth) => scope.field_tree(row.key, nth),
                 Entry::Kept(at) => Some(P::raw_tree(&raws[at])),
             };
             if let Some(value) = value {
@@ -408,7 +408,7 @@ fn written_ie<P: TreeProtocol>(
 ) -> Result<(Option<usize>, u16), Refused> {
     let at = row_index(table, next, written);
     let Some(ie_type) = at
-        .map(|at| table.rows[at].ie_type.ie_type())
+        .map(|at| table.rows[at].key.ie_type())
         .or_else(|| type_of_name::<P>(written))
     else {
         return Err(reading.refuse(
@@ -452,7 +452,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
             _ => {
                 let raw = P::read_raw(ie_type, value, reading)?;
                 if row.is_none()
-                    && let Some(row) = S::TABLE.rows.iter().find(|row| row.ie_type == raw.key())
+                    && let Some(row) = S::TABLE.rows.iter().find(|row| row.key == raw.key())
                 {
                     let why =
                         alloc::format!("expected the name {} for an IE of this type", row.name);
@@ -471,8 +471,8 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
                 "expected one value, and {\"octets\": ...} for each repetition",
             ));
         }
-        scope.read_field(row.ie_type, value, reading)?;
-        entries.placed.push((position, Placed::Field(row.ie_type)));
+        scope.read_field(row.key, value, reading)?;
+        entries.placed.push((position, Placed::Field(row.key)));
         has_value = true;
         Ok(())
     };
@@ -606,7 +606,7 @@ fn of_row<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P>
 }
 
 fn of_value<P: TreeProtocol>(row: &'static Row<P>, value: Option<&Value>) -> Of<P> {
-    let Some(info) = ie_type_info::<P>(row.ie_type.ie_type()) else {
+    let Some(info) = ie_type_info::<P>(row.key.ie_type()) else {
         return Of::Nothing;
     };
     match row.content {
@@ -851,10 +851,7 @@ fn room<P: TreeProtocol>(
         }
         (Value::Object(members), Of::Ies(table)) if lacks(members, segment) => {
             let row = row_named::<P>(table, segment)?;
-            let empty = match (
-                row.is_list(),
-                ie_type_info::<P>(row.ie_type.ie_type())?.form,
-            ) {
+            let empty = match (row.is_list(), ie_type_info::<P>(row.key.ie_type())?.form) {
                 (false, Form::Grouped) => Value::Object(Map::new()),
                 (false, _) => return None,
                 _ => Value::Array(Vec::new()),
@@ -904,7 +901,7 @@ pub fn row_at<P: TreeProtocol>(
         Of::Message(info) => row_of_path::<P>(info.table, path.segments()),
         _ => None,
     };
-    Ok(row.and_then(|row| Some((row, ie_type_info::<P>(row.ie_type.ie_type())?))))
+    Ok(row.and_then(|row| Some((row, ie_type_info::<P>(row.key.ie_type())?))))
 }
 
 fn row_of_path<P: TreeProtocol>(

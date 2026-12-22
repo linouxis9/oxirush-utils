@@ -237,8 +237,8 @@ macro_rules! __table {
             ///
             /// Some protocols remove a parameter with it. It replaces the IE of this
             /// type, unless the IE can repeat.
-            pub fn push_null(&mut self, ie_type: <$proto as $crate::tables::Protocol>::Key) -> &mut Self {
-                $crate::tables::push_null(self, ie_type);
+            pub fn push_null(&mut self, key: <$proto as $crate::tables::Protocol>::Key) -> &mut Self {
+                $crate::tables::push_null(self, key);
                 self
             }
 
@@ -246,8 +246,8 @@ macro_rules! __table {
             ///
             /// Some protocols remove a parameter with it. The accessor of the IE does
             /// not return it.
-            pub fn has_null(&self, ie_type: <$proto as $crate::tables::Protocol>::Key) -> bool {
-                $crate::tables::has_null(self, ie_type)
+            pub fn has_null(&self, key: <$proto as $crate::tables::Protocol>::Key) -> bool {
+                $crate::tables::has_null(self, key)
             }
         }
 
@@ -266,7 +266,7 @@ macro_rules! __table {
                     rows: &[$(
                         $crate::tables::Row {
                             name: $row,
-                            ie_type: $crate::__table!(@key $vty $($instance)?),
+                            key: $crate::__table!(@key $vty $($instance)?),
                             roles: $crate::__table!(@roles $proto, $row $p [$(* $($max)?)?] [$([$($interface)*])?] $([$($role $rp [$(* $($rmax)?)?] [$([$($ri)*])?]),*])?),
                             content: <$vty as $crate::tables::Codec>::TABLE,
                             checked: $crate::__table!(@checked $($scope)? $($ascope)?),

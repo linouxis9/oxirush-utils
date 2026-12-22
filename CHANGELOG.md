@@ -110,6 +110,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   the member, not a list with one name.
 - **Breaking:** `Supi::parse` and `NaiSuci::parse` are gone. Write `text.parse()`, as for
   every identity.
+- **Breaking:** the key of a `tables::Row` is `key`, not `ie_type`. Write `row.key`, or
+  `row.key.ie_type()` for the number.
 - The macros that write trees do not compile if a field or a row has the name `Octets`:
   its tree could not be told from an IE kept as octets.
 - The macros do not compile if two fields, rows or named values have the same name.

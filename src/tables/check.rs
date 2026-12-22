@@ -196,7 +196,7 @@ pub trait Checking: Registry {
     ) {
         let _ = from;
         if T::FIXED.is_some_and(|fixed| value.encoded_len() != usize::from(fixed)) {
-            let finding = TableFinding::InvalidLength(row.ie_type);
+            let finding = TableFinding::InvalidLength(row.key);
             found.push(Self::deviation(path, table, finding, context));
         }
     }
@@ -370,7 +370,7 @@ fn row_deviations<P: Checking>(
         row: row.name,
         nth: None,
     };
-    let key = row.ie_type;
+    let key = row.key;
     for (there, finding) in [
         (rejected, TableFinding::WithRejection(key)),
         (off, TableFinding::NotOnInterface(key)),
@@ -405,7 +405,7 @@ pub fn check_field<'a, 'v, T, F, S>(
     let Some(on) = row_on(table, row, values.len(), path, context, found) else {
         return;
     };
-    let kept = scope.raw().iter().any(|ie| ie.key() == row.ie_type);
+    let kept = scope.raw().iter().any(|ie| ie.key() == row.key);
     let positions = match kept {
         false => Vec::new(),
         true => value_positions(scope, row),
@@ -442,7 +442,7 @@ pub fn check_scope<'a, S: Scope<'a>>(
         let row = &table.rows[mandatory.trailing_zeros() as usize];
         mandatory &= mandatory - 1;
         let needed = <S::P as Checking>::mandatory(row, context);
-        if needed > 0 && scope.count(row.ie_type) < needed {
+        if needed > 0 && scope.count(row.key) < needed {
             mandatory_missing(scope, row, needed, path, context, found);
         }
     }
@@ -463,7 +463,7 @@ fn mandatory_missing<'a, S: Scope<'a>>(
     context: Context<'a, S>,
     found: &mut Found<'a, S>,
 ) {
-    let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.ie_type);
+    let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.key);
     // `raw_deviations` reports a wrong length.
     if kept
         .clone()
@@ -489,9 +489,9 @@ fn mandatory_missing<'a, S: Scope<'a>>(
         nth: None,
     };
     let finding = match () {
-        _ if scope.count(row.ie_type) + nulls >= needed => TableFinding::NullLength(row.ie_type),
-        _ if incorrect => TableFinding::MandatoryIncorrect(row.ie_type),
-        _ => TableFinding::MandatoryMissing(row.ie_type),
+        _ if scope.count(row.key) + nulls >= needed => TableFinding::NullLength(row.key),
+        _ if incorrect => TableFinding::MandatoryIncorrect(row.key),
+        _ => TableFinding::MandatoryMissing(row.key),
     };
     found.push(<S::P as Checking>::deviation(
         &at,
@@ -507,7 +507,7 @@ fn unframed_within<P: Checking>(row: &Row<P>, ie: &P::Raw<'_>) -> Option<P::Key>
     row.content?;
     ies::<P>(ie.content()).find_map(|ie| match ie.err()? {
         IeFault::Length { ie_type, .. } => Some(P::Key::of_type(ie_type)),
-        IeFault::HeaderCut { .. } => Some(row.ie_type),
+        IeFault::HeaderCut { .. } => Some(row.key),
     })
 }
 
@@ -543,9 +543,9 @@ fn raw_deviations<'a, S: Scope<'a>>(
             }
             continue;
         };
-        let alone = !handled.contains(&row.ie_type) && scope.count(row.ie_type) == 0;
-        if !handled.contains(&row.ie_type) {
-            handled.push(row.ie_type);
+        let alone = !handled.contains(&row.key) && scope.count(row.key) == 0;
+        if !handled.contains(&row.key) {
+            handled.push(row.key);
         }
         if alone {
             check_row(table, row, 0, path, context, found);
@@ -557,7 +557,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
         };
         // With a wrong length, a receiver misreads every IE after it.
         if !ie.has_true_length() {
-            let finding = TableFinding::InvalidLength(row.ie_type);
+            let finding = TableFinding::InvalidLength(row.key);
             found.push(<S::P as Checking>::deviation(
                 &here, table, finding, context,
             ));
@@ -582,15 +582,13 @@ fn raw_deviations<'a, S: Scope<'a>>(
         let finding = match (first, null) {
             // An empty IE is judged by its row.
             (true, true) => continue,
-            (true, false)
-                if <S::P as Checking>::mandatory(row, context) > scope.count(row.ie_type) =>
-            {
+            (true, false) if <S::P as Checking>::mandatory(row, context) > scope.count(row.key) => {
                 continue;
             }
             // A receiver treats a malformed optional IE as absent, any other as
             // invalid.
             (true, false) => {
-                let key = row.ie_type;
+                let key = row.key;
                 let presence = presence(row, context);
                 match (presence.is_mandatory(), presence.rank()) {
                     (true, _) => TableFinding::MandatoryIncorrect(key),
@@ -601,7 +599,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
                 }
             }
             (false, true) if row.is_list() => continue,
-            (false, _) => TableFinding::Repeated(row.ie_type),
+            (false, _) => TableFinding::Repeated(row.key),
         };
         found.push(<S::P as Checking>::deviation(
             &here, table, finding, context,
@@ -691,7 +689,7 @@ pub fn taken<'a, S: Scope<'a> + Clone>(scope: &S, off: u128) -> Option<S> {
     let mut taken = scope.clone();
     let rows = S::TABLE.rows.iter().enumerate();
     for (_, row) in rows.filter(|(at, _)| off >> at & 1 == 1) {
-        taken.clear(row.ie_type);
+        taken.clear(row.key);
     }
     Some(taken)
 }
@@ -712,16 +710,16 @@ pub fn condition_missing<'a, S: Scope<'a>>(
 ) {
     let table = S::TABLE;
     let row = &table.rows[at];
-    let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.ie_type);
+    let mut kept = scope.raw().iter().filter(|ie| ie.key() == row.key);
     let null = match kept.next() {
-        _ if scope.count(row.ie_type) > 0 || !on_each(row, context) => return,
+        _ if scope.count(row.key) > 0 || !on_each(row, context) => return,
         Some(ie) if ie.content().is_empty() => true,
         Some(_) => return,
         None => false,
     };
     let finding = match null {
-        true => TableFinding::NullLength(row.ie_type),
-        false => TableFinding::ConditionalMissing(row.ie_type),
+        true => TableFinding::NullLength(row.key),
+        false => TableFinding::ConditionalMissing(row.key),
     };
     let here = Path::Row {
         parent: path,
@@ -744,8 +742,7 @@ pub fn condition_absent<'a, S: Scope<'a>>(
 ) {
     let table = S::TABLE;
     let row = &table.rows[at];
-    let there =
-        scope.count(row.ie_type) > 0 || scope.raw().iter().any(|ie| ie.key() == row.ie_type);
+    let there = scope.count(row.key) > 0 || scope.raw().iter().any(|ie| ie.key() == row.key);
     if !there || row.on(<S::P as Checking>::interfaces(context)).is_none() {
         return;
     }
@@ -754,7 +751,7 @@ pub fn condition_absent<'a, S: Scope<'a>>(
         row: row.name,
         nth: None,
     };
-    let finding = TableFinding::Excluded(row.ie_type);
+    let finding = TableFinding::Excluded(row.key);
     found.push(<S::P as Checking>::deviation(
         &here, table, finding, context,
     ));

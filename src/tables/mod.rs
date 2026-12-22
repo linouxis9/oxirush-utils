@@ -866,7 +866,7 @@ pub struct Row<P: Protocol> {
     /// The name of the IE.
     pub name: &'static str,
     /// The key of the IE.
-    pub ie_type: P::Key,
+    pub key: P::Key,
     /// The rows of the specification that this row stands for, usually one.
     pub roles: &'static [Role<P>],
     /// The table of a grouped IE, or `None` for any other value.
@@ -1074,9 +1074,9 @@ impl<P: Protocol> Table<P> {
     }
 
     /// Returns the row for a key.
-    pub fn row_of(&self, ie_type: P::Key) -> Option<&'static Row<P>> {
+    pub fn row_of(&self, key: P::Key) -> Option<&'static Row<P>> {
         let rows: &'static [Row<P>] = self.rows;
-        rows.iter().find(|row| row.ie_type == ie_type)
+        rows.iter().find(|row| row.key == key)
     }
 }
 
@@ -1418,11 +1418,11 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     let mut kept_first: Vec<KeyOf<'a, S>> = Vec::new();
     let mut rest = octets;
     while !rest.is_empty() {
-        let (ie_type, body) = <S::P as Protocol>::next_ie(&mut rest)?;
-        let placing = match !<S::P as Protocol>::placeable(ie_type, body) {
+        let (key, body) = <S::P as Protocol>::next_ie(&mut rest)?;
+        let placing = match !<S::P as Protocol>::placeable(key, body) {
             true => Placing::Unexpected,
-            false if !kept_first.is_empty() && kept_first.contains(&ie_type) => Placing::Repeated,
-            false => scope.place::<M>(ie_type, body),
+            false if !kept_first.is_empty() && kept_first.contains(&key) => Placing::Repeated,
+            false => scope.place::<M>(key, body),
         };
         // Fast path: a value after those before it.
         if let Placing::Placed(row) = placing
@@ -1433,15 +1433,15 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             last = rank(row, false);
             continue;
         }
-        if unread(placing, body) && once::<S>(ie_type) && !kept_first.contains(&ie_type) {
-            kept_first.push(ie_type);
+        if unread(placing, body) && once::<S>(key) && !kept_first.contains(&key) {
+            kept_first.push(key);
         }
         let (placed, at) = match placing {
-            Placing::Placed(row) => (Placed::Field(ie_type), rank(row, false)),
+            Placing::Placed(row) => (Placed::Field(key), rank(row, false)),
             _ => {
-                let raw = <S::P as Protocol>::Raw::new_with::<M>(ie_type, body);
+                let raw = <S::P as Protocol>::Raw::new_with::<M>(key, body);
                 scope.raw_mut().push(raw);
-                let row = S::position(ie_type).unwrap_or(MAX_ROWS);
+                let row = S::position(key).unwrap_or(MAX_ROWS);
                 (Placed::Raw, rank(row, true))
             }
         };
@@ -1459,7 +1459,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             Placed::Raw => &raws[..raws.len() - 1],
             Placed::Field(_) => raws,
         };
-        let count = |ie_type| scope.count(ie_type) - usize::from(placed == Placed::Field(ie_type));
+        let count = |key| scope.count(key) - usize::from(placed == Placed::Field(key));
         let mut kept = in_table_order(S::TABLE, before, count);
         kept.push(placed);
         order = Some(kept);
@@ -1476,8 +1476,8 @@ fn unread(placing: Placing, body: &[u8]) -> bool {
     placing == Placing::Malformed || body.is_empty()
 }
 
-fn once<'a, S: Scope<'a>>(ie_type: KeyOf<'a, S>) -> bool {
-    S::TABLE.row_of(ie_type).is_some_and(|row| !row.is_list())
+fn once<'a, S: Scope<'a>>(key: KeyOf<'a, S>) -> bool {
+    S::TABLE.row_of(key).is_some_and(|row| !row.is_list())
 }
 
 // IEs kept as octets come after the values of their row; unknown IEs come last.
@@ -1490,14 +1490,11 @@ fn in_table_order<P: Protocol>(
     raws: &[P::Raw<'_>],
     count: impl Fn(P::Key) -> usize,
 ) -> Vec<Placed<P::Key>> {
-    let kept = |ie_type: P::Key| raws.iter().filter(|ie| ie.key() == ie_type).count();
+    let kept = |key: P::Key| raws.iter().filter(|ie| ie.key() == key).count();
     let mut order = Vec::new();
     for row in table.rows {
-        order.extend(core::iter::repeat_n(
-            Placed::Field(row.ie_type),
-            count(row.ie_type),
-        ));
-        order.extend(core::iter::repeat_n(Placed::Raw, kept(row.ie_type)));
+        order.extend(core::iter::repeat_n(Placed::Field(row.key), count(row.key)));
+        order.extend(core::iter::repeat_n(Placed::Raw, kept(row.key)));
     }
     let of_no_row = raws.iter().filter(|ie| table.row_of(ie.key()).is_none());
     order.extend(core::iter::repeat_n(Placed::Raw, of_no_row.count()));
@@ -1508,11 +1505,10 @@ fn in_table_order<P: Protocol>(
 #[doc(hidden)]
 pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S>>>) {
     let table = S::TABLE;
-    let ordered = in_table_order(table, scope.raw(), |ie_type| scope.count(ie_type));
+    let ordered = in_table_order(table, scope.raw(), |key| scope.count(key));
     // The order must also be kept if the raw IEs are not grouped by row.
-    let position = |ie: &<S::P as Protocol>::Raw<'a>| {
-        table.rows.iter().position(|row| row.ie_type == ie.key())
-    };
+    let position =
+        |ie: &<S::P as Protocol>::Raw<'a>| table.rows.iter().position(|row| row.key == ie.key());
     let raws = scope.raw();
     let grouped = raws.windows(2).all(|pair| {
         position(&pair[0]).unwrap_or(usize::MAX) <= position(&pair[1]).unwrap_or(usize::MAX)
@@ -1529,41 +1525,41 @@ pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S
 /// `cleared` says that the field is empty now, so its places go too.
 #[doc(hidden)]
 #[inline]
-pub fn remove_kept<'a, S: Scope<'a>>(scope: &mut S, ie_type: KeyOf<'a, S>, cleared: bool) {
+pub fn remove_kept<'a, S: Scope<'a>>(scope: &mut S, key: KeyOf<'a, S>, cleared: bool) {
     if !scope.raw().is_empty() || cleared && !scope.order().is_empty() {
-        remove_kept_ies(scope, ie_type, cleared);
+        remove_kept_ies(scope, key, cleared);
     }
 }
 
 #[cold]
 #[inline(never)]
-fn remove_kept_ies<'a, S: Scope<'a>>(scope: &mut S, ie_type: KeyOf<'a, S>, cleared: bool) {
+fn remove_kept_ies<'a, S: Scope<'a>>(scope: &mut S, key: KeyOf<'a, S>, cleared: bool) {
     let mut order = core::mem::take(scope.order_mut());
     let mut raws = scope.raw().iter();
     order.retain(|placed| match *placed {
-        Placed::Field(of) => !cleared || of != ie_type,
-        Placed::Raw => raws.next().is_none_or(|ie| ie.key() != ie_type),
+        Placed::Field(of) => !cleared || of != key,
+        Placed::Raw => raws.next().is_none_or(|ie| ie.key() != key),
     });
-    scope.raw_mut().retain(|ie| ie.key() != ie_type);
+    scope.raw_mut().retain(|ie| ie.key() != key);
     keep_order(scope, order);
 }
 
 /// Adds an IE of length 0, in place of the IE of its type unless that can repeat.
 #[doc(hidden)]
-pub fn push_null<'a, S: Scope<'a>>(scope: &mut S, ie_type: KeyOf<'a, S>) {
-    if once::<S>(ie_type) {
-        scope.clear(ie_type);
-        remove_kept(scope, ie_type, true);
+pub fn push_null<'a, S: Scope<'a>>(scope: &mut S, key: KeyOf<'a, S>) {
+    if once::<S>(key) {
+        scope.clear(key);
+        remove_kept(scope, key, true);
     }
-    let null = <S::P as Protocol>::Raw::new_with::<crate::fields::Copying>(ie_type, &[]);
+    let null = <S::P as Protocol>::Raw::new_with::<crate::fields::Copying>(key, &[]);
     scope.raw_mut().push(null);
 }
 
 /// Whether an IE of a type has length 0.
 #[doc(hidden)]
-pub fn has_null<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>) -> bool {
+pub fn has_null<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>) -> bool {
     let mut raws = scope.raw().iter();
-    raws.any(|ie| ie.key() == ie_type && ie.content().is_empty())
+    raws.any(|ie| ie.key() == key && ie.content().is_empty())
 }
 
 /// An entry of a row in the tree of a scope.
@@ -1576,8 +1572,8 @@ pub enum Entry {
 }
 
 /// Calls `each` for every entry of a row, in the order of the tree.
-pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, mut each: impl FnMut(Entry)) {
-    let (raws, count) = (scope.raw(), scope.count(ie_type));
+pub fn each_entry<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>, mut each: impl FnMut(Entry)) {
+    let (raws, count) = (scope.raw(), scope.count(key));
     // Fast path: no IE is kept as octets.
     if raws.is_empty() {
         return (0..count).for_each(|nth| each(Entry::Value(nth)));
@@ -1585,12 +1581,12 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, mut each: 
     let (mut values, mut kept) = (0, 0);
     for placed in scope.order() {
         match *placed {
-            Placed::Field(of) if of == ie_type && values < count => {
+            Placed::Field(of) if of == key && values < count => {
                 each(Entry::Value(values));
                 values += 1;
             }
             Placed::Raw => {
-                if raws.get(kept).is_some_and(|ie| ie.key() == ie_type) {
+                if raws.get(kept).is_some_and(|ie| ie.key() == key) {
                     each(Entry::Kept(kept));
                 }
                 kept += 1;
@@ -1600,7 +1596,7 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, mut each: 
     }
     (values..count).for_each(|nth| each(Entry::Value(nth)));
     for (at, ie) in raws.iter().enumerate().skip(kept) {
-        if ie.key() == ie_type {
+        if ie.key() == key {
             each(Entry::Kept(at));
         }
     }
@@ -1609,9 +1605,9 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, mut each: 
 /// Returns the index of value `nth` in the tree.
 ///
 /// It differs from `nth` if the row has IEs kept as octets.
-pub fn place<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, nth: usize) -> usize {
-    let kept = scope.raw().iter().any(|ie| ie.key() == ie_type);
-    match S::TABLE.row_of(ie_type).filter(|_| kept) {
+pub fn place<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>, nth: usize) -> usize {
+    let kept = scope.raw().iter().any(|ie| ie.key() == key);
+    match S::TABLE.row_of(key).filter(|_| kept) {
         Some(row) => value_positions(scope, row).get(nth).copied().unwrap_or(nth),
         None => nth,
     }
@@ -1673,7 +1669,7 @@ fn positions_of<'a, S: Scope<'a>>(
     mut each: impl FnMut(Entry, usize),
 ) -> usize {
     let mut entries = 0;
-    each_entry(scope, row.ie_type, |entry| {
+    each_entry(scope, row.key, |entry| {
         each(entry, entries);
         entries += 1;
     });
@@ -1705,10 +1701,10 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
             true => {
                 for row in table.rows {
                     let mut nth = 0;
-                    while scope.emit(row.ie_type, nth, out)? {
+                    while scope.emit(row.key, nth, out)? {
                         nth += 1;
                     }
-                    for ie in raws.iter().filter(|ie| ie.key() == row.ie_type) {
+                    for ie in raws.iter().filter(|ie| ie.key() == row.key) {
                         ie.encode(out)?;
                     }
                 }
@@ -1722,8 +1718,8 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
     // Values beyond these counts were added after decoding.
     let mut ordered = [0u32; MAX_ROWS];
     for placed in order {
-        if let Placed::Field(ie_type) = placed
-            && let Some(at) = S::position(*ie_type)
+        if let Placed::Field(key) = placed
+            && let Some(at) = S::position(*key)
         {
             ordered[at] += 1;
         }
@@ -1731,9 +1727,9 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
     let mut next_added = 0;
     let mut emit_added = |before: usize, out: &mut Vec<u8>| -> Result<(), Error<'a, S>> {
         while next_added < table.rows.len() && next_added < before {
-            let ie_type = table.rows[next_added].ie_type;
+            let key = table.rows[next_added].key;
             let mut nth = ordered[next_added] as usize;
-            while scope.emit(ie_type, nth, out)? {
+            while scope.emit(key, nth, out)? {
                 nth += 1;
             }
             next_added += 1;
@@ -1744,12 +1740,12 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
     let mut raw = scope.raw().iter();
     for placed in order {
         match placed {
-            Placed::Field(ie_type) => {
-                let Some(at) = S::position(*ie_type) else {
+            Placed::Field(key) => {
+                let Some(at) = S::position(*key) else {
                     continue;
                 };
                 emit_added(at, out)?;
-                scope.emit(*ie_type, emitted[at] as usize, out)?;
+                scope.emit(*key, emitted[at] as usize, out)?;
                 emitted[at] += 1;
             }
             Placed::Raw => {
