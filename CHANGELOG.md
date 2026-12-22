@@ -123,6 +123,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   a protocol with instances names the instance. `IeFault` alone is `IeFault<u16>`.
 - **Breaking:** the error of an accessor, `tables::Missing`, says when the IE is there but
   is empty or not decoded. Its field `length` is the length of that IE.
+- **Breaking:** `Checking::mandatory` must return 0 for a row without a mandatory role.
+  `check_scope` asks only for the others. Report an IE that such a row needs in
+  `check_scope_more`.
 - **Breaking:** `TreeProtocol::read_raw` takes the key of the row, not the type. If your
   key has an instance, write `key: Self::Key` instead of `ie_type: u16`. An IE kept as
   octets under the name of a row must have the key of that row.

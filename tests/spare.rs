@@ -62,9 +62,16 @@ macro_rules! protocol {
                             octets: octets.len(),
                         });
                     };
-                    let (content, rest) = rest.split_at(usize::from(*length));
+                    let key = (u16::from(*ie_type), *octet);
+                    let Some((content, rest)) = rest.split_at_checked(usize::from(*length)) else {
+                        return Err(IeFault::Length {
+                            key,
+                            length: u16::from(*length),
+                            available: rest.len(),
+                        });
+                    };
                     *octets = rest;
-                    Ok(((u16::from(*ie_type), *octet), content))
+                    Ok((key, content))
                 }
 
                 fn write_header(key: (u16, u8), ie: &mut [u8]) -> Result<(), Failed> {
@@ -271,7 +278,7 @@ fn check_one(octets: &[u8]) {
 /// Every message of up to 3 IEs, each with and without spare bits.
 #[test]
 fn spare_bits_change_no_value() {
-    let ies: [&[u8]; 14] = [
+    let ies: [&[u8]; 15] = [
         // A Level of each instance, also of one that the table does not have
         &[1, 0x00, 1, 7],
         &[1, 0x10, 1, 8],
@@ -288,6 +295,8 @@ fn spare_bits_change_no_value() {
         &[2, 0x00, 4, 1, 0x40, 1, 6],
         // A group that does not decode
         &[2, 0x20, 2, 1, 0x00],
+        // A group with a Level that is longer than the group
+        &[2, 0x20, 4, 1, 0x40, 9, 6],
         // An unknown type
         &[9, 0x00, 1, 0],
         &[9, 0x10, 1, 0],

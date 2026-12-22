@@ -173,6 +173,28 @@ fn found(octets: &[u8]) -> Vec<String> {
     found.iter().map(ToString::to_string).collect()
 }
 
+/// The Pair is optional in the table. `mandatory`, which returns 1 for it, changes nothing: only
+/// a malformed Pair has a deviation, not one that is absent or empty.
+#[test]
+fn a_wrong_rule_hides_no_malformed_ie() {
+    assert_eq!(found(&[1, 0, 1, 7]), Vec::<String>::new());
+    assert_eq!(found(&[1, 0, 1, 7, 3, 0, 0]), Vec::<String>::new());
+    let malformed = found(&[1, 0, 1, 7, 3, 0, 1, 9]);
+    assert_eq!(malformed.len(), 1, "{malformed:?}");
+    assert!(malformed[0].contains("IE type 3"), "{malformed:?}");
+}
+
+/// The IE type of an error has no spare bits.
+#[test]
+fn a_wrong_length_in_a_group_names_the_ie_type() {
+    // The Num in the Group has a length of 9
+    for num in [0x01, 0x21] {
+        let found = found(&[1, 0, 1, 7, 2, 0, 4, num, 0, 9, 7]);
+        let expected = "invalid length of IE type 1, instance 0 at /demo/Group";
+        assert_eq!(found, [expected]);
+    }
+}
+
 /// `Debug` hides a key, also if its header has spare bits, and what an unknown IE has.
 #[test]
 fn debug_hides_an_ie_with_spare_bits() {

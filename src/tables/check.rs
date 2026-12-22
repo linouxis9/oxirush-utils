@@ -492,7 +492,7 @@ fn mandatory_missing<'a, S: Scope<'a>>(
 fn unframed_within<P: Checking>(row: &Row<P>, ie: &P::Raw<'_>) -> Option<P::Key> {
     row.content?;
     ies::<P>(ie.content()).find_map(|ie| match ie.err()? {
-        IeFault::Length { key, .. } => Some(key),
+        IeFault::Length { key, .. } => Some(P::row_key(key)),
         IeFault::HeaderCut { .. } => Some(row.key),
     })
 }
@@ -513,6 +513,11 @@ fn raw_deviations<'a, S: Scope<'a>>(
     let table = S::TABLE;
     let raws = scope.raw();
     let positions = kept_positions(scope);
+    // `check_scope` has reported the rows with a mandatory role that lack a value.
+    let reported = |row: &Row<S::P>| {
+        S::position(row.key).is_some_and(|at| S::MANDATORY >> at & 1 == 1)
+            && <S::P as Checking>::mandatory(row, context) > scope.count(row.key)
+    };
     let mut handled: Vec<KeyOf<'a, S>> = Vec::new();
     for (at, ie) in raws.iter().enumerate() {
         let Some(row) = table.row_of(ie.key()) else {
@@ -568,9 +573,7 @@ fn raw_deviations<'a, S: Scope<'a>>(
         let finding = match (first, null) {
             // An empty IE is judged by its row.
             (true, true) => continue,
-            (true, false) if <S::P as Checking>::mandatory(row, context) > scope.count(row.key) => {
-                continue;
-            }
+            (true, false) if reported(row) => continue,
             // A receiver treats a malformed optional IE as absent, any other as
             // invalid.
             (true, false) => {
