@@ -109,6 +109,7 @@ impl Checking for Small {
 
 /// An IE kept as octets has a second member, which a tree may leave out.
 impl tables::TreeProtocol for Small {
+    const WIRE_ORDER: bool = true;
     const KEPT: &'static Takes = &Takes::Members(
         None,
         &[
@@ -641,6 +642,42 @@ fn a_value_comes_back_from_its_tree() {
         ),
     ] {
         assert_eq!(through_the_tree(octets), ies);
+    }
+}
+
+/// A tree has the IEs in the order of the message. The IEs of one type are together, also
+/// those of a type without a row.
+#[test]
+fn a_tree_has_the_ies_in_the_order_of_the_message() {
+    let octets = [
+        99, 1, 1, 3, 3, 1, 1, b'a', 98, 1, 2, 1, 2, 1, b'b', 99, 1, 3, 2, 0,
+    ];
+    let request: Request = tables::decode_scope::<Borrowing, _>(&octets).unwrap();
+    let tree = tables::scope_to_tree::<Small, _>(&request);
+    let names: Vec<&str> = tree.as_object().unwrap().keys().collect();
+    assert_eq!(names, ["99", "Session", "98", "Name", "Login"]);
+    let kept = |octets: &'static str| tree!({"octets": octets, "Length": 1});
+    assert_eq!(tree["99"], tree!([kept("01"), kept("03")]));
+    assert_eq!(tree["98"], kept("02"));
+}
+
+/// The IEs of each type without a row are one member, however many types there are.
+#[test]
+fn many_ie_types_without_a_row_have_a_member_each() {
+    let types = 100..4_000_u16;
+    let mut request = Request::default();
+    for ie_type in types.clone().chain(types.clone()) {
+        let octets = ie_type.to_be_bytes();
+        let ie = tables::Raw::new_with::<Copying>(ie_type, &octets);
+        request.raw.push(ie);
+    }
+    let tree = tables::scope_to_tree::<Small, _>(&request);
+    let members = tree.as_object().unwrap();
+    assert_eq!(members.len(), types.len());
+    for (ie_type, (name, value)) in types.zip(members) {
+        let octets = tree::octets(&ie_type.to_be_bytes());
+        assert_eq!(name, ie_type.to_string());
+        assert_eq!([&value[0]["octets"], &value[1]["octets"]], [&octets; 2]);
     }
 }
 

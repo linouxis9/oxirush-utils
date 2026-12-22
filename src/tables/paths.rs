@@ -28,6 +28,7 @@
 //! asks for it with [`TreeProtocol::WIRE_ORDER`].
 
 use alloc::borrow::Cow;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -36,7 +37,7 @@ use crate::tree::{
     Value,
 };
 
-use super::registry::{holds_secret, ie_type_info};
+use super::registry::ie_type_info;
 use super::{
     Checking, Entry, FieldValues, Form, IeTypeInfo, Key as _, MessageTypeInfo, Messages, Placed,
     Protocol, Raw, RegistryTree, Row, Scope, Table, each_entry, keep_order,
@@ -125,21 +126,21 @@ pub fn read_field<T: tree::Tree, F: FieldValues<T>>(
     Ok(())
 }
 
-// An IE that repeats more often than its row allows is a list too.
-fn put(members: &mut Map, name: Cow<'static, str>, list: bool, value: Value) {
-    match members.get_mut(&name) {
-        Some(Value::Array(entries)) => entries.push(value),
-        Some(single) => {
+// Adds an entry of a row to the member at `at`, which is the next one for the
+// first entry. An IE that repeats more often than its row allows is a list too.
+fn put(members: &mut Map, at: usize, name: Cow<'static, str>, list: bool, value: Value) {
+    if at == members.len() {
+        let value = match list {
+            true => Value::Array(alloc::vec![value]),
+            false => value,
+        };
+        return members.push(name, value);
+    }
+    match members.at_mut(at) {
+        Value::Array(entries) => entries.push(value),
+        single => {
             let first = core::mem::take(single);
             *single = Value::Array(alloc::vec![first, value]);
-        }
-        None => {
-            let value = if list {
-                Value::Array(alloc::vec![value])
-            } else {
-                value
-            };
-            members.insert(name, value);
         }
     }
 }
@@ -150,26 +151,35 @@ fn put(members: &mut Map, name: Cow<'static, str>, list: bool, value: Value) {
 pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(scope: &S) -> Value {
     let table = S::TABLE;
     let raws = scope.raw();
-    let mut members = Map::new();
-    for row in table.rows {
-        let list = row.is_list();
+    // The rows that have an entry.
+    let present = scope.present();
+    let mut present = match raws {
+        [] => present,
+        _ => raws.iter().fold(present, |present, ie| {
+            present | S::position(ie.key()).map_or(0, |row| 1 << row)
+        }),
+    };
+    let mut members = Map::with_capacity(present.count_ones() as usize);
+    while present != 0 {
+        let row = &table.rows[present.trailing_zeros() as usize];
+        present &= present - 1;
+        let (at, list) = (members.len(), row.is_list());
         each_entry(scope, row.ie_type, |entry| {
             let value = match entry {
                 Entry::Value(nth) => scope.field_tree(row.ie_type, nth),
                 Entry::Kept(at) => Some(P::raw_tree(&raws[at])),
             };
             if let Some(value) = value {
-                put(&mut members, row.name.into(), list, value);
+                put(&mut members, at, row.name.into(), list, value);
             }
         });
     }
+    // The member of each name.
+    let mut unknown = BTreeMap::new();
     for ie in raws.iter().filter(|ie| table.row_of(ie.key()).is_none()) {
-        put(
-            &mut members,
-            P::ie_name(ie.key(), Some(table)).into(),
-            false,
-            P::raw_tree(ie),
-        );
+        let name = P::ie_name(ie.key(), Some(table));
+        let at = *unknown.entry(name.clone()).or_insert(members.len());
+        put(&mut members, at, name.into(), false, P::raw_tree(ie));
     }
     if P::WIRE_ORDER && !scope.order().is_empty() {
         return Value::Object(in_wire_order::<P, S>(scope, members));
@@ -180,15 +190,16 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
 #[cold]
 fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: Map) -> Map {
     let table = S::TABLE;
-    let raws = scope.raw();
-    let mut names: Vec<Cow<'static, str>> = Vec::new();
-    let mut kept = 0;
+    let members = members.into_iter().enumerate();
+    let members = members.map(|(at, (name, value))| (name, (at, value)));
+    let mut left: BTreeMap<Cow<'static, str>, (usize, Value)> = members.collect();
+    let mut ordered = Map::with_capacity(left.len());
+    let mut kept = scope.raw().iter();
     for placed in scope.order() {
         let key = match placed {
             Placed::Field(key) => *key,
             Placed::Raw => {
-                let Some(ie) = raws.get(kept) else { continue };
-                kept += 1;
+                let Some(ie) = kept.next() else { continue };
                 ie.key()
             }
         };
@@ -196,38 +207,38 @@ fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: M
             Some(row) => row.name.into(),
             None => P::ie_name(key, Some(table)).into(),
         };
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    let mut rest: Vec<(Cow<'static, str>, Value)> = members.into_iter().collect();
-    let mut ordered = Map::new();
-    for name in names {
-        if let Some(at) = rest.iter().position(|(written, _)| *written == name) {
-            let (name, value) = rest.remove(at);
+        if let Some((_, value)) = left.remove(&name) {
             ordered.push(name, value);
         }
     }
-    for (name, value) in rest {
+    // Values that were added after decoding, in the order of the table.
+    let mut left: Vec<_> = left.into_iter().collect();
+    left.sort_by_key(|(_, (at, _))| *at);
+    for (name, (_, value)) in left {
         ordered.push(name, value);
     }
     ordered
 }
 
-// Whether this is a grouped IE with members, whose IEs are read one by one.
-fn read_by_ie<P: TreeProtocol>(ie_type: u16, held: &Value) -> bool {
+// Whether the IEs of this grouped IE are read one by one.
+fn read_by_ie(held: &Value) -> bool {
     let members = |value: &Value| value.is_object() && !is_octets(value);
-    ie_type_info::<P>(ie_type).is_some_and(|info| info.form == Form::Grouped)
-        && match held {
-            Value::Array(entries) => entries.iter().all(members),
-            held => members(held),
-        }
+    match held {
+        Value::Array(entries) => entries.iter().all(members),
+        held => members(held),
+    }
 }
 
 fn is_octets(value: &Value) -> bool {
+    let octets = |(name, _): (&str, _)| match name.as_bytes() {
+        // Fast path: most names start with another letter.
+        [b'o' | b'O', ..] => tree::same_name(name, "octets"),
+        [first, ..] if first.is_ascii_alphanumeric() => false,
+        _ => tree::same_name(name, "octets"),
+    };
     value
         .as_object()
-        .is_some_and(|members| tree::member(members, "octets").is_some())
+        .is_some_and(|members| members.iter().any(octets))
 }
 
 /// Adds the full path to an error of [`tree::from_value`].
@@ -283,59 +294,80 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
         return reading.secret(|reading| Err(reading.mismatch("an object of IEs", value)));
     };
     let table = S::TABLE;
-    let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
     let mut scope = S::default();
-    let mut placed: Vec<(usize, Placed<P::Key>)> = Vec::new();
-    let mut kept: Vec<(usize, P::Raw<'a>)> = Vec::new();
-    let mut rows_written: Vec<(usize, &str)> = Vec::new();
+    let mut entries = Entries {
+        placed: Vec::with_capacity(members.len()),
+        kept: Vec::new(),
+    };
+    // One bit for each row, and the row after the last one.
+    let (mut rows_written, mut next) = (0_u128, 0);
     for (index, (written, held)) in members.iter().enumerate() {
-        let (at, ie_type) = written_ie::<P>(table, &names, written, &mut rows_written, reading)?;
+        let (at, ie_type) = written_ie::<P>(table, next, written, reading)?;
+        if let Some(at) = at {
+            if rows_written >> at & 1 == 1 {
+                let row = table.rows[at].name;
+                let mut names = members.iter().map(|(name, _)| name);
+                let before = names.find(|name| row_index(table, 0, name) == Some(at));
+                let before = before.unwrap_or(row);
+                let why =
+                    alloc::format!("duplicate IE {row}, written as {before:?} and {written:?}");
+                return Err(reading.refuse(ErrorKind::Value, why));
+            }
+            rows_written |= 1 << at;
+            next = at + 1;
+        }
         // An absent member
         if held.is_null() {
             continue;
         }
         let row = at.map(|at| &table.rows[at]);
-        let octets = match held {
-            Value::Array(entries) => entries.iter().all(is_octets),
-            held => is_octets(held),
-        };
+        // An error must not show a secret.
+        let info = ie_type_info::<P>(ie_type);
+        let secret = P::holds_secret(ie_type)
+            || info.is_some_and(|info| {
+                info.secret && !(info.form == Form::Grouped && read_by_ie(held))
+            });
         let label = match row {
             Some(row) => Cow::Borrowed(row.name),
             None if reading.is_secret() => Cow::Borrowed("IE"),
             None => Cow::Owned(String::from(written)),
         };
-        let read = reading.within(label, held, |held, reading| {
-            if row.is_none() && !octets {
+        let position = match P::WIRE_ORDER {
+            true => index,
+            false => at.unwrap_or(usize::MAX),
+        };
+        reading.within(label, held, |held, reading| {
+            let octets = || match held {
+                Value::Array(entries) => entries.iter().all(is_octets),
+                held => is_octets(held),
+            };
+            if row.is_none() && !octets() {
                 let why = alloc::format!(
                     "expected {{\"octets\": ...}} for an IE that is not in {}",
                     table.name
                 );
                 return Err(reading.refuse(ErrorKind::Value, why));
             }
-            // An error must not show a secret.
-            let secret = P::holds_secret(ie_type)
-                || !read_by_ie::<P>(ie_type, held) && holds_secret::<P>(ie_type);
             reading.secret_if(secret, |reading| {
-                read_ies(&mut scope, row, ie_type, held, reading)
+                read_ies(
+                    &mut scope,
+                    row,
+                    ie_type,
+                    held,
+                    position,
+                    &mut entries,
+                    reading,
+                )
             })
         })?;
-        let position = match P::WIRE_ORDER {
-            true => index,
-            false => at.unwrap_or(usize::MAX),
-        };
-        for ie in read {
-            match ie {
-                Some(ie) => {
-                    kept.push((position, ie));
-                    placed.push((position, Placed::Raw));
-                }
-                None => {
-                    if let Some(row) = row {
-                        placed.push((position, Placed::Field(row.ie_type)));
-                    }
-                }
-            }
-        }
+    }
+    let Entries {
+        mut placed,
+        mut kept,
+    } = entries;
+    // Fast path: the order is that of the table.
+    if kept.is_empty() && !P::WIRE_ORDER {
+        return Ok(scope);
     }
     // A stable sort: the entries of a row keep their order.
     placed.sort_by_key(|(position, _)| *position);
@@ -348,14 +380,33 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     Ok(scope)
 }
 
-fn written_ie<'w, P: TreeProtocol>(
+// The IEs that were read, each with the position of its member.
+struct Entries<P: Protocol, R> {
+    placed: Vec<(usize, Placed<P::Key>)>,
+    kept: Vec<(usize, R)>,
+}
+
+// Finds a row as `tree::named` does. The names of the rows differ, so that the
+// search for the exact name can start anywhere.
+fn row_index<P: Protocol>(table: &Table<P>, next: usize, written: &str) -> Option<usize> {
+    let (before, after) = table.rows.split_at(next);
+    let exact = |rows: &[Row<P>]| rows.iter().position(|row| tree::same(row.name, written));
+    if let Some(at) = exact(after) {
+        return Some(next + at);
+    }
+    exact(before).or_else(|| {
+        let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
+        tree::named(&names, written)
+    })
+}
+
+fn written_ie<P: TreeProtocol>(
     table: &Table<P>,
-    names: &[&str],
-    written: &'w str,
-    rows_written: &mut Vec<(usize, &'w str)>,
+    next: usize,
+    written: &str,
     reading: &mut Reading,
 ) -> Result<(Option<usize>, u16), Refused> {
-    let at = tree::named(names, written);
+    let at = row_index(table, next, written);
     let Some(ie_type) = at
         .map(|at| table.rows[at].ie_type.ie_type())
         .or_else(|| type_of_name::<P>(written))
@@ -364,68 +415,65 @@ fn written_ie<'w, P: TreeProtocol>(
             ErrorKind::NoSuchMember,
             match reading.is_secret() {
                 true => alloc::format!("unknown IE in {}", table.name),
-                false => no_such_ie::<P>(table, names, written),
+                false => {
+                    let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
+                    no_such_ie::<P>(table, &names, written)
+                }
             },
         ));
     };
-    match at {
-        Some(at) => {
-            if let Some((_, before)) = rows_written.iter().find(|(row, _)| *row == at) {
-                let row = table.rows[at].name;
-                let why =
-                    alloc::format!("duplicate IE {row}, written as {before:?} and {written:?}");
-                return Err(reading.refuse(ErrorKind::Value, why));
-            }
-            rows_written.push((at, written));
-        }
-        None if P::Key::BY_TYPE => {
-            if let Some(row) = row_of_type::<P>(table, ie_type) {
-                let why = alloc::format!(
-                    "expected the name {}, found the IE type {written:?}",
-                    row.name
-                );
-                return Err(reading.refuse(ErrorKind::NoSuchMember, why));
-            }
-        }
-        None => {}
+    if at.is_none()
+        && P::Key::BY_TYPE
+        && let Some(row) = row_of_type::<P>(table, ie_type)
+    {
+        let why = alloc::format!(
+            "expected the name {}, found the IE type {written:?}",
+            row.name
+        );
+        return Err(reading.refuse(ErrorKind::NoSuchMember, why));
     }
     Ok((at, ie_type))
 }
 
-// `None` stands for a value, `Some` for an IE kept as octets.
 fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
     scope: &mut S,
     row: Option<&Row<P>>,
     ie_type: u16,
     held: &Value,
+    position: usize,
+    entries: &mut Entries<P, P::Raw<'a>>,
     reading: &mut Reading,
-) -> Result<Vec<Option<P::Raw<'a>>>, Refused> {
+) -> Result<(), Refused> {
     let list = row.is_some_and(Row::is_list);
-    let mut read = Vec::new();
+    let mut has_value = false;
     let mut entry = |value: &Value, reading: &mut Reading| -> Result<(), Refused> {
-        if is_octets(value) || row.is_none() {
-            let raw = P::read_raw(ie_type, value, reading)?;
-            if row.is_none()
-                && let Some(row) = S::TABLE.rows.iter().find(|row| row.ie_type == raw.key())
-            {
-                let why = alloc::format!("expected the name {} for an IE of this type", row.name);
-                return Err(reading.refuse(ErrorKind::Value, why));
+        let row = match row {
+            Some(row) if !is_octets(value) => row,
+            _ => {
+                let raw = P::read_raw(ie_type, value, reading)?;
+                if row.is_none()
+                    && let Some(row) = S::TABLE.rows.iter().find(|row| row.ie_type == raw.key())
+                {
+                    let why =
+                        alloc::format!("expected the name {} for an IE of this type", row.name);
+                    return Err(reading.refuse(ErrorKind::Value, why));
+                }
+                entries.kept.push((position, raw));
+                entries.placed.push((position, Placed::Raw));
+                return Ok(());
             }
-            read.push(Some(raw));
-            return Ok(());
-        }
+        };
         // A row that cannot repeat has one value, but may also have IEs kept as
         // octets.
-        if !list && read.iter().any(Option::is_none) {
+        if !list && has_value {
             return Err(reading.refuse(
                 ErrorKind::Value,
                 "expected one value, and {\"octets\": ...} for each repetition",
             ));
         }
-        if let Some(row) = row {
-            scope.read_field(row.ie_type, value, reading)?;
-        }
-        read.push(None);
+        scope.read_field(row.ie_type, value, reading)?;
+        entries.placed.push((position, Placed::Field(row.ie_type)));
+        has_value = true;
         Ok(())
     };
     match held {
@@ -435,7 +483,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
         _ if list => return Err(reading.mismatch("a list", held)),
         single => entry(single, reading)?,
     }
-    Ok(read)
+    Ok(())
 }
 
 fn no_such_ie<P: TreeProtocol>(table: &Table<P>, names: &[&str], written: &str) -> String {

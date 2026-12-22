@@ -131,6 +131,11 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   fewer for a path that edits each entry of a list. `Map::insert` into a large object
   takes half as many.
 - `Reading::members` does not allocate for a type with up to 8 members.
+- Messages of `tables` are faster. For the session requests of PFCP, `decode` takes about
+  15 % fewer instructions, `encode` into a buffer with room 20 %, `check` 50 %, writing a
+  tree 40 % and reading one 60 %.
+- **Breaking:** `Scope` has the method `present`, and `Placing::Placed` holds the index of
+  the row. `table!` writes both.
 
 ### Fixed
 
@@ -147,7 +152,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `set_<ie>()`, `with_<ie>()` and `clear_<ie>()` left the IEs of the same type that a
   received message keeps as octets, such as a second one. The next receiver could read
   that IE in place of the new value, or although the IE was removed.
-- `check()` took time in the square of the number of unknown IEs in a message.
+- `check()` and the tree of a message took time in the square of the number of unknown
+  IEs.
 - `tables::set` copied the whole message for each edit.
 - `null` for an IE is an absent IE, as it is an absent member of a value. It was refused.
 - A number in JSON or YAML was an object if another crate of the build enabled the

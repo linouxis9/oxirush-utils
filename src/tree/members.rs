@@ -22,6 +22,7 @@ use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 /// A type that converts to and from a tree.
 ///
@@ -297,6 +298,9 @@ pub struct Read<'v> {
     names: &'static [&'static str],
     // In the order of the names. A member may be `null`.
     values: Values<'v>,
+    // The name after the last one that was read. A type reads its members in
+    // the order of the names.
+    next: Cell<usize>,
 }
 
 // Most types have few members, whose values need no allocation.
@@ -363,9 +367,16 @@ impl<'v> Read<'v> {
 
     // Returns `None` for `null`, which counts as absent.
     fn value(&self, name: &str) -> Option<&'v Value> {
-        let position = self.names.iter().position(|known| same(known, name));
-        self.values.as_slice()[position.expect("a member that its type lists")]
-            .filter(|value| !value.is_null())
+        let next = self.next.get();
+        let position = match self.names.get(next) {
+            Some(known) if *known == name => next,
+            _ => {
+                let position = self.names.iter().position(|known| same(known, name));
+                position.expect("a member that its type lists")
+            }
+        };
+        self.next.set(position + 1);
+        self.values.as_slice()[position].filter(|value| !value.is_null())
     }
 }
 
@@ -373,7 +384,7 @@ impl Reading {
     fn new() -> Self {
         Self {
             at: Names {
-                first: [Name::Entry(0); 8],
+                first: [const { Name::Entry(0) }; 8],
                 others: Vec::new(),
                 count: 0,
             },
@@ -480,6 +491,7 @@ impl Reading {
         let mut read = Read {
             names,
             values: Values::absent(names.len()),
+            next: Cell::new(0),
         };
         let values = read.values.as_mut_slice();
         let mut next = 0;
