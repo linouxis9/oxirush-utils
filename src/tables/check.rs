@@ -91,8 +91,8 @@ impl<K: Key> fmt::Display for TableFinding<K> {
 
 /// How a protocol reports what is wrong with a scope.
 ///
-/// Only the first four items are required. The others adapt the checks to the
-/// specification of a protocol.
+/// Only the two types, `context`, `interfaces` and `deviation` are required. The
+/// others adapt the checks to the specification of a protocol.
 pub trait Checking: Registry {
     /// What a check reports. Usually [`Deviation`].
     type Deviation: Deviate + core::fmt::Debug;

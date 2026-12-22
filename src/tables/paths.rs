@@ -783,7 +783,7 @@ fn room<P: TreeProtocol>(
     match (value?, of) {
         (Value::Array(entries), _) if list && tree::position(segment) == Some(entries.len()) => {
             let entry = match of {
-                Of::List(_) => Value::Object(Map::new()),
+                Of::List(row) if row.content.is_some() => Value::Object(Map::new()),
                 _ => Value::Null,
             };
             let mut grown = entries.clone();
@@ -898,7 +898,7 @@ fn row_of_path<P: TreeProtocol>(
 ///
 /// Same as [`tree::select_in`], and:
 ///
-/// - `Path`: the path is empty or is that of all IEs.
+/// - `Path`: the path is empty.
 /// - `NothingSelected`: the path goes below a value that is absent.
 pub fn set<P: TreeProtocol>(
     tree: &mut Value,

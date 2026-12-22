@@ -229,7 +229,9 @@
 //!     }
 //! }
 //!
-//! impl tables::TreeProtocol for Demo {}
+//! impl tables::TreeProtocol for Demo {
+//!     const HEADER_MEMBERS: &'static [&'static str] = &["sequence"];
+//! }
 //!
 //! fn main() {
 //!     // Create a message and encode it
@@ -326,7 +328,7 @@ pub trait Protocol: Debug + Sized + 'static {
 
     /// The size of the header of an IE, in octets.
     const HEADER: usize;
-    /// The path of the IEs of a message, such as `/pfcp`.
+    /// The path of the IEs of a message, such as `/pfcp`. It starts with a `/`.
     const ROOT: &'static str;
 
     /// Splits the first IE off `octets`, which are not empty, and returns its
@@ -859,7 +861,7 @@ pub struct Row<P: Protocol> {
     pub ie_type: P::Key,
     /// The rows of the specification that this row stands for, usually one.
     pub roles: &'static [Role<P>],
-    /// The table of a grouped IE, if its content depends on the parent.
+    /// The table of a grouped IE, or `None` for any other value.
     pub content: Option<&'static Table<P>>,
     /// Whether a check evaluates the condition of this row.
     pub checked: bool,
@@ -925,6 +927,28 @@ pub const fn check_keys(keys: &[(u16, Option<u8>)]) {
     }
 }
 
+/// Fails to compile if a member of a tree is named `octets`, in any case: an object
+/// with it is an IE kept as octets.
+#[doc(hidden)]
+pub const fn check_members(names: &[&str]) {
+    let octets = b"octets";
+    let mut at = 0;
+    while at < names.len() {
+        let (name, mut same) = (names[at].as_bytes(), 0);
+        while same < name.len()
+            && same < octets.len()
+            && name[same].to_ascii_lowercase() == octets[same]
+        {
+            same += 1;
+        }
+        assert!(
+            same < octets.len() || name.len() != octets.len(),
+            "a field or a row cannot have the name `Octets`: an object with it is an IE kept as octets"
+        );
+        at += 1;
+    }
+}
+
 /// Fails to compile if `table!` has another number than `ies!` or `messages!`.
 #[doc(hidden)]
 pub const fn check_number(table: u16, list: u16) {
@@ -935,7 +959,7 @@ pub const fn check_number(table: u16, list: u16) {
 }
 
 /// Returns how many IEs the roles allow together, `usize::MAX` for any number.
-#[allow(dead_code)]
+#[doc(hidden)]
 pub const fn capacity<P: Protocol>(roles: &[Role<P>]) -> usize {
     let mut at = 0;
     let mut most = 0usize;
@@ -1646,19 +1670,19 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
         return Ok(());
     }
     // Values beyond these counts were added after decoding.
-    let mut ordered = [0u16; MAX_ROWS];
+    let mut ordered = [0u32; MAX_ROWS];
     for placed in order {
         if let Placed::Field(ie_type) = placed
             && let Some(at) = S::position(*ie_type)
         {
-            ordered[at] = ordered[at].saturating_add(1);
+            ordered[at] += 1;
         }
     }
     let mut next_added = 0;
     let mut emit_added = |before: usize, out: &mut Vec<u8>| -> Result<(), Error<'a, S>> {
         while next_added < table.rows.len() && next_added < before {
             let ie_type = table.rows[next_added].ie_type;
-            let mut nth = usize::from(ordered[next_added]);
+            let mut nth = ordered[next_added] as usize;
             while scope.emit(ie_type, nth, out)? {
                 nth += 1;
             }
@@ -1666,7 +1690,7 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
         }
         Ok(())
     };
-    let mut emitted = [0u16; MAX_ROWS];
+    let mut emitted = [0u32; MAX_ROWS];
     let mut raw = scope.raw().iter();
     for placed in order {
         match placed {
@@ -1675,8 +1699,8 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
                     continue;
                 };
                 emit_added(at, out)?;
-                scope.emit(*ie_type, usize::from(emitted[at]), out)?;
-                emitted[at] = emitted[at].saturating_add(1);
+                scope.emit(*ie_type, emitted[at] as usize, out)?;
+                emitted[at] += 1;
             }
             Placed::Raw => {
                 if let Some(ie) = raw.next() {

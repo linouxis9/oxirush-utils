@@ -414,6 +414,13 @@ fn many_unknown_ies_have_paths_in_linear_time() {
     );
 }
 
+/// More IEs of one row than a `u16` counts, before a row of the table that comes first.
+#[test]
+fn many_ies_out_of_order_keep_their_octets() {
+    let octets = [[0x31, b'a'].repeat(70_000), vec![0x11, 0x71]].concat();
+    assert_eq!(encoded(&request(&octets)), octets);
+}
+
 fn encoded(request: &Request) -> Vec<u8> {
     let mut octets = Vec::new();
     Body::from(request.clone()).encode(&mut octets).unwrap();
@@ -832,5 +839,7 @@ fn a_table_does_not_compile_with_a_wrong_number() {
     tables::check_keys(&[(1, None), (2, None)]);
     tables::check_keys(&[(1, Some(0)), (1, Some(1)), (2, Some(0))]);
     assert!(refused(|| tables::check_number(9, 2)));
+    assert!(refused(|| tables::check_members(&["Flags", "Octets"])));
+    tables::check_members(&["Octet", "Octets of the user", "unknown octets"]);
     tables::check_number(2, 2);
 }

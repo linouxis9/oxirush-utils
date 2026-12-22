@@ -667,6 +667,9 @@ macro_rules! reads_itself {
 ///
 /// A value with one field and no flags has the tree of that field.
 ///
+/// If the macro writes trees, a field cannot have the name `Octets`:
+/// `{"octets": ...}` is an IE kept as octets.
+///
 /// If a field is a secret, such as [`SecretLv8`](crate::fields::SecretLv8),
 /// `Debug` prints only the size of each field that can have a part of it if a
 /// length is wrong.

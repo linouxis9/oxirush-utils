@@ -163,6 +163,7 @@ table! {
     group Group = 5, "Group", "Table 7.5" {
         name: "Name" O Name<'a>,
         session: "Session" O Session<'a>,
+        proofs: "Proof" O* Proof<'a>,
     }
 }
 
@@ -463,4 +464,18 @@ fn no_error_of_a_path_shows_a_secret() {
         }
     }
     assert!(errors > 20, "{errors}");
+}
+
+/// A value that is absent is set as a whole, also when it is the first of a list. The
+/// grouped IEs and the lists on the way are created.
+#[test]
+fn an_edit_creates_no_value_from_one_member() {
+    let mut message = tree!({"message": "Request", "ies": {}});
+    for path in ["/small/Login/Level", "/small/Group/0/Proof/0/Method"] {
+        let error = tables::set::<Small>(&mut message, path, 5).unwrap_err();
+        assert_eq!(error.kind(), tree::ErrorKind::NothingSelected, "{error}");
+    }
+    assert_eq!(message["ies"], tree!({}));
+    tables::set::<Small>(&mut message, "/small/Group/0/Name", "a").unwrap();
+    assert_eq!(message["ies"], tree!({"Group": [{"Name": "a"}]}));
 }

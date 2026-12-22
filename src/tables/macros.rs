@@ -45,6 +45,9 @@
 /// | `absent(\|scope\| scope.flow.is_empty())` | A check reports the IE if it is present although the condition holds |
 /// | `if \|scope\| scope.name.is_some()` | A check reports the IE if it is missing although the condition holds |
 ///
+/// A grouped IE cannot contain itself. A row cannot have the name `Octets` if the
+/// macro writes trees, because `{"octets": ...}` is an IE kept as octets.
+///
 /// `roles` is for rows of the specification that have the same IE type: they
 /// share one field, because two rows of a table cannot have the same IE type and
 /// instance. The `M`, `C` or `O` before the type of the value decides whether
@@ -153,7 +156,7 @@ macro_rules! __table {
                 #[doc = concat!("The ", $row, " IE.")]
                 pub $field: $crate::__table!(@field [$(* $($max)?)?] $p ($vty $(<$vlt>)?) [$($vlt)?]),
             )*
-            /// IEs kept as octets: unknown, malformed or repeated too often.
+            /// IEs kept as octets: empty, unknown, malformed or repeated too often.
             pub raw: $crate::__alloc::vec::Vec<$crate::__table!(@raw $raw 'a, $proto)>,
             /// The original order of the IEs. Empty if it is that of the table.
             pub order: $crate::tables::Order<$proto>,
@@ -439,6 +442,7 @@ macro_rules! __table {
         $crate::__table!(@kind {$proto, $tree} $kind $ty);
 
         $crate::__if_tree! { $tree {
+            const _: () = $crate::tables::check_members(&[$($row),*]);
             // A table without rows leaves the arguments unused.
             #[allow(unused_variables, unused_mut, unused_assignments)]
             impl<'a> $crate::tables::TreeScope<'a> for $ty<'a> {
@@ -960,6 +964,11 @@ macro_rules! ies {
         $( $crate::__ies!(@impls $num $name [$crate::__ies!(@length $form $(($fixed))?)] $($($ty $(<$tlt>)?),+)?); )*
 
         $crate::__if_tree! { $tree {
+            const _: () = {
+                #[allow(unused_imports)]
+                use $crate::tables::Codec as _;
+                $( $crate::tables::check_members($crate::__ies!(@members $form $($($ty),+)?)); )*
+            };
             impl $crate::tables::RegistryTree for $proto {
                 fn takes_of(ie_type: u16) -> Option<&'static $crate::tree::Takes> {
                     #[allow(unused_imports)]
@@ -1075,7 +1084,7 @@ macro_rules! __ies {
 /// | `check(context)` | Returns everything that is wrong with the IEs |
 /// | `ies_tree()` | Returns the tree of the IEs |
 /// | `from_ies_tree(kind, value, reading)` | Reads the IEs from a tree. `kind` is `Ok(index)` in `MESSAGE_TYPES`, or `Err(number)` for an unknown type |
-/// | `heap_size()` | Returns the memory that the IEs use |
+/// | `heap_size()` | Returns the size of the lists and boxes of the IEs, without the octets that the values own |
 #[macro_export]
 macro_rules! messages {
     (protocol: $proto:ty, tree: $tree:tt; $( $code:literal $ty:ident $([$($interface:ident)*])? ),* $(,)?) => { $crate::fields::__pastey::paste! {
