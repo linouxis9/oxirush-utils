@@ -150,12 +150,12 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `tree::Error` is one pointer (it was 56 octets), so a `Result` of it is smaller.
 - `Debug` of an empty `Octets` prints `[]` instead of nothing.
 - Identities are faster. `to_string()` of a SUPI, a GUTI, a TAI or the SUCI of an IMSI
-  with the null scheme allocates once and takes 40 to 80 % fewer instructions.
+  with the null scheme allocates once and takes 55 to 85 % fewer instructions.
   Decoding the SUCI of an IMSI allocates once, and decoding an IMSI or an IMEISV does
   not allocate.
-- `tree::set`, `remove` and `insert` take about 40 % fewer instructions, and 60 %
-  fewer for a path that edits each entry of a list. `Map::insert` into a large object
-  takes half as many.
+- `tree::set`, `remove` and `insert` take about 20 % fewer instructions, and `set` and
+  `remove` 60 % fewer for a path to each entry of a list. `Map::insert` into a large
+  object takes less than half as many.
 - `Reading::members` does not allocate for a type with up to 8 members.
 - Messages of `tables` take fewer instructions to decode, encode and check, and so do
   their trees.
