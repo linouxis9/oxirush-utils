@@ -109,10 +109,9 @@ pub(crate) use members::not_a_member;
 pub use members::{Members, Read, Reading, Refused, Tree, from_value, member, read};
 pub use path::{AsPath, Path, escape, position, segments};
 pub use takes::Takes;
-pub(crate) use value::same;
 pub use value::{Entry, Map, Number, Value};
 #[cfg(feature = "tables")]
-pub(crate) use walk::open_and_set;
+pub(crate) use {value::same, walk::open_and_set};
 
 // `tree!` needs `vec!` in a crate without `std`.
 #[doc(hidden)]
