@@ -241,6 +241,7 @@ If you implement the traits yourself:
 | `Checking::unframed_within` | Nothing |
 | `Scope::table()`, `Scope::plain()`, `Scope::held()` | `Scope::TABLE`, `Scope::is_plain()`, `Scope::heap_size()` |
 | `tables::check_values` | `tables::check_field` |
+| `tables::check_row` | Nothing: `check_field` and `check_scope` check the row too |
 | `fn decode_push(list: &mut Vec<Self>, octets: &[u8]) -> bool` | `fn decode_push<'i, M: MakeOctets<'i, 'a>>(list: &mut impl Entries<Self>, octets: &'i [u8]) -> bool` |
 | `tables::decode_scope(octets)` | `decode_scope::<Borrowing, _>(octets)`, or `Copying` for a scope that borrows nothing |
 | `tables::decode_scope_into(&mut scope, octets)` | `decode_scope_sized::<M, _>(&mut scope, octets, false)` |

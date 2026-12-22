@@ -153,13 +153,9 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
     let table = S::TABLE;
     let raws = scope.raw();
     // The rows that have an entry.
-    let present = scope.present();
-    let mut present = match raws {
-        [] => present,
-        _ => raws.iter().fold(present, |present, ie| {
-            present | S::position(ie.key()).map_or(0, |row| 1 << row)
-        }),
-    };
+    let mut present = raws.iter().fold(scope.present(), |present, ie| {
+        present | S::position(ie.key()).map_or(0, |row| 1 << row)
+    });
     let mut members = Map::with_capacity(present.count_ones() as usize);
     while present != 0 {
         let row = &table.rows[present.trailing_zeros() as usize];
@@ -182,7 +178,13 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
     let mut unknown = BTreeMap::new();
     for ie in raws.iter().filter(|ie| table.row_of(ie.key()).is_none()) {
         let name = P::ie_name(ie.key(), Some(table));
-        let at = *unknown.entry(name.clone()).or_insert(members.len());
+        let at = match unknown.get(&name) {
+            Some(at) => *at,
+            None => {
+                unknown.insert(name.clone(), members.len());
+                members.len()
+            }
+        };
         put(&mut members, at, name.into(), false, P::raw_tree(ie));
     }
     if P::WIRE_ORDER && !scope.order().is_empty() {
@@ -261,15 +263,11 @@ fn read_by_ie(held: &Value) -> bool {
 }
 
 fn is_octets(value: &Value) -> bool {
-    let octets = |(name, _): (&str, _)| match name.as_bytes() {
-        // Fast path: most names start with another letter.
-        [b'o' | b'O', ..] => tree::same_name(name, "octets"),
-        [first, ..] if first.is_ascii_alphanumeric() => false,
-        _ => tree::same_name(name, "octets"),
-    };
-    value
-        .as_object()
-        .is_some_and(|members| members.iter().any(octets))
+    value.as_object().is_some_and(|members| {
+        members
+            .iter()
+            .any(|(name, _)| tree::same_name(name, "octets"))
+    })
 }
 
 /// Adds the full path to an error of [`tree::from_value`].

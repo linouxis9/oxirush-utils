@@ -21,7 +21,7 @@
 const FOLDED: [u8; 256] = {
     let mut folded = [0; 256];
     let mut octet = 0;
-    while octet < 128 {
+    while octet < folded.len() {
         if (octet as u8).is_ascii_alphanumeric() {
             folded[octet] = (octet as u8).to_ascii_lowercase();
         }

@@ -305,7 +305,7 @@ pub use paths::{
 };
 
 pub use check::{
-    Checking, Deviation, Problem, TableFinding, as_read, check_field, check_row, check_scope,
+    Checking, Deviation, Problem, TableFinding, as_read, check_field, check_scope,
     condition_absent, condition_missing, kept_path, presence, taken,
 };
 #[cfg(feature = "tree")]
@@ -1039,10 +1039,7 @@ impl<P: Protocol> Row<P> {
                 let needed = role.presence.is_mandatory() && role.interfaces.covers(interfaces);
                 usize::from(needed && role.interfaces.has(interfaces))
             }
-            roles if roles.iter().any(|role| role.presence.is_mandatory()) => {
-                on_roles(roles, interfaces).map_or(0, |on| on.needed)
-            }
-            _ => 0,
+            roles => on_roles(roles, interfaces).map_or(0, |on| on.needed),
         }
     }
 
@@ -1505,7 +1502,6 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
         // Fast path: a value after those before it.
         if let Placing::Placed(row) = placing
             && order.is_none()
-            && !body.is_empty()
             && rank(row, false) >= last
         {
             last = rank(row, false);

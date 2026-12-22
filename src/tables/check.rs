@@ -316,24 +316,10 @@ pub fn presence<P: Checking>(row: &Row<P>, context: P::Context) -> Presence {
         .unwrap_or(Presence::Optional)
 }
 
-/// Checks that a row may have `count` IEs.
-///
-/// Returns `true` if the interface has the row.
+// Checks that a row may have `count` IEs. Returns its rules, if the interface
+// has it.
 #[inline]
-pub fn check_row<P: Checking>(
-    table: &'static Table<P>,
-    row: &Row<P>,
-    count: usize,
-    path: &Path<'_>,
-    context: P::Context,
-    found: &mut Vec<P::Deviation>,
-) -> bool {
-    row_on(table, row, count, path, context, found).is_some()
-}
-
-// As `check_row`. Returns the rules of the row, if the interface has it.
-#[inline]
-fn row_on<P: Checking>(
+fn check_row<P: Checking>(
     table: &'static Table<P>,
     row: &Row<P>,
     count: usize,
@@ -402,7 +388,7 @@ pub fn check_field<'a, 'v, T, F, S>(
     }
     let table = S::TABLE;
     let row = &table.rows[at];
-    let Some(on) = row_on(table, row, values.len(), path, context, found) else {
+    let Some(on) = check_row(table, row, values.len(), path, context, found) else {
         return;
     };
     let kept = scope.raw().iter().any(|ie| ie.key() == row.key);
@@ -442,7 +428,7 @@ pub fn check_scope<'a, S: Scope<'a>>(
         let row = &table.rows[mandatory.trailing_zeros() as usize];
         mandatory &= mandatory - 1;
         let needed = <S::P as Checking>::mandatory(row, context);
-        if needed > 0 && scope.count(row.key) < needed {
+        if scope.count(row.key) < needed {
             mandatory_missing(scope, row, needed, path, context, found);
         }
     }
