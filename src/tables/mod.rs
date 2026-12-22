@@ -370,6 +370,9 @@ pub trait Protocol: Debug + Sized + 'static {
     /// into its field, and its key is kept in the order of the scope. So it
     /// encodes to the same octets.
     ///
+    /// The [`IeFault`] of `next_ie` has the key without these bits. For the tree,
+    /// `TreeProtocol::raw_tree` and `read_raw` must write and read them.
+    ///
     /// By default, this is `key`.
     #[inline]
     fn row_key(key: Self::Key) -> Self::Key {

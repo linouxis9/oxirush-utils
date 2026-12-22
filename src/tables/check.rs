@@ -220,6 +220,9 @@ pub trait Checking: Registry {
     /// By default, this is the name of its row or of its type. It is the number
     /// of the type if there is no name, or if a row of another type has a
     /// similar name.
+    ///
+    /// The name of an IE without a row must not be that of a row: a tree has each name
+    /// once.
     fn ie_name(key: Self::Key, table: Option<&Table<Self>>) -> String {
         if let Some(row) = table.and_then(|table| table.row_of(key)) {
             return row.name.into();

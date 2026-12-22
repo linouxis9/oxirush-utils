@@ -1194,6 +1194,8 @@ pub fn insert_in<F: Family, P: AsPath + ?Sized>(
 /// A misspelled last name adds a new member.
 /// [`from_value`](crate::tree::from_value) then reports it.
 ///
+/// With `*` for the members of one object, the time grows with the square of their number.
+///
 /// ```
 /// use oxirush_utils::tree;
 ///
@@ -1221,6 +1223,8 @@ pub fn set<P: AsPath + ?Sized>(
 }
 
 /// Removes the value at `path`.
+///
+/// With `*` for the members of one object, the time grows with the square of their number.
 ///
 /// ```
 /// use oxirush_utils::tree;
