@@ -590,6 +590,13 @@ impl<'a, const BITS: u32> FieldTree<'a> for Number<BITS> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct U40(pub u64);
 
+impl From<u32> for U40 {
+    #[inline]
+    fn from(number: u32) -> Self {
+        Self(number.into())
+    }
+}
+
 impl<'a> Field<'a> for U40 {
     const OCTETS: Option<usize> = Some(5);
 

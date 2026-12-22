@@ -44,6 +44,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `reading.member(&members, "sst", u8::from_tree)?`.
 - `Protocol::row_key`: an IE with spare bits in its header is decoded into its field.
   `TreeProtocol::SPARE` shows these bits in the tree of a grouped IE.
+- `fields::U40` is created from a `u32`: `rate = 128.into()`.
 - `bits!` accepts an array: `struct Flags([u8; 2])`.
 - **Breaking:** a struct of `bits!` with a single field that is not a flag implements
   `From` for the value of the field. Remove your own `From` for it.
