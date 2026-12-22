@@ -153,7 +153,11 @@ impl RoutingIndicator {
 
     /// Returns the digits.
     pub fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.digits[..usize::from(self.length)]).unwrap_or_default()
+        core::str::from_utf8(self.digits()).unwrap_or_default()
+    }
+
+    fn digits(&self) -> &[u8] {
+        &self.digits[..usize::from(self.length)]
     }
 
     /// Encodes the routing indicator as a 5GS mobile identity does.
@@ -287,7 +291,7 @@ impl ImsiSuci {
         routing_indicator: RoutingIndicator,
         msin: String,
     ) -> Result<Self, Error> {
-        decimal("msin", &msin, 1, 15 - plmn.digits().len())?;
+        decimal("msin", &msin, 1, plmn.msin_length())?;
         Ok(Self {
             plmn,
             routing_indicator,
@@ -402,13 +406,13 @@ impl ImsiSuci {
         octets.extend_from_slice(&self.plmn.to_nas_octets());
         octets.extend_from_slice(&self.routing_indicator.to_nas_octets());
         octets.extend_from_slice(&[self.scheme.0, self.key_id]);
-        match self.msin() {
-            // Each octet holds two digits, as in `tbcd::encode`.
-            Some(msin) => octets.extend(msin.as_bytes().chunks(2).map(|pair| {
+        match self.scheme.is_null() {
+            // Each octet holds two digits of the MSIN, as in `tbcd::encode`.
+            true => octets.extend(self.output.chunks(2).map(|pair| {
                 let high = pair.get(1).map_or(FILLER, |digit| digit - b'0');
                 high << 4 | (pair[0] - b'0')
             })),
-            None => octets.extend_from_slice(&self.output),
+            false => octets.extend_from_slice(&self.output),
         }
         octets
     }
@@ -491,12 +495,11 @@ impl ImsiSuci {
                 tbcd::each(read.output, |character| {
                     length += 1;
                     if !character.is_ascii_digit() && other.is_none() {
-                        other = Some(character);
+                        other = Some(char::from(character));
                     }
                 })
                 .map_err(|error| error.of("msin"))?;
-                let longest = 15 - read.plmn.digits().len();
-                decimal_count("msin", other, length, 1, longest)?;
+                decimal_count("msin", other, length, 1, read.plmn.msin_length())?;
             }
             false => {
                 concealing_key(read.key_id)?;
@@ -586,7 +589,7 @@ pub(super) fn concealing_key(key_id: u8) -> Result<(), Error> {
 
 #[cfg(feature = "alloc")]
 fn output_length(plmn: Plmn, scheme: ProtectionScheme, length: usize) -> Option<Error> {
-    let input = (15 - plmn.digits().len()).div_ceil(2);
+    let input = plmn.msin_length().div_ceil(2);
     let (shortest, longest) = match scheme {
         ProtectionScheme::PROFILE_A => {
             (PROFILE_A_KEY + 1 + MAC_TAG, PROFILE_A_KEY + input + MAC_TAG)
@@ -609,21 +612,23 @@ impl fmt::Display for ImsiSuci {
     /// The scheme is one hexadecimal digit, and the key identifier is decimal.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut text = Text::<40>::new();
-        for part in ["suci-0-", self.plmn.mcc(), "-", self.plmn.mnc(), "-"] {
+        text.push("suci-0-");
+        let (mcc, mnc) = self.plmn.parts();
+        for part in [mcc, b"-", mnc, b"-"] {
             text.push(part);
         }
-        text.push(self.routing_indicator.as_str());
+        text.push(self.routing_indicator.digits());
         text.push("-");
         text.push_hex(self.scheme.0.into(), 1);
         text.push("-");
-        match self.msin() {
-            Some(msin) => {
+        match self.scheme.is_null() {
+            true => {
                 text.push("0-");
-                text.push(msin);
+                text.push(&self.output);
                 text.write(f)
             }
-            None if !is_plain(f) => pad(f, self),
-            None => {
+            false if !is_plain(f) => pad(f, self),
+            false => {
                 f.write_str(text.as_str())?;
                 write!(f, "{}-", self.key_id)?;
                 write_hex(f, &self.output)

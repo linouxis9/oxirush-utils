@@ -90,21 +90,21 @@ pub mod tbcd {
     }
 
     pub(crate) fn characters(octets: &[u8]) -> Result<String, Error> {
-        let mut text = String::with_capacity(2 * octets.len());
+        let mut text = Vec::with_capacity(2 * octets.len());
         each(octets, |character| text.push(character))?;
-        Ok(text)
+        Ok(ascii(text))
     }
 
-    pub(crate) fn each(octets: &[u8], mut take: impl FnMut(char)) -> Result<(), Error> {
+    pub(crate) fn each(octets: &[u8], mut take: impl FnMut(u8)) -> Result<(), Error> {
         for (index, octet) in octets.iter().enumerate() {
             let (low, high) = (octet & 0x0f, octet >> 4);
             let last = index + 1 == octets.len();
             if low == FILLER || (high == FILLER && !last) {
                 return Err(Error::new("tbcd", Fault::Digit { given: FILLER }));
             }
-            take(char::from(CHARACTERS[usize::from(low)]));
+            take(CHARACTERS[usize::from(low)]);
             if high != FILLER {
-                take(char::from(CHARACTERS[usize::from(high)]));
+                take(CHARACTERS[usize::from(high)]);
             }
         }
         Ok(())
@@ -189,10 +189,16 @@ pub fn decode(octets: &[u8]) -> Result<(u8, String), Error> {
 #[cfg(feature = "alloc")]
 #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
 pub fn decode_tolerant(octets: &[u8]) -> Result<Tolerated<(u8, String)>, Error> {
-    let mut digits = String::with_capacity(octets.len() * 2);
+    let mut digits = Vec::with_capacity(octets.len() * 2);
     let mut faults = Faults::new();
-    let kind = each(octets, &mut faults, |digit| digits.push(char::from(digit)))?;
-    Ok(((kind, digits), faults))
+    let kind = each(octets, &mut faults, |digit| digits.push(digit))?;
+    Ok(((kind, ascii(digits)), faults))
+}
+
+// Several times faster than pushing each character to a `String`.
+#[cfg(feature = "alloc")]
+fn ascii(text: Vec<u8>) -> String {
+    String::from_utf8(text).unwrap_or_default()
 }
 
 // Passes each digit in ASCII to `take` and returns the type of identity.

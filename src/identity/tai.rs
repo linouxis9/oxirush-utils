@@ -25,7 +25,8 @@ use core::str::FromStr;
 // The PLMN, a hyphen and the TAC.
 fn write_tai(f: &mut fmt::Formatter<'_>, plmn: Plmn, tac: u32, digits: usize) -> fmt::Result {
     let mut text = Text::<14>::new();
-    for part in [plmn.mcc(), "-", plmn.mnc(), "-"] {
+    let (mcc, mnc) = plmn.parts();
+    for part in [mcc, b"-", mnc, b"-"] {
         text.push(part);
     }
     text.push_hex(tac.into(), digits);

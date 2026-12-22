@@ -370,7 +370,9 @@ impl fmt::Debug for Guti5g {
 fn write_guti(f: &mut fmt::Formatter<'_>, prefix: &str, plmn: Plmn, rest: u64) -> fmt::Result {
     let mut text = Text::<28>::new();
     text.push(prefix);
-    text.push(plmn.digits());
+    let (mcc, mnc) = plmn.parts();
+    text.push(mcc);
+    text.push(mnc);
     text.push_hex(rest, 14);
     text.write(f)
 }

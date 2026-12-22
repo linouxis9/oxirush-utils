@@ -116,6 +116,18 @@ impl Plmn {
         core::str::from_utf8(digits).unwrap_or_default()
     }
 
+    // The MCC and the MNC in ASCII.
+    pub(super) fn parts(&self) -> (&[u8], &[u8]) {
+        let (mcc, mnc) = self.digits.split_at(3);
+        (mcc, &mnc[..usize::from(self.mnc_length)])
+    }
+
+    // The largest number of digits of an MSIN.
+    #[cfg(feature = "alloc")]
+    pub(super) fn msin_length(&self) -> usize {
+        12 - usize::from(self.mnc_length)
+    }
+
     fn digit(&self, index: usize) -> u8 {
         self.digits[index] - b'0'
     }
@@ -182,9 +194,10 @@ impl Plmn {
 impl fmt::Display for Plmn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut text = Text::<7>::new();
-        for part in [self.mcc(), "-", self.mnc()] {
-            text.push(part);
-        }
+        let (mcc, mnc) = self.parts();
+        text.push(mcc);
+        text.push("-");
+        text.push(mnc);
         text.write(f)
     }
 }

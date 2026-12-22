@@ -34,9 +34,10 @@ impl<const N: usize> Text<N> {
         }
     }
 
-    pub(crate) fn push(&mut self, text: &str) {
+    pub(crate) fn push(&mut self, text: impl AsRef<[u8]>) {
+        let text = text.as_ref();
         let end = self.length + text.len();
-        self.octets[self.length..end].copy_from_slice(text.as_bytes());
+        self.octets[self.length..end].copy_from_slice(text);
         self.length = end;
     }
 
