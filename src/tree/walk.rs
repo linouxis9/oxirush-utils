@@ -179,29 +179,6 @@ impl Links {
             _ => None,
         }
     }
-
-    // Whether two places have the same keys.
-    fn same(&self, a: Option<u32>, b: Option<u32>) -> bool {
-        let (mut a, mut b) = (a, b);
-        while a != b {
-            let (Some(x), Some(y)) = (self.get(a), self.get(b)) else {
-                return false;
-            };
-            let same = match (x.key, y.key) {
-                (LinkKey::Name(start, end), LinkKey::Name(from, to)) => {
-                    self.names[start..end] == self.names[from..to]
-                }
-                (LinkKey::Position(x), LinkKey::Position(y)) => x == y,
-                (LinkKey::End, LinkKey::End) => true,
-                _ => false,
-            };
-            if !same {
-                return false;
-            }
-            (a, b) = (x.before, y.before);
-        }
-        true
-    }
 }
 
 /// A place that a path has reached. It may have no value yet.
@@ -1588,7 +1565,7 @@ fn entries_of_one_list<S>(links: &Links, places: &[Edited<S>], operation: Edit) 
         return 0;
     };
     let before = entries.take_while(|entry| match *entry {
-        Some((position, of)) if position < least && links.same(of, list) => {
+        Some((position, of)) if position < least && of == list => {
             least = position;
             true
         }
