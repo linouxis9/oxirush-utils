@@ -1049,6 +1049,11 @@ fn the_end_of_a_list_has_two_names() {
             assert_eq!(tree, after);
         }
     }
+    // The list can be the whole tree
+    let mut tree = tree!([1]);
+    tree::set(&mut tree, "/-", tree!(true)).unwrap();
+    assert_eq!(tree, tree!([1, true]));
+    assert!(tree::select(&tree, "/-").is_err());
     // Only an edit has an end, and there is nothing to remove there.
     let mut tree = tree!({"list": [1]});
     assert!(tree::remove(&mut tree, "/list/-").is_err());

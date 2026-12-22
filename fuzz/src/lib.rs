@@ -294,6 +294,15 @@ pub fn paths(octets: &[u8]) {
     let mut edited = tree.clone();
     match tree::set(&mut edited, &path, value.clone()) {
         // The new value is the one selected.
+        Ok(()) if !value.is_null() && plain && path.ends_with("/-") => {
+            // `-` is the end of a list, or a member with this name.
+            let lists = tree::select(&edited, &path[..path.len() - 2]).unwrap();
+            let last = |held: &Value| match held {
+                Value::Array(entries) => entries.last() == Some(&value),
+                held => held.get("-") == Some(&value),
+            };
+            assert!(!lists.is_empty() && lists.into_iter().all(last), "{path}");
+        }
         Ok(()) if !value.is_null() && plain => {
             let selected = tree::select(&edited, &path).unwrap();
             assert!(

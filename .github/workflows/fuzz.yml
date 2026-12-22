@@ -36,5 +36,5 @@ jobs:
       report: ${{ fromJSON(inputs.weekly || 'false') }}
       targets: >-
         [{"target": "identity", "max_len": 64, "flags": "-dict=fuzz/identity.dict"},
-         {"target": "paths", "max_len": 512, "flags": "-dict=fuzz/paths.dict"},
+         {"target": "paths", "max_len": 512, "seeds": "fuzz/seeds/paths", "flags": "-dict=fuzz/paths.dict"},
          {"target": "forms", "max_len": 512}]
