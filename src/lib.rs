@@ -82,6 +82,8 @@ pub extern crate alloc as __alloc;
 #[cfg_attr(docsrs, doc(cfg(feature = "fields")))]
 pub mod fields;
 pub mod identity;
+#[cfg(any(feature = "tree", feature = "fields"))]
+mod names;
 #[cfg(feature = "tables")]
 #[cfg_attr(docsrs, doc(cfg(feature = "tables")))]
 pub mod tables;

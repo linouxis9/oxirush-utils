@@ -125,24 +125,9 @@ fn letters(name: &str) -> impl Iterator<Item = u8> + '_ {
 /// assert!(same_name("5GMM cause", "5gmm_cause") && same_name("AMF-UE-NGAP-ID", "amfUeNgapId"));
 /// assert!(!same_name("pLMNIdentity", "plmn") && !same_name("-", "_"));
 /// ```
-pub fn same_name(a: &str, b: &str) -> bool {
-    let (a, b) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j, mut found) = (0, 0, false);
-    loop {
-        // Skip what is no letter and no digit.
-        while a.get(i).is_some_and(|a| !a.is_ascii_alphanumeric()) {
-            i += 1;
-        }
-        while b.get(j).is_some_and(|b| !b.is_ascii_alphanumeric()) {
-            j += 1;
-        }
-        match (a.get(i), b.get(j)) {
-            (Some(x), Some(y)) if x.eq_ignore_ascii_case(y) => found = true,
-            (None, None) => return found,
-            _ => return false,
-        }
-        (i, j) = (i + 1, j + 1);
-    }
+#[inline]
+pub const fn same_name(a: &str, b: &str) -> bool {
+    crate::names::same(a, b)
 }
 
 // Compares without case, and treats `-`, `_` and space alike.

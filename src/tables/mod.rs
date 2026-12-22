@@ -927,22 +927,14 @@ pub const fn check_keys(keys: &[(u16, Option<u8>)]) {
     }
 }
 
-/// Fails to compile if a member of a tree is named `octets`, in any case: an object
-/// with it is an IE kept as octets.
+/// Fails to compile if a member of a tree is named `octets`: an object with it is an IE
+/// kept as octets.
 #[doc(hidden)]
 pub const fn check_members(names: &[&str]) {
-    let octets = b"octets";
     let mut at = 0;
     while at < names.len() {
-        let (name, mut same) = (names[at].as_bytes(), 0);
-        while same < name.len()
-            && same < octets.len()
-            && name[same].to_ascii_lowercase() == octets[same]
-        {
-            same += 1;
-        }
         assert!(
-            same < octets.len() || name.len() != octets.len(),
+            !crate::names::same(names[at], "octets"),
             "a field or a row cannot have the name `Octets`: an object with it is an IE kept as octets"
         );
         at += 1;

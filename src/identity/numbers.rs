@@ -114,9 +114,10 @@ pub mod tbcd {
 /// Encodes the digits of an IMSI, IMEI or IMEISV as a mobile identity (TS
 /// 24.008 clause 10.5.1.4).
 ///
-/// `type_of_identity` goes into the three low bits of the first octet. 5GS, EPS and
-/// GPRS number the types differently: take the number from the type of your system,
-/// such as `MobileIdentityType5gs::Imeisv.into()`.
+/// `type_of_identity` goes into the three low bits of the first octet. Its number
+/// depends on the information element: an IMEI is 3 in a 5GS or an EPS mobile
+/// identity, and 2 in the mobile identity of TS 24.008. Take it from the type of the
+/// element, such as `IdentityType::Imei.into()`.
 ///
 /// # Errors
 ///
@@ -341,11 +342,11 @@ macro_rules! digits_identity {
             /// identity ([`digits::encode`](encode)).
             ///
             /// `type_of_identity` is the number that the information element
-            /// uses for this identity, or a variant of
+            /// uses for this identity. Write a variant of
             /// [`MobileIdentityType5gs`](super::MobileIdentityType5gs),
             /// [`MobileIdentityTypeEps`](super::MobileIdentityTypeEps) or
-            /// [`IdentityType`](super::IdentityType). Only its three low bits
-            /// are used.
+            /// [`IdentityType`](super::IdentityType), because the numbers
+            /// differ. Only its three low bits are used.
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
             pub fn to_nas_octets(&self, type_of_identity: impl Into<u8>) -> Vec<u8> {

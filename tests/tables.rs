@@ -842,6 +842,9 @@ fn a_table_does_not_compile_with_a_wrong_number() {
     assert!(refused(|| tables::check_members(&["Flags", "Octets"])));
     tables::check_members(&["Octet", "Octets of the user", "unknown octets"]);
     assert!(refused(|| check_names(&["Flags", "Cause", "Flags"])));
-    check_names(&["Flags", "FLAGS", "Flag", ""]);
+    // One name for a tree
+    assert!(refused(|| check_names(&["Flow A", "flow-a"])));
+    assert!(refused(|| check_names(&["-", "+", "-"])));
+    check_names(&["Flags", "Flag", "Flags 2", "-", "+"]);
     tables::check_number(2, 2);
 }

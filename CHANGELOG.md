@@ -109,9 +109,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   every identity.
 - The macros that write trees do not compile if a field or a row has the name `Octets`:
   its tree could not be told from an IE kept as octets.
-- The macros do not compile if two fields, rows or named values have the same name, or
-  if a named value does not fit in the bits of a field `as` its enum. Give a second
+- The macros do not compile if two fields, rows or named values have the same name.
+  Names are compared as in a tree: `"Flow A"` and `"flow-a"` are the same. Give a second
   `"spare"` another name for the tree: `tree "spare 2"`.
+- A field `as` an enum does not compile if a named value does not fit in its bits.
 - **Breaking:** the tree of a `layout!` value with one field has the name of the field if
   the field itself is an object or a list: `{"Ports": {"Port": [1, 2]}}`. Without the
   name, it was read as an IE kept as octets or as several IEs.

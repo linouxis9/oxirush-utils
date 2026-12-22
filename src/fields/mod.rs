@@ -207,21 +207,16 @@ pub const fn mask_with(mask: u64, low: u32, width: u32, size: u32) -> u64 {
     mask | bits
 }
 
-/// Fails to compile if two fields, rows or values have the same name: a tree keeps
-/// one of them.
+/// Fails to compile if two fields, rows or values have the same name for a tree, which
+/// compares only letters and digits. A path would find the first of them.
 #[doc(hidden)]
 pub const fn check_names(names: &[&str]) {
     let mut at = 1;
     while at < names.len() {
         let mut before = 0;
         while before < at {
-            let (a, b) = (names[before].as_bytes(), names[at].as_bytes());
-            let mut same = 0;
-            while same < a.len() && same < b.len() && a[same] == b[same] {
-                same += 1;
-            }
             assert!(
-                same < a.len() || a.len() != b.len(),
+                !crate::names::clash(names[before], names[at]),
                 "two fields, rows or values have the same name"
             );
             before += 1;
@@ -612,7 +607,7 @@ pub(crate) fn octets_from_tree(
 /// ```compile_fail,E0080
 /// struct Flags(u8);
 /// oxirush_utils::bits! {
-///     impl Flags (0) "1.2.3" octets 1 { a "A": 0 1 4, b "A": 0 5 4 }
+///     impl Flags (0) "1.2.3" octets 1 { a "Flow A": 0 1 4, b "flow-a": 0 5 4 }
 /// }
 /// ```
 /// ```compile_fail,E0080
