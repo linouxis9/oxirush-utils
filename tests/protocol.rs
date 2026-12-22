@@ -259,6 +259,16 @@ table! {
     }
 }
 
+/// `with_name("a")` creates the IE from its value.
+impl<'a> From<&'a str> for Name<'a> {
+    fn from(name: &'a str) -> Self {
+        Self {
+            name: name.into(),
+            ..Self::default()
+        }
+    }
+}
+
 pub struct Message<'a> {
     pub body: Body<'a>,
 }
@@ -643,6 +653,17 @@ fn an_edit_that_fails_changes_nothing() {
         let error = tables::set::<Small>(&mut edited, path, "b").unwrap_err();
         assert_eq!(edited, message, "{path}: {error}");
     }
+}
+
+/// An IE of one value is created from the value, or given as it is.
+#[test]
+fn an_ie_is_created_from_its_value() {
+    let mut request = Request::default().with_name("a");
+    request.push_flows(Flow::default().with_name("b"));
+    assert_eq!(request.name().unwrap().name.text(), Some("a"));
+    request.set_name(Name::from("c"));
+    assert_eq!(request.name().unwrap().name.text(), Some("c"));
+    assert_eq!(request.flows[0].name, Some("b".into()));
 }
 
 /// `remove` takes an IE, a member of its value, an entry of a list or the whole list.

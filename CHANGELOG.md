@@ -42,6 +42,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `u8`, `u16`, `u32` and `u64` implement `Tree`:
   `reading.member(&members, "sst", u8::from_tree)?`.
 - `bits!` accepts an array: `struct Flags([u8; 2])`.
+- **Breaking:** a struct of `bits!` with a single field that is not a flag implements
+  `From` for the value of the field. Remove your own `From` for it.
 - `tree::insert` and `tree::set` both take `-` and the length of a list as its end.
 - `push_null(type)` and `has_null(type)` on the structs of `table!`: they write and find
   an IE of length 0, which removes a parameter in some protocols.
@@ -116,6 +118,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `row.key.ie_type()` for the number.
 - **Breaking:** `tables::IeFault` has the key of the IE too, as `IeFault<Key>`: the error of
   a protocol with instances names the instance. `IeFault` alone is `IeFault<u16>`.
+- **Breaking:** `new`, `with_`, `set_` and `push_` of `table!` take `impl Into<T>`, so that
+  an IE of one value is created from the value. Write the type instead of `.into()` or
+  `Default::default()` in their arguments.
 - The macros that write trees do not compile if a field or a row has the name `Octets`:
   its tree could not be told from an IE kept as octets.
 - The macros do not compile if two fields, rows or named values have the same name.

@@ -77,6 +77,10 @@
 /// | `table()` | Returns the [`Table`](crate::tables::Table) |
 /// | `into_owned()`, `OwnedSessionRequest` | The struct without borrowed octets |
 ///
+/// `new`, `with_`, `set_` and `push_` accept each value that converts into the type of the
+/// IE. With an `impl From<u8> for Level`, write `with_level(5)`. For a list, `new` takes the
+/// values of the type itself.
+///
 /// A list is a [`List`](crate::fields::List) if the type of its values has no
 /// lifetime, and a `Vec` otherwise.
 ///
@@ -215,8 +219,8 @@ macro_rules! __table {
 
             $(
                 #[doc = concat!("Adds the ", $row, " IE and returns `self`.")]
-                pub fn [<with_ $field>](mut self, value: $vty $(<$vlt>)?) -> Self {
-                    $crate::tables::FieldValues::<$vty $(<$vlt>)?>::add(&mut self.$field, value);
+                pub fn [<with_ $field>](mut self, value: impl Into<$vty $(<$vlt>)?>) -> Self {
+                    $crate::tables::FieldValues::<$vty $(<$vlt>)?>::add(&mut self.$field, value.into());
                     $crate::__table!(@replaced [$(* $($max)?)?] self, $crate::__table!(@key $vty $($instance)?));
                     self
                 }
@@ -762,23 +766,23 @@ macro_rules! __table {
     (@replaced [* $($max:literal)?] $scope:expr, $key:expr) => {};
     (@setter [] ($vty:ty) [$($key:tt)*] $row:literal $set:ident $push:ident $field:ident) => {
         #[doc = concat!("Sets the ", $row, " IE.")]
-        pub fn $set(&mut self, value: $vty) -> &mut Self {
-            $crate::tables::FieldValues::<$vty>::add(&mut self.$field, value);
+        pub fn $set(&mut self, value: impl Into<$vty>) -> &mut Self {
+            $crate::tables::FieldValues::<$vty>::add(&mut self.$field, value.into());
             $crate::tables::remove_kept(self, $crate::__table!(@key $($key)*), false);
             self
         }
     };
     (@setter [* $($max:literal)?] ($vty:ty) $key:tt $row:literal $set:ident $push:ident $field:ident) => {
-        #[doc = concat!("Appends a ", $row, " IE.")]
-        pub fn $push(&mut self, value: $vty) -> &mut Self {
-            $crate::tables::FieldValues::<$vty>::add(&mut self.$field, value);
+        #[doc = concat!("Appends one ", $row, " IE.")]
+        pub fn $push(&mut self, value: impl Into<$vty>) -> &mut Self {
+            $crate::tables::FieldValues::<$vty>::add(&mut self.$field, value.into());
             self
         }
     };
-    (@argument [] $t:ty) => { $t };
+    (@argument [] $t:ty) => { impl Into<$t> };
     (@argument [* $($max:literal)?] $t:ty) => { impl IntoIterator<Item = $t> };
     (@put [] $t:ty, $field:expr, $value:ident) => {
-        $crate::tables::FieldValues::<$t>::add(&mut $field, $value)
+        $crate::tables::FieldValues::<$t>::add(&mut $field, $value.into())
     };
     (@put [* $($max:literal)?] $t:ty, $field:expr, $value:ident) => {
         for value in $value {

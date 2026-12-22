@@ -111,7 +111,7 @@
 /// | `extra` | The octets after the last field |
 ///
 /// Create it with `Actions { forward: true, ..Default::default() }`. If the
-/// value has a single field that is not a flag, `new(value)` creates it too.
+/// value has a single field that is not a flag, `new(value)` and `From` create it too.
 #[macro_export]
 macro_rules! bits {
     (
@@ -531,6 +531,12 @@ macro_rules! __bits {
             #[doc = concat!("Creates a value from its ", $name, " field.")]
             pub fn new($field: $crate::__bits!(@type $width [$($kind)*])) -> Self {
                 Self { $field, ..Self::default() }
+            }
+        }
+
+        impl core::convert::From<$crate::__bits!(@type $width [$($kind)*])> for $ty {
+            fn from($field: $crate::__bits!(@type $width [$($kind)*])) -> Self {
+                Self::new($field)
             }
         }
     };
