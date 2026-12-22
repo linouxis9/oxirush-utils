@@ -311,6 +311,8 @@ pub use check::{
 #[cfg(feature = "tree")]
 pub use registry::RegistryTree;
 pub use registry::{Form, IeTypeInfo, MessageTypeInfo, Messages, Registry, holds_secret};
+#[doc(hidden)]
+pub use registry::{info_at, places, places_len};
 
 /// The framing of a protocol, and the types that its tables use.
 ///
@@ -326,7 +328,7 @@ pub trait Protocol: Debug + Sized + 'static {
     /// [`AnyInterface`].
     type Interfaces: Interfaces;
 
-    /// The size of the header of an IE, in octets.
+    /// The size of the header of an IE, in octets: at most 16.
     const HEADER: usize;
     /// The path of the IEs of a message, such as `/pfcp`. It starts with a `/`.
     const ROOT: &'static str;
@@ -435,6 +437,9 @@ pub fn ies<P: Protocol>(octets: &[u8]) -> impl Iterator<Item = Result<(P::Key, &
     })
 }
 
+// The largest `Protocol::HEADER`.
+const MAX_HEADER: usize = 16;
+
 /// Writes an IE: `content` writes what follows the header.
 ///
 /// # Errors
@@ -447,7 +452,7 @@ pub fn write_ie<P: Protocol>(
     content: impl FnOnce(&mut Vec<u8>) -> Result<(), P::Error>,
 ) -> Result<(), P::Error> {
     let start = out.len();
-    out.resize(start + P::HEADER, 0);
+    out.extend_from_slice(const { [0; MAX_HEADER].split_at(P::HEADER).0 });
     content(out)?;
     P::write_header(key, &mut out[start..])
 }
@@ -769,8 +774,8 @@ pub enum Presence {
 impl Presence {
     /// Returns `true` for a mandatory IE.
     #[inline]
-    pub fn is_mandatory(self) -> bool {
-        self == Self::Mandatory
+    pub const fn is_mandatory(self) -> bool {
+        matches!(self, Self::Mandatory)
     }
 
     // From the strongest to the weakest, as a receiver sees them.
@@ -989,6 +994,24 @@ impl<P: Protocol> Row<P> {
         }
     }
 
+    /// Returns the minimum number of IEs on some interfaces.
+    ///
+    /// This is the [`needed`](On::needed) of [`on`](Self::on), or 0 if none of
+    /// the interfaces has the row.
+    #[inline]
+    pub fn needed(&self, interfaces: P::Interfaces) -> usize {
+        match self.roles {
+            [role] => {
+                let needed = role.presence.is_mandatory() && role.interfaces.covers(interfaces);
+                usize::from(needed && role.interfaces.has(interfaces))
+            }
+            roles if roles.iter().any(|role| role.presence.is_mandatory()) => {
+                on_roles(roles, interfaces).map_or(0, |on| on.needed)
+            }
+            _ => 0,
+        }
+    }
+
     /// Returns `true` if the row is a list in the tree of its scope.
     pub fn is_list(&self) -> bool {
         match self.roles {
@@ -1181,8 +1204,8 @@ pub enum Placed<K> {
 /// What happened to an IE while decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placing {
-    /// It was stored in its field.
-    Placed,
+    /// It was stored in the field of the row with this index.
+    Placed(usize),
     /// Its row already has the maximum number of values.
     Repeated,
     /// It does not decode as the type of its row.
@@ -1197,6 +1220,8 @@ pub trait Scope<'a>: Default {
     type P: Checking;
     /// The table.
     const TABLE: &'static Table<Self::P>;
+    /// The rows with a mandatory role, as the bits of [`present`](Self::present).
+    const MANDATORY: u128 = mandatory_rows(Self::TABLE);
     /// Returns the index of the row for a key.
     fn position(key: <Self::P as Protocol>::Key) -> Option<usize>;
     /// Whether an IE of the scope has a [secret value](Codec::SECRET).
@@ -1227,6 +1252,9 @@ pub trait Scope<'a>: Default {
     fn heap_size(&self) -> usize;
     /// Returns the number of values of a field.
     fn count(&self, key: <Self::P as Protocol>::Key) -> usize;
+    /// Returns a bit for each row of the table, the first row in the lowest
+    /// bit. It is 1 if the field of the row has a value.
+    fn present(&self) -> u128;
     /// Removes the values of a field, but not the IEs kept as octets.
     fn clear(&mut self, key: <Self::P as Protocol>::Key);
     /// Returns `true` if `octets` decode as a value of the field.
@@ -1258,6 +1286,21 @@ pub trait Scope<'a>: Default {
         context: <Self::P as Checking>::Context,
         found: &mut Vec<<Self::P as Checking>::Deviation>,
     );
+}
+
+const fn mandatory_rows<P: Protocol>(table: &Table<P>) -> u128 {
+    let (mut rows, mut at) = (0, 0);
+    while at < table.rows.len() {
+        let (roles, mut role) = (table.rows[at].roles, 0);
+        while role < roles.len() {
+            if roles[role].presence.is_mandatory() {
+                rows |= 1 << at;
+            }
+            role += 1;
+        }
+        at += 1;
+    }
+    rows
 }
 
 /// The error of an accessor when the message does not have the IE.
@@ -1367,7 +1410,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     }
     // Stays `None` while the IEs follow the order of the table.
     let mut order: Option<Vec<Placed<KeyOf<'a, S>>>> = None;
-    let mut last = (0, false);
+    let mut last = 0;
     // A receiver uses the first IE of a row, even if it is empty or malformed.
     let mut kept_first: Vec<KeyOf<'a, S>> = Vec::new();
     let mut rest = octets;
@@ -1375,26 +1418,34 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
         let (ie_type, body) = <S::P as Protocol>::next_ie(&mut rest)?;
         let placing = match !<S::P as Protocol>::placeable(ie_type, body) {
             true => Placing::Unexpected,
-            false if kept_first.contains(&ie_type) => Placing::Repeated,
+            false if !kept_first.is_empty() && kept_first.contains(&ie_type) => Placing::Repeated,
             false => scope.place::<M>(ie_type, body),
         };
+        // Fast path: a value after those before it.
+        if let Placing::Placed(row) = placing
+            && order.is_none()
+            && !body.is_empty()
+            && rank(row, false) >= last
+        {
+            last = rank(row, false);
+            continue;
+        }
         if unread(placing, body) && once::<S>(ie_type) && !kept_first.contains(&ie_type) {
             kept_first.push(ie_type);
         }
-        let placed = match placing {
-            Placing::Placed => Placed::Field(ie_type),
+        let (placed, at) = match placing {
+            Placing::Placed(row) => (Placed::Field(ie_type), rank(row, false)),
             _ => {
-                scope
-                    .raw_mut()
-                    .push(<S::P as Protocol>::Raw::new_with::<M>(ie_type, body));
-                Placed::Raw
+                let raw = <S::P as Protocol>::Raw::new_with::<M>(ie_type, body);
+                scope.raw_mut().push(raw);
+                let row = S::position(ie_type).unwrap_or(MAX_ROWS);
+                (Placed::Raw, rank(row, true))
             }
         };
         if let Some(order) = &mut order {
             order.push(placed);
             continue;
         }
-        let at = rank::<S>(ie_type, placed == Placed::Raw);
         if at >= last {
             last = at;
             continue;
@@ -1427,8 +1478,8 @@ fn once<'a, S: Scope<'a>>(ie_type: KeyOf<'a, S>) -> bool {
 }
 
 // IEs kept as octets come after the values of their row; unknown IEs come last.
-fn rank<'a, S: Scope<'a>>(ie_type: KeyOf<'a, S>, kept: bool) -> (usize, bool) {
-    (S::position(ie_type).unwrap_or(usize::MAX), kept)
+fn rank(row: usize, kept: bool) -> usize {
+    2 * row + usize::from(kept)
 }
 
 fn in_table_order<P: Protocol>(
@@ -1524,6 +1575,10 @@ pub enum Entry {
 /// Calls `each` for every entry of a row, in the order of the tree.
 pub fn each_entry<'a, S: Scope<'a>>(scope: &S, ie_type: KeyOf<'a, S>, mut each: impl FnMut(Entry)) {
     let (raws, count) = (scope.raw(), scope.count(ie_type));
+    // Fast path: no IE is kept as octets.
+    if raws.is_empty() {
+        return (0..count).for_each(|nth| each(Entry::Value(nth)));
+    }
     let (mut values, mut kept) = (0, 0);
     for placed in scope.order() {
         match *placed {

@@ -70,6 +70,14 @@ impl<P: Protocol> Copy for IeTypeInfo<P> {}
 pub trait Registry: Protocol {
     /// Returns the IE types, sorted by number.
     fn ie_types() -> &'static [IeTypeInfo<Self>];
+
+    /// Returns the IE type with this number.
+    ///
+    /// By default, this is a binary search in [`ie_types`](Self::ie_types). The
+    /// [`ies!`](crate::ies) macro writes a table of the numbers instead.
+    fn ie_type_info(ie_type: u16) -> Option<&'static IeTypeInfo<Self>> {
+        info_at(Self::ie_types(), &[], ie_type)
+    }
 }
 
 /// The message types of a protocol. [`messages!`](crate::messages) implements
@@ -81,9 +89,48 @@ pub trait Messages: Protocol {
 
 /// Returns an IE type, or `None` if the number is unknown.
 pub(super) fn ie_type_info<P: Registry>(ie_type: u16) -> Option<&'static IeTypeInfo<P>> {
-    let types = P::ie_types();
-    let at = types.binary_search_by_key(&ie_type, |info| info.ie_type);
-    at.ok().map(|at| &types[at])
+    P::ie_type_info(ie_type)
+}
+
+// The table of `places` has at most this many entries.
+const MAX_PLACES: usize = 4096;
+
+/// Returns the length of the table of [`places`], or 0 if the numbers go too
+/// high for one.
+#[doc(hidden)]
+pub const fn places_len(numbers: &[u16]) -> usize {
+    match numbers {
+        [.., last] if (*last as usize) < MAX_PLACES => *last as usize + 1,
+        _ => 0,
+    }
+}
+
+/// Returns the place of each number in `numbers`, or `u16::MAX`.
+#[doc(hidden)]
+pub const fn places<const N: usize>(numbers: &[u16]) -> [u16; N] {
+    let mut places = [u16::MAX; N];
+    let mut at = 0;
+    while N > 0 && at < numbers.len() {
+        places[numbers[at] as usize] = at as u16;
+        at += 1;
+    }
+    places
+}
+
+/// Finds an IE type by the table of [`places`], or by a binary search if that
+/// is empty.
+#[doc(hidden)]
+#[inline]
+pub fn info_at<P: Protocol>(
+    types: &'static [IeTypeInfo<P>],
+    places: &[u16],
+    ie_type: u16,
+) -> Option<&'static IeTypeInfo<P>> {
+    let at = match places {
+        [] => (types.binary_search_by_key(&ie_type, |info| info.ie_type)).ok()?,
+        places => usize::from(*places.get(usize::from(ie_type))?),
+    };
+    types.get(at)
 }
 
 /// Returns `true` if IEs of this type may contain a secret, such as a key.

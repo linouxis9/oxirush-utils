@@ -24,8 +24,8 @@ use core::fmt;
 
 use super::registry::ie_type_info;
 use super::{
-    Codec, FieldValues, IeFault, IeType, Key, Presence, Protocol, Raw, Registry, Row, Scope, Table,
-    ies, kept_positions, value_positions,
+    Codec, FieldValues, IeFault, IeType, Key, On, Presence, Protocol, Raw, Registry, Row, Scope,
+    Table, ies, kept_positions, value_positions,
 };
 use crate::fields::{Deviate, Finding, Path, Segment};
 
@@ -145,10 +145,11 @@ pub trait Checking: Registry {
 
     /// Returns how many IEs of a row are required.
     ///
-    /// By default, this is one for each mandatory role on the interface.
+    /// By default, this is one for each mandatory role on the interface. It must
+    /// be 0 for a row without a mandatory role.
     #[inline]
     fn mandatory(row: &Row<Self>, context: Self::Context) -> usize {
-        row.on(Self::interfaces(context)).map_or(0, |on| on.needed)
+        row.needed(Self::interfaces(context))
     }
 
     /// Returns `true` if a message that rejects a request must not have these
@@ -327,6 +328,19 @@ pub fn check_row<P: Checking>(
     context: P::Context,
     found: &mut Vec<P::Deviation>,
 ) -> bool {
+    row_on(table, row, count, path, context, found).is_some()
+}
+
+// As `check_row`. Returns the rules of the row, if the interface has it.
+#[inline]
+fn row_on<P: Checking>(
+    table: &'static Table<P>,
+    row: &Row<P>,
+    count: usize,
+    path: &Path<'_>,
+    context: P::Context,
+    found: &mut Vec<P::Deviation>,
+) -> Option<On> {
     let rejected = P::rejected(table.id, row, count, context);
     let on = row.on(P::interfaces(context));
     // A receiver discards an IE that its interface does not have.
@@ -338,7 +352,7 @@ pub fn check_row<P: Checking>(
     if !off {
         P::check_row_more(table.id, row, count, path, context, found);
     }
-    !off
+    on
 }
 
 #[cold]
@@ -388,15 +402,15 @@ pub fn check_field<'a, 'v, T, F, S>(
     }
     let table = S::TABLE;
     let row = &table.rows[at];
-    if !check_row(table, row, values.len(), path, context, found) {
+    let Some(on) = row_on(table, row, values.len(), path, context, found) else {
         return;
-    }
+    };
     let kept = scope.raw().iter().any(|ie| ie.key() == row.ie_type);
     let positions = match kept {
         false => Vec::new(),
         true => value_positions(scope, row),
     };
-    let presence = presence(row, context);
+    let presence = on.presence.unwrap_or(Presence::Optional);
     for (nth, value) in values.iter().enumerate() {
         let nth = match kept {
             false => row.is_list().then_some(nth),
@@ -423,9 +437,12 @@ pub fn check_scope<'a, S: Scope<'a>>(
 ) {
     let from = found.len();
     let table = S::TABLE;
-    for row in table.rows {
+    let mut mandatory = S::MANDATORY;
+    while mandatory != 0 {
+        let row = &table.rows[mandatory.trailing_zeros() as usize];
+        mandatory &= mandatory - 1;
         let needed = <S::P as Checking>::mandatory(row, context);
-        if scope.count(row.ie_type) < needed {
+        if needed > 0 && scope.count(row.ie_type) < needed {
             mandatory_missing(scope, row, needed, path, context, found);
         }
     }

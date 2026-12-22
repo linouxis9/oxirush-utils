@@ -848,3 +848,142 @@ fn a_table_does_not_compile_with_a_wrong_number() {
     check_names(&["Flags", "Flag", "Flags 2", "-", "+"]);
     tables::check_number(2, 2);
 }
+
+/// `present` has a bit for each row with a value, and `MANDATORY` one for each
+/// row that some interface requires.
+#[test]
+fn the_rows_of_a_scope_are_bits() {
+    use tables::Scope;
+
+    assert_eq!(Request::MANDATORY, 0b0111);
+    assert_eq!(Pair::MANDATORY, 0b01);
+    assert_eq!(Bare::MANDATORY, 0);
+    let mut request = Request::default();
+    assert_eq!(request.present(), 0);
+    request.push_text(Text::default());
+    request.push_text(Text::default());
+    request.set_limits(Limits::default());
+    assert_eq!(request.present(), 0b1100);
+    request.clear_text();
+    request.push_pairs(Pair::default());
+    // An IE that is kept as octets is no value of its row.
+    request.raw.push(raw(1, 0, &[]));
+    assert_eq!(request.present(), 0b0110);
+}
+
+/// `needed` of a row is the one of its rules on the interfaces.
+#[test]
+fn a_row_says_how_many_ies_an_interface_needs() {
+    use Interfaces as I;
+
+    let sets = [I::A, I::B, I::C, I::A | I::B, I::B | I::C, I::ALL];
+    for row in Request::table().rows.iter().chain(Pair::table().rows) {
+        for set in sets {
+            let rules = row.on(set).map_or(0, |on| on.needed);
+            assert_eq!(row.needed(set), rules, "{} on {set:?}", row.name);
+        }
+    }
+    let needed = |set| Request::table().rows.iter().map(move |row| row.needed(set));
+    assert_eq!(needed(I::A).collect::<Vec<_>>(), [1, 1, 0, 0]);
+    assert_eq!(needed(I::B).collect::<Vec<_>>(), [1, 0, 1, 0]);
+}
+
+/// The table of numbers that `ies!` writes finds what a search finds.
+#[test]
+fn an_ie_type_is_found_by_its_number() {
+    use tables::Registry;
+
+    /// The types of `Toy`, without the table of `ies!`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct Searched;
+
+    impl Protocol for Searched {
+        type Key = u16;
+        type Raw<'a> = tables::RawIe<'a, Self>;
+        type Error = ToyError;
+        type Interfaces = Interfaces;
+
+        const HEADER: usize = 1;
+        const ROOT: &'static str = "/searched";
+
+        fn next_ie<'a>(octets: &mut &'a [u8]) -> Result<(u16, &'a [u8]), IeFault> {
+            Toy::next_ie(octets)
+        }
+
+        fn write_header(key: u16, ie: &mut [u8]) -> Result<(), ToyError> {
+            Toy::write_header(key, ie)
+        }
+    }
+
+    impl Registry for Searched {
+        fn ie_types() -> &'static [tables::IeTypeInfo<Self>] {
+            static TYPES: std::sync::OnceLock<Vec<tables::IeTypeInfo<Searched>>> =
+                std::sync::OnceLock::new();
+            TYPES.get_or_init(|| {
+                let types = Toy::ie_types().iter();
+                let types = types.map(|info| tables::IeTypeInfo {
+                    ie_type: info.ie_type,
+                    name: info.name,
+                    form: info.form,
+                    fixed: info.fixed,
+                    clause: info.clause,
+                    secret: info.secret,
+                    members: info.members,
+                    scalar: info.scalar,
+                    tables: &[],
+                });
+                types.collect()
+            })
+        }
+    }
+
+    for number in 0..=u16::MAX {
+        let listed = Toy::ie_types().iter().find(|info| info.ie_type == number);
+        let name = listed.map(|info| info.name);
+        assert_eq!(Toy::ie_type_info(number).map(|info| info.name), name);
+        assert_eq!(Searched::ie_type_info(number).map(|info| info.name), name);
+    }
+    // Numbers too high for a table are searched.
+    assert_eq!(tables::places_len(&[1, 4095]), 4096);
+    assert_eq!(tables::places_len(&[1, 4096]), 0);
+    assert_eq!(tables::places_len(&[]), 0);
+}
+
+/// Any message of up to four IEs keeps its octets, and only one that is not in
+/// the order of its table keeps an order.
+#[test]
+fn every_order_of_ies_is_kept() {
+    // Of each row a value, an empty IE and one that does not decode, and two IEs
+    // without a row, by the place that each has in the order of the table.
+    let ies: [(usize, &[u8]); 10] = [
+        (0, &[0x11, 0x71]),
+        (0, &[0x10]),
+        (2, &[0x42, 0x11, 0x71]),
+        (2, &[0x40]),
+        (4, &[0x21, 0]),
+        (4, &[0x20]),
+        (6, &[0x31, b'a']),
+        (6, &[0x30]),
+        (9, &[0x51, 9]),
+        (9, &[0x90]),
+    ];
+    let count = ies.len();
+    for length in 0..=4u32 {
+        for number in 0..count.pow(length) {
+            let chosen = (0..length).map(|at| ies[number / count.pow(at) % count]);
+            let octets: Vec<u8> = chosen.clone().flat_map(|(_, ie)| ie).copied().collect();
+            let request: Request = tables::decode_scope::<Borrowing, _>(&octets).unwrap();
+            let mut out = Vec::new();
+            tables::encode_scope(&request, &mut out).unwrap();
+            assert_eq!(out, octets);
+            let places: Vec<_> = chosen.map(|(place, _)| place).collect();
+            if !places.is_sorted() {
+                assert!(!request.order.is_empty(), "{octets:02x?}");
+            }
+            let kept = request.raw.iter().any(|ie| ie.key < 5);
+            if places.is_sorted() && !kept {
+                assert!(request.order.is_empty(), "{octets:02x?}");
+            }
+        }
+    }
+}

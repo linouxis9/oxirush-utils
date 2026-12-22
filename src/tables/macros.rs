@@ -310,9 +310,11 @@ macro_rules! __table {
             }
 
             fn place<'i, M: $crate::fields::MakeOctets<'i, 'a>>(&mut self, key: <$proto as $crate::tables::Protocol>::Key, body: &'i [u8]) -> $crate::tables::Placing {
+                #[allow(non_camel_case_types, dead_code)]
+                enum __Row { $($field),* }
                 #[allow(unreachable_patterns)]
                 match key {
-                    $( $crate::__table!(@key $vty $($instance)?) => $crate::__table!(@place [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field, body), )*
+                    $( $crate::__table!(@key $vty $($instance)?) => $crate::__table!(@place [$(* $($max)?)?] $p ($vty $(<$vlt>)?) self.$field, body, __Row::$field as usize), )*
                     _ => $crate::tables::Placing::Unexpected,
                 }
             }
@@ -358,6 +360,16 @@ macro_rules! __table {
                     }
                 )*
                 0
+            }
+
+            fn present(&self) -> u128 {
+                let (mut present, mut row) = (0u128, 0);
+                $(
+                    present |= u128::from(!$crate::tables::FieldValues::<$vty $(<$vlt>)?>::values(&self.$field).is_empty()) << row;
+                    row += 1;
+                )*
+                let _ = row;
+                present
             }
 
             fn clear(&mut self, key: <$proto as $crate::tables::Protocol>::Key) {
@@ -528,27 +540,27 @@ macro_rules! __table {
     };
     (@checked) => { false };
     (@checked $($scope:ident)+) => { true };
-    (@place [] Cb ($t:ty) $f:expr, $body:expr) => {
-        $crate::__table!(@placing $f, $crate::tables::decode_boxed::<M, _>(&mut $f, $body))
+    (@place [] Cb ($t:ty) $f:expr, $body:expr, $row:expr) => {
+        $crate::__table!(@placing $f, $row, $crate::tables::decode_boxed::<M, _>(&mut $f, $body))
     };
-    (@place [] Ob ($t:ty) $f:expr, $body:expr) => {
-        $crate::__table!(@placing $f, $crate::tables::decode_boxed::<M, _>(&mut $f, $body))
+    (@place [] Ob ($t:ty) $f:expr, $body:expr, $row:expr) => {
+        $crate::__table!(@placing $f, $row, $crate::tables::decode_boxed::<M, _>(&mut $f, $body))
     };
-    (@place [] $p:ident ($t:ty) $f:expr, $body:expr) => {
-        $crate::__table!(@placing $f, $crate::tables::Codec::decode_into::<M>(&mut $f, $body))
+    (@place [] $p:ident ($t:ty) $f:expr, $body:expr, $row:expr) => {
+        $crate::__table!(@placing $f, $row, $crate::tables::Codec::decode_into::<M>(&mut $f, $body))
     };
-    (@placing $f:expr, $decoded:expr) => {
+    (@placing $f:expr, $row:expr, $decoded:expr) => {
         match $f.is_some() {
             true => $crate::tables::Placing::Repeated,
-            false if $decoded => $crate::tables::Placing::Placed,
+            false if $decoded => $crate::tables::Placing::Placed($row),
             false => $crate::tables::Placing::Malformed,
         }
     };
-    (@place [* $($max:literal)?] $p:ident ($t:ty) $f:expr, $body:expr) => {
+    (@place [* $($max:literal)?] $p:ident ($t:ty) $f:expr, $body:expr, $row:expr) => {
         if $crate::__table!(@full [$($max)?] $f) {
             $crate::tables::Placing::Repeated
         } else if <$t as $crate::tables::Codec>::decode_push::<M>(&mut $f, $body) {
-            $crate::tables::Placing::Placed
+            $crate::tables::Placing::Placed($row)
         } else {
             $crate::tables::Placing::Malformed
         }
@@ -940,21 +952,28 @@ macro_rules! ies {
             ]
         };
 
-        // `Registry::ie_types` are searched by number.
         const _: () = {
-            let numbers: &[u16] = &[$($num),*];
+            const NUMBERS: &[u16] = &[$($num),*];
             let mut at = 1;
-            while at < numbers.len() {
-                assert!(numbers[at - 1] < numbers[at], "the IE types are not sorted by number");
+            while at < NUMBERS.len() {
+                assert!(NUMBERS[at - 1] < NUMBERS[at], "the IE types are not sorted by number");
                 at += 1;
             }
-        };
 
-        impl $crate::tables::Registry for $proto {
-            fn ie_types() -> &'static [$crate::tables::IeTypeInfo<$proto>] {
-                IE_TYPES
+            // The place in `IE_TYPES` of each number.
+            static PLACES: [u16; $crate::tables::places_len(NUMBERS)] = $crate::tables::places(NUMBERS);
+
+            impl $crate::tables::Registry for $proto {
+                fn ie_types() -> &'static [$crate::tables::IeTypeInfo<$proto>] {
+                    IE_TYPES
+                }
+
+                #[inline]
+                fn ie_type_info(ie_type: u16) -> Option<&'static $crate::tables::IeTypeInfo<$proto>> {
+                    $crate::tables::info_at(IE_TYPES, &PLACES, ie_type)
+                }
             }
-        }
+        };
 
         /// Returns the names and the layout of the fields of an IE type.
         ///
