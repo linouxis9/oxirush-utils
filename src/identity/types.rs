@@ -17,7 +17,7 @@
 
 //! The type of identity field of the NAS mobile identities.
 
-use super::{Error, Fault};
+use super::{Error, Fault, Imei, Imeisv, Imsi};
 
 macro_rules! type_of_identity {
     (
@@ -170,3 +170,52 @@ macro_rules! of_the_first_octet {
     )*};
 }
 of_the_first_octet!(MobileIdentityTypeEps, IdentityType);
+
+/// The type of identity that an information element uses for an `I`.
+///
+/// It is implemented for the elements that can have an [`Imsi`], an [`Imei`] or an
+/// [`Imeisv`]:
+///
+/// | | [`MobileIdentityType5gs`] | [`MobileIdentityTypeEps`] | [`IdentityType`] |
+/// |---|---|---|---|
+/// | [`Imsi`] | | 1 | 1 |
+/// | [`Imei`] | 3 | 3 | 2 |
+/// | [`Imeisv`] | 5 | | 3 |
+///
+/// ```
+/// # #[cfg(feature = "alloc")] {
+/// use oxirush_utils::identity::{IdentityType, Imei, MobileIdentityTypeEps};
+///
+/// let imei = Imei::new("490154203237518")?;
+/// // In an ATTACH REQUEST, and in an IDENTITY RESPONSE
+/// assert_eq!(imei.to_nas_octets::<MobileIdentityTypeEps>()[0], 0x4b);
+/// assert_eq!(imei.to_nas_octets::<IdentityType>()[0], 0x4a);
+/// # }
+/// # Ok::<(), oxirush_utils::identity::Error>(())
+/// ```
+///
+/// An identity that the element cannot have does not compile:
+/// ```compile_fail,E0277
+/// use oxirush_utils::identity::{Imeisv, MobileIdentityTypeEps};
+///
+/// let imeisv = Imeisv::new("4901542032375101").unwrap();
+/// imeisv.to_nas_octets::<MobileIdentityTypeEps>();
+/// ```
+#[diagnostic::on_unimplemented(message = "the element of `{Self}` cannot have an `{I}`")]
+pub trait TypeOf<I>: Into<u8> {
+    /// The type of identity.
+    const TYPE: Self;
+}
+
+macro_rules! type_of {
+    ($($element:ident: $($identity:ident)+;)*) => {$($(
+        impl TypeOf<$identity> for $element {
+            const TYPE: Self = Self::$identity;
+        }
+    )+)*};
+}
+type_of! {
+    MobileIdentityType5gs: Imei Imeisv;
+    MobileIdentityTypeEps: Imsi Imei;
+    IdentityType: Imsi Imei Imeisv;
+}

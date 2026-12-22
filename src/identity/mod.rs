@@ -98,7 +98,7 @@ pub use suci::{ProtectionScheme, RoutingIndicator};
 pub use supi::Supi;
 pub use supi::SupiType;
 pub use tai::{Tai5gs, TaiEps};
-pub use types::{IdentityType, MobileIdentityType5gs, MobileIdentityTypeEps};
+pub use types::{IdentityType, MobileIdentityType5gs, MobileIdentityTypeEps, TypeOf};
 
 /// Decimal digits packed two to an octet, as in a mobile identity.
 ///

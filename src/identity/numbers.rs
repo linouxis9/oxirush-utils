@@ -19,7 +19,7 @@
 
 use super::{Error, Fault, Plmn};
 #[cfg(feature = "alloc")]
-use super::{Faults, Tolerated, plmn::FILLER};
+use super::{Faults, Tolerated, TypeOf, plmn::FILLER};
 #[cfg(feature = "alloc")]
 use alloc::{string::String, vec::Vec};
 use core::fmt;
@@ -298,11 +298,10 @@ fn read<const N: usize>(
         length += 1;
     })
     .map_err(|error| error.of(member))?;
-    let expected = type_of_identity & 0x07;
-    if kind != expected {
+    if kind != type_of_identity {
         let fault = Fault::Value {
             given: kind.into(),
-            expected: ["0", "1", "2", "3", "4", "5", "6", "7"][usize::from(expected)],
+            expected: ["0", "1", "2", "3", "4", "5", "6", "7"][usize::from(type_of_identity & 7)],
         };
         return Err(Error::new("type-of-identity", fault));
     }
@@ -324,12 +323,11 @@ macro_rules! tolerant_identity {
             #[doc = concat!("`octets` is not an ", $what, ".")]
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-            pub fn from_nas_octets_tolerant(
-                type_of_identity: impl Into<u8>,
+            pub fn from_nas_octets_tolerant<E: TypeOf<Self>>(
                 octets: &[u8],
             ) -> Result<Tolerated<Self>, Error> {
                 let mut faults = Faults::new();
-                let digits = read($member, type_of_identity.into(), octets, $min, &mut faults)?;
+                let digits = read($member, E::TYPE.into(), octets, $min, &mut faults)?;
                 Ok((Self(digits), faults.of($member)))
             }
         }
@@ -347,37 +345,29 @@ macro_rules! digits_identity {
             #[doc = concat!("Encodes the ", $what, " as a mobile")]
             /// identity ([`digits::encode`](encode)).
             ///
-            /// `type_of_identity` is the number that the information element
-            /// uses for this identity. Write a variant of
-            /// [`MobileIdentityType5gs`](super::MobileIdentityType5gs),
-            /// [`MobileIdentityTypeEps`](super::MobileIdentityTypeEps) or
-            /// [`IdentityType`](super::IdentityType), because the numbers
-            /// differ. Only its three low bits are used.
+            /// `E` is the information element, because the elements number the
+            /// types of identity differently. [`TypeOf`] lists them.
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-            pub fn to_nas_octets(&self, type_of_identity: impl Into<u8>) -> Vec<u8> {
-                pack(type_of_identity.into() & 0x07, self.as_str().as_bytes())
+            pub fn to_nas_octets<E: TypeOf<Self>>(&self) -> Vec<u8> {
+                pack(E::TYPE.into(), self.as_str().as_bytes())
             }
 
             #[doc = concat!("Decodes an ", $what, " from a")]
             /// mobile identity.
             ///
-            /// `type_of_identity` is the same as in
-            /// [`to_nas_octets`](Self::to_nas_octets).
+            /// `E` is the same as in [`to_nas_octets`](Self::to_nas_octets).
             ///
             /// # Errors
             ///
             /// - [`digits::decode`](decode) fails.
-            /// - The type of identity is not `type_of_identity`.
+            /// - The type of identity is not that of an `E`.
             /// - The number of digits is wrong.
             #[cfg(feature = "alloc")]
             #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
-            pub fn from_nas_octets(
-                type_of_identity: impl Into<u8>,
-                octets: &[u8],
-            ) -> Result<Self, Error> {
+            pub fn from_nas_octets<E: TypeOf<Self>>(octets: &[u8]) -> Result<Self, Error> {
                 let mut faults = Faults::new();
-                let digits = read($member, type_of_identity.into(), octets, $min, &mut faults)?;
+                let digits = read($member, E::TYPE.into(), octets, $min, &mut faults)?;
                 match faults.first() {
                     Some(fault) => Err(fault.of($member)),
                     None => Ok(Self(digits)),
@@ -422,7 +412,7 @@ macro_rules! digits_identity {
 /// // In an EPS mobile identity
 /// # #[cfg(feature = "alloc")]
 /// assert_eq!(
-///     imsi.to_nas_octets(MobileIdentityTypeEps::Imsi),
+///     imsi.to_nas_octets::<MobileIdentityTypeEps>(),
 ///     [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10],
 /// );
 /// # Ok::<(), oxirush_utils::identity::Error>(())
@@ -559,14 +549,14 @@ digits_identity!(Imei, "imei", "IMEI", 15);
 /// and the software version number (2).
 ///
 /// ```
-/// use oxirush_utils::identity::Imeisv;
+/// use oxirush_utils::identity::{Imeisv, MobileIdentityType5gs};
 ///
 /// let imeisv = Imeisv::new("4901542032375101")?;
 /// assert_eq!((imeisv.tac(), imeisv.snr(), imeisv.svn()), ("49015420", "323751", "01"));
 ///
-/// // In a 5GS mobile identity, 5 means IMEISV
+/// // In a 5GS mobile identity
 /// # #[cfg(feature = "alloc")] {
-/// let octets = imeisv.to_nas_octets(5);
+/// let octets = imeisv.to_nas_octets::<MobileIdentityType5gs>();
 /// assert_eq!(octets, [0x45, 0x09, 0x51, 0x24, 0x30, 0x32, 0x57, 0x01, 0xf1]);
 /// # }
 /// # Ok::<(), oxirush_utils::identity::Error>(())

@@ -8,7 +8,8 @@
 use oxirush_utils::identity::{
     Algorithm, Error, Fault, Guti5g, GutiEps, IdentityType, Imei, Imeisv, Imsi, ImsiSuci,
     MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci, Plmn, ProtectionScheme,
-    RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi, SupiType, Tai5gs, TaiEps, digits, nai, tbcd,
+    RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi, SupiType, Tai5gs, TaiEps, TypeOf, digits, nai,
+    tbcd,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -330,11 +331,11 @@ fn an_imsi_has_its_plmn_and_its_msin_by_the_length_of_the_mnc() {
     assert!(error("20893000000000x").contains("found 'x'"));
     assert!(error("208-93-0000000001").contains("found '-'"));
     // The type of identity of an IMSI is 1 in TS 24.008 and in TS 24.301.
-    let octets = imsi.to_nas_octets(MobileIdentityTypeEps::Imsi);
+    let octets = imsi.to_nas_octets::<MobileIdentityTypeEps>();
     assert_eq!(octets, [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10]);
-    assert_eq!(Imsi::from_nas_octets(1, &octets), Ok(imsi));
+    assert_eq!(Imsi::from_nas_octets::<IdentityType>(&octets), Ok(imsi));
     // Another type of identity is not this one.
-    let other = Imsi::from_nas_octets(3, &octets).unwrap_err();
+    let other = Imei::from_nas_octets::<MobileIdentityTypeEps>(&octets).unwrap_err();
     assert_eq!(
         other.to_string(),
         "invalid type-of-identity: expected 3, found 1"
@@ -391,13 +392,13 @@ fn an_imei_has_a_spare_digit_or_its_check_digit() {
 #[test]
 fn an_imeisv_with_another_end_mark_is_read_with_its_fault_and_is_not_canonical() {
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-    let kind = MobileIdentityType5gs::Imeisv;
-    let fault = Imeisv::from_nas_octets(kind, &sent).unwrap_err();
+    let fault = Imeisv::from_nas_octets::<MobileIdentityType5gs>(&sent).unwrap_err();
     assert_eq!(
         (fault.member, fault.fault),
         ("imeisv", Fault::EndMark { given: 0 })
     );
-    let (imeisv, faults) = Imeisv::from_nas_octets_tolerant(kind, &sent).unwrap();
+    let (imeisv, faults) =
+        Imeisv::from_nas_octets_tolerant::<MobileIdentityType5gs>(&sent).unwrap();
     assert_eq!(imeisv.as_str(), "1110000000000000");
     assert_eq!(faults, [fault]);
     assert_eq!(
@@ -405,19 +406,44 @@ fn an_imeisv_with_another_end_mark_is_read_with_its_fault_and_is_not_canonical()
         "invalid imeisv: expected the end mark 0xf, found 0x0"
     );
     // What the value writes is the canonical form, which has no fault.
-    let canonical = imeisv.to_nas_octets(kind);
+    let canonical = imeisv.to_nas_octets::<MobileIdentityType5gs>();
     assert_eq!(
         canonical,
         [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0]
     );
-    let read = Imeisv::from_nas_octets_tolerant(kind, &canonical).unwrap();
+    let read = Imeisv::from_nas_octets_tolerant::<MobileIdentityType5gs>(&canonical).unwrap();
     assert_eq!((read.0, read.1.len()), (imeisv, 0));
     // Tolerance takes that half octet alone: no digit is made up.
     let mut no_digit = sent;
     no_digit[3] = 0x0a;
-    assert!(Imeisv::from_nas_octets_tolerant(kind, &no_digit).is_err());
-    assert!(Imeisv::from_nas_octets_tolerant(kind, &sent[..8]).is_err());
-    assert!(Imeisv::from_nas_octets_tolerant(3, &sent).is_err());
+    assert!(Imeisv::from_nas_octets_tolerant::<MobileIdentityType5gs>(&no_digit).is_err());
+    assert!(Imeisv::from_nas_octets_tolerant::<MobileIdentityType5gs>(&sent[..8]).is_err());
+    assert!(Imeisv::from_nas_octets_tolerant::<IdentityType>(&sent).is_err());
+}
+
+/// The numbers of TS 24.501 clause 9.11.3.4, TS 24.301 clause 9.9.3.12 and TS 24.008
+/// clause 10.5.1.4. The same IMEI has two numbers in EPS.
+#[test]
+fn each_element_has_its_number_for_an_identity() {
+    fn number<I, E: TypeOf<I>>() -> u8 {
+        E::TYPE.into()
+    }
+    assert_eq!(number::<Imei, MobileIdentityType5gs>(), 3);
+    assert_eq!(number::<Imeisv, MobileIdentityType5gs>(), 5);
+    assert_eq!(number::<Imsi, MobileIdentityTypeEps>(), 1);
+    assert_eq!(number::<Imei, MobileIdentityTypeEps>(), 3);
+    assert_eq!(number::<Imsi, IdentityType>(), 1);
+    assert_eq!(number::<Imei, IdentityType>(), 2);
+    assert_eq!(number::<Imeisv, IdentityType>(), 3);
+
+    let imei = Imei::new("490154203237518").unwrap();
+    let response = imei.to_nas_octets::<IdentityType>();
+    assert_eq!(Imei::from_nas_octets::<IdentityType>(&response), Ok(imei));
+    let error = Imei::from_nas_octets::<MobileIdentityTypeEps>(&response).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid type-of-identity: expected 3, found 2"
+    );
 }
 
 // ── GUTI and S-TMSI ─────────────────────────────────────────────────────────

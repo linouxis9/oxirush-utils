@@ -131,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An IMSI in a mobile identity of EPS
     let imsi = Imsi::new("208930000000001")?;
     assert_eq!(
-        imsi.to_nas_octets(MobileIdentityTypeEps::Imsi),
+        imsi.to_nas_octets::<MobileIdentityTypeEps>(),
         [0x29, 0x80, 0x39, 0x00, 0x00, 0x00, 0x00, 0x10],
     );
 
@@ -194,12 +194,12 @@ use oxirush_utils::identity::{Imeisv, MobileIdentityType5gs};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The simulator PacketRusher ends an IMEISV with 0 instead of 0xf
-    let kind = MobileIdentityType5gs::Imeisv;
     let sent = [0x15, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let fault = "invalid imeisv: expected the end mark 0xf, found 0x0";
-    assert_eq!(Imeisv::from_nas_octets(kind, &sent).unwrap_err().to_string(), fault);
+    let error = Imeisv::from_nas_octets::<MobileIdentityType5gs>(&sent).unwrap_err();
+    assert_eq!(error.to_string(), fault);
 
-    let (imeisv, faults) = Imeisv::from_nas_octets_tolerant(kind, &sent)?;
+    let (imeisv, faults) = Imeisv::from_nas_octets_tolerant::<MobileIdentityType5gs>(&sent)?;
     assert_eq!(imeisv.to_string(), "1110000000000000");
     assert_eq!(faults[0].to_string(), fault);
     Ok(())

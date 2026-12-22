@@ -22,11 +22,29 @@
 //! - [`forms`] reads any JSON as plain values.
 
 use oxirush_utils::identity::{
-    Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g,
-    STmsiEps, Supi, Tai5gs, TaiEps, digits, nai, tbcd,
+    Guti5g, GutiEps, IdentityType, Imei, Imeisv, Imsi, ImsiSuci, MobileIdentityType5gs,
+    MobileIdentityTypeEps, NaiSuci, Plmn, RoutingIndicator, STmsi5g, STmsiEps, Supi, Tai5gs,
+    TaiEps, TypeOf, digits, nai, tbcd,
 };
 use oxirush_utils::tree::Value;
 use oxirush_utils::tree::{self, Family, Next, Place, Root, Step};
+
+fn imeisv<E: TypeOf<Imeisv>>(octets: &[u8]) {
+    if let Ok((imeisv, faults)) = Imeisv::from_nas_octets_tolerant::<E>(octets) {
+        let canonical = imeisv.to_nas_octets::<E>();
+        assert_eq!(Imeisv::from_nas_octets::<E>(&canonical), Ok(imeisv));
+        assert_eq!(
+            Imeisv::from_nas_octets::<E>(octets).is_ok(),
+            faults.is_empty()
+        );
+    }
+}
+
+fn imei<E: TypeOf<Imei>>(octets: &[u8]) {
+    if let Ok(imei) = Imei::from_nas_octets::<E>(octets) {
+        assert_eq!(imei.to_nas_octets::<E>(), octets);
+    }
+}
 
 /// Parses the input as each identity.
 ///
@@ -57,21 +75,12 @@ pub fn identity(octets: &[u8]) {
         }
         Err(_) => assert!(strict.is_err()),
     }
-    for kind in 0..8 {
-        if let Ok((imeisv, faults)) = Imeisv::from_nas_octets_tolerant(kind, octets) {
-            let canonical = imeisv.to_nas_octets(kind);
-            assert_eq!(Imeisv::from_nas_octets(kind, &canonical), Ok(imeisv));
-            assert_eq!(
-                Imeisv::from_nas_octets(kind, octets).is_ok(),
-                faults.is_empty()
-            );
-        }
-        if let Ok(imsi) = Imsi::from_nas_octets(kind, octets) {
-            assert_eq!(imsi.to_nas_octets(kind), octets);
-        }
-        if let Ok(imei) = Imei::from_nas_octets(kind, octets) {
-            assert_eq!(imei.to_nas_octets(kind), octets);
-        }
+    imeisv::<MobileIdentityType5gs>(octets);
+    imeisv::<IdentityType>(octets);
+    imei::<MobileIdentityType5gs>(octets);
+    imei::<IdentityType>(octets);
+    if let Ok(imsi) = Imsi::from_nas_octets::<MobileIdentityTypeEps>(octets) {
+        assert_eq!(imsi.to_nas_octets::<MobileIdentityTypeEps>(), octets);
     }
     // Temporary identities.
     let strict = Guti5g::from_nas_octets(octets);

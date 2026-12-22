@@ -78,9 +78,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   Write `Algorithm::try_from(n)?` instead of `Algorithm::try_from(n).map_err(...)?`.
   The number is in `error.fault`.
 - **Breaking:** `MobileIdentityType5gs::of` returns the type, not a `Result`.
-- **Breaking:** `to_nas_octets(kind)` and `from_nas_octets(kind, octets)` of `Imsi`,
-  `Imei` and `Imeisv` take a number or a type of identity. Write
-  `to_nas_octets(MobileIdentityTypeEps::Imsi)`, without `.into()`.
+- **Breaking:** `to_nas_octets` and `from_nas_octets` of `Imsi`, `Imei` and `Imeisv` take
+  the information element as a type, not the number of the identity. Write
+  `imei.to_nas_octets::<IdentityType>()`, not `imei.to_nas_octets(2)`. An identity that
+  the element cannot have does not compile.
 - **Breaking:** `Imsi`, `Imei`, `Imeisv`, `tbcd` and `NaiSuci` are only in `identity`,
   no longer also in `identity::digits` and `identity::nai`.
 - **Breaking:** `Map::insert`, `Map::push`, `Members::put` and `Entry::or_insert` convert
