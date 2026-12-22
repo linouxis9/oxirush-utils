@@ -1107,6 +1107,14 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
 
 /// A PLMN in the encoding of NAS.
 ///
+/// ```
+/// use oxirush_utils::fields::PlmnId;
+///
+/// let plmn: PlmnId = "208-93".parse()?;
+/// assert_eq!(plmn, PlmnId([0x02, 0xf8, 0x39]));
+/// # Ok::<(), oxirush_utils::identity::Error>(())
+/// ```
+///
 /// The tree is text such as `"208-93"`, or the octets in hexadecimal if a digit
 /// is invalid.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1124,6 +1132,15 @@ impl From<crate::identity::Plmn> for PlmnId {
     #[inline]
     fn from(plmn: crate::identity::Plmn) -> Self {
         Self(plmn.to_nas_octets())
+    }
+}
+
+impl core::str::FromStr for PlmnId {
+    type Err = crate::identity::Error;
+
+    /// Parses `208-93`.
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<crate::identity::Plmn>().map(Self::from)
     }
 }
 
