@@ -19,12 +19,12 @@
 
 use core::fmt;
 use oxirush_utils::fields::{
-    Borrowing, Each, FieldError, Narrow, SecretLv8, SecretTextLv8, TextLv8,
+    Borrowing, Copying, Each, FieldError, Narrow, SecretLv8, SecretTextLv8, TextLv8,
 };
 use oxirush_utils::tables::{
     self, AnyInterface, Checking, Deviation, IeFault, Protocol, RawIe, Table, TableFinding,
 };
-use oxirush_utils::tree::Value;
+use oxirush_utils::tree::{Reading, Refused, Takes, Value};
 use oxirush_utils::{ies, layout, messages, named_values, table, tree};
 
 /// A common alias, which the macros must not take for the `Result` of `core`.
@@ -107,7 +107,34 @@ impl Checking for Small {
     }
 }
 
-impl tables::TreeProtocol for Small {}
+/// An IE kept as octets has a second member, which a tree may leave out.
+impl tables::TreeProtocol for Small {
+    const KEPT: &'static Takes = &Takes::Members(
+        None,
+        &[
+            ("octets", &Takes::Octets(None)),
+            ("Length", &Takes::Number(255)),
+        ],
+    );
+
+    fn raw_tree(ie: &RawIe<'_, Self>) -> Value {
+        tree!({"octets": tree::octets(&ie.octets), "Length": ie.octets.len()})
+    }
+
+    fn read_raw<'a>(
+        ie_type: u16,
+        value: &Value,
+        reading: &mut Reading,
+    ) -> core::result::Result<RawIe<'a, Self>, Refused> {
+        let members = reading.members(value, &["octets", "Length"])?;
+        let octets = reading.member(&members, "octets", |value, reading| reading.octets(value))?;
+        let length = octets.len() as u64;
+        reading.optional(&members, "Length", |value, reading| {
+            reading.unsigned(value, length, length)
+        })?;
+        Ok(tables::Raw::new_with::<Copying>(ie_type, &octets))
+    }
+}
 
 ies! {
     protocol: Small, tree: true;
@@ -261,6 +288,9 @@ fn an_ie_with_a_secret_is_hidden_when_it_is_octets() {
         hidden(tree!({name: mark}));
         hidden(tree!({name: [mark]}));
     }
+    // The octets of the IEs as text, in the place of the IEs
+    hidden(tree!(mark));
+    hidden(tree!({"Flow": [mark]}));
     // The other fields of the value, which may be the misplaced secret
     hidden(tree!({"Login": {"Level": mark, "Password": "x"}}));
     hidden(tree!({"Login": {"Level": 1, "Password": 1, "Unknown": mark}}));
@@ -281,6 +311,44 @@ fn an_ie_with_a_secret_is_hidden_when_it_is_octets() {
                 "invalid ies: expected octets of two hexadecimal digits each, found \"s3cret\" at {at}"
             )
         );
+    }
+}
+
+/// A message in the wrong place, or something else in the place of one of its members.
+#[test]
+fn an_error_of_a_message_shows_no_ie() {
+    let secret = tree!({"Key": {"octets": "s3cret"}});
+    let message = tree!({"message": "Request", "header": {"Sequence": 1}, "ies": secret.clone()});
+    for written in [
+        tree!([message.clone()]),
+        tree!({"message": message.clone()}),
+        tree!({"message": "Request", "header": [message.clone()], "ies": {}}),
+        tree!({"message": "Request", "header": {"Sequence": message.clone()}, "ies": {}}),
+        tree!({"message": "Request", "header": {"Sequence": 1}, "ies": [secret.clone()]}),
+        tree!({"message": "Request", "header": {"Sequence": 1}, "ies": "s3cret"}),
+        tree!({"message": "Request", "header": {"Sequence": 1}, "ies": {"Name": secret.clone()}}),
+        tree!({"message": "Request", "header": {"Sequence": 1}, "ies": {"Name": [secret.clone()]}}),
+    ] {
+        let error = tree::read(&written, "message", |value, reading| {
+            let members = reading.members(value, &["message", "header", "ies"])?;
+            let kind = reading.member(&members, "message", |value, reading| {
+                reading.named(value, &["Request"])
+            })?;
+            reading.member(&members, "header", |value, reading| {
+                let header = reading.members(value, &["Sequence"])?;
+                reading.member(&header, "Sequence", |value, reading| {
+                    reading.unsigned(value, 0, 255)
+                })
+            })?;
+            reading.member(&members, "ies", |value, reading| {
+                Body::from_ies_tree(Ok(kind), value, reading)
+            })
+        })
+        .unwrap_err();
+        for error in [error.clone(), tables::located::<Small>(&written, error)] {
+            let texts = format!("{error} {error:?}");
+            assert!(!texts.contains("s3c"), "{written}: {texts}");
+        }
     }
 }
 
@@ -495,18 +563,27 @@ fn no_error_of_a_path_shows_a_secret() {
     assert!(errors > 20, "{errors}");
 }
 
-/// A value that is absent is set as a whole, also when it is the first of a list. The
-/// grouped IEs and the lists on the way are created.
+/// A new entry of a list is set member by member. Another absent value is set as a whole.
 #[test]
-fn an_edit_creates_no_value_from_one_member() {
+fn an_edit_creates_a_value_from_one_member_in_a_list_only() {
     let mut message = tree!({"message": "Request", "ies": {}});
-    for path in ["/small/Login/Level", "/small/Group/0/Proof/0/Method"] {
+    for path in ["/small/Login/Level", "/small/Group/0/Session/Login/Level"] {
         let error = tables::set::<Small>(&mut message, path, 5).unwrap_err();
         assert_eq!(error.kind(), tree::ErrorKind::NothingSelected, "{error}");
     }
     assert_eq!(message["ies"], tree!({}));
-    tables::set::<Small>(&mut message, "/small/Group/0/Name", "a").unwrap();
-    assert_eq!(message["ies"], tree!({"Group": [{"Name": "a"}]}));
+    for (path, value) in [
+        ("/small/Group/0/Name", tree!("a")),
+        ("/small/Group/0/Proof/0/Method", tree!(5)),
+        ("/small/Group/0/Proof/0/User", tree!("b")),
+        ("/small/Group/0/Proof/1/Method", tree!(6)),
+    ] {
+        tables::set::<Small>(&mut message, path, value).unwrap();
+    }
+    assert_eq!(
+        message["ies"],
+        tree!({"Group": [{"Name": "a", "Proof": [{"Method": 5, "User": "b"}, {"Method": 6}]}]})
+    );
 }
 
 /// An edit that fails removes the grouped IEs and the lists that it created.
@@ -550,7 +627,13 @@ fn a_value_comes_back_from_its_tree() {
             &[10, 3, 0b101, 0, 80],
             tree!({"Route": {"Sent": "once", "HAS": true, "Port": 80}}),
         ),
-        (&[8, 0], tree!({"Ports": {"octets": ""}})),
+        (&[8, 0], tree!({"Ports": {"octets": "", "Length": 0}})),
+        // Kept as octets: a list of ports that is too short, and an IE without a row
+        (&[8, 1, 7], tree!({"Ports": {"octets": "07", "Length": 1}})),
+        (
+            &[6, 2, 1, 2],
+            tree!({"Key": {"octets": "0102", "Length": 2}}),
+        ),
         (&[9, 1, 1], tree!({"Mode": "once"})),
         (
             &[9, 1, 0xf1],

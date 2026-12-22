@@ -279,9 +279,8 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     reading: &mut Reading,
 ) -> Result<S, Refused> {
     let Some(members) = value.as_object() else {
-        return reading.secret_if(S::HOLDS_SECRET, |reading| {
-            Err(reading.mismatch("an object of IEs", value))
-        });
+        // A text can be the octets of any IE, also of a secret one.
+        return reading.secret(|reading| Err(reading.mismatch("an object of IEs", value)));
     };
     let table = S::TABLE;
     let names: Vec<&str> = table.rows.iter().map(|row| row.name).collect();
@@ -784,7 +783,7 @@ fn room<P: TreeProtocol>(
     match (value?, of) {
         (Value::Array(entries), _) if list && tree::position(segment) == Some(entries.len()) => {
             let entry = match of {
-                Of::List(row) if row.content.is_some() => Value::Object(Map::new()),
+                Of::List(_) => Value::Object(Map::new()),
                 _ => Value::Null,
             };
             let mut grown = entries.clone();
@@ -887,8 +886,10 @@ fn row_of_path<P: TreeProtocol>(
 /// Sets the value at `path` in the tree of a message.
 ///
 /// Missing grouped IEs and lists on the way are created. An index equal to the
-/// length of a list appends to it. A value that is absent must be set as a
-/// whole, not member by member.
+/// length of a list appends to it.
+///
+/// A new entry of a list can be set member by member. Any other absent value must
+/// be set as a whole.
 ///
 /// `set` checks the path, not the value. The value is checked when the message
 /// is read from the tree.

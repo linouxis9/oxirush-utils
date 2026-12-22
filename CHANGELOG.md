@@ -147,8 +147,6 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   received message keeps as octets, such as a second one. The next receiver could read
   that IE in place of the new value, or although the IE was removed.
 - `check()` took time in the square of the number of unknown IEs in a message.
-- `tables::set` created a value from one member if it was the first of a list. It now
-  returns an error, as for a value that is not in a list.
 - `tables::set` copied the whole message for each edit.
 - `null` for an IE is an absent IE, as it is an absent member of a value. It was refused.
 - A number in JSON or YAML was an object if another crate of the build enabled the
