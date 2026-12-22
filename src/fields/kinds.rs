@@ -1105,7 +1105,9 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
     }
 }
 
-/// A PLMN in the encoding of NAS.
+/// A PLMN, a country code (MCC) and a network code (MNC), in the encoding of NAS.
+///
+/// If you use this type through another crate, import it from that crate.
 ///
 /// ```
 /// use oxirush_utils::fields::PlmnId;
@@ -2243,7 +2245,7 @@ macro_rules! owned_octets {
         }
 
         impl $ty<'_> {
-            #[doc = concat!("Copies the borrowed octets and returns a `", stringify!($ty), "<'static>`.")]
+            #[doc = concat!("Copies the borrowed octets and returns the value as `", stringify!($ty), "<'static>`.")]
             #[doc(alias("to_owned", "owned", "keep"))]
             #[inline]
             pub fn into_owned(self) -> $ty<'static> {
@@ -2251,7 +2253,7 @@ macro_rules! owned_octets {
             }
         }
 
-        #[doc = concat!("A [`", stringify!($ty), "`] that owns its octets, for a struct that keeps it.")]
+        #[doc = concat!("[`", stringify!($ty), "`] with octets of its own, for a struct that keeps it.")]
         pub type $owned = $ty<'static>;
     )*};
 }

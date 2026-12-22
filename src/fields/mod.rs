@@ -41,11 +41,14 @@ pub use kinds::*;
 pub use list::{IntoIter, List};
 pub use octets::{Borrowing, Copying, Extra, MakeOctets, Octets, OwnedOctets, together};
 
-/// The value that an accessor returns for an IE.
+/// What the accessor of an IE returns.
 ///
-/// This is the field of a [`bits!`](crate::bits) value that has only one, and the
-/// field that `read` names in [`layout!`](crate::layout). Otherwise, it is the
-/// IE itself. The macros implement this trait.
+/// An IE with one value returns the value: a `u32` for the number of a rule, for example.
+/// Any other IE returns a reference to itself. The type of an IE says which, as `Value` in
+/// its implementation of this trait.
+///
+/// The macros implement it. The value is the field of a [`bits!`](crate::bits) struct that
+/// has only one, or the field that `read` names in [`layout!`](crate::layout).
 pub trait Read {
     /// The type that the accessor returns.
     type Value<'a>

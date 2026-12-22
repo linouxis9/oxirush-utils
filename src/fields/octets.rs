@@ -36,6 +36,8 @@ const INLINE: usize = 22;
 ///
 /// `Octets` dereferences to `[u8]`.
 ///
+/// If you use this type through another crate, import it from that crate.
+///
 /// ```
 /// use oxirush_utils::fields::Octets;
 ///
@@ -562,6 +564,8 @@ fn hexadecimal(octets: &[u8], formatter: &mut fmt::Formatter<'_>) -> fmt::Result
 /// A newer release of a protocol may add fields to a value. Decoding keeps them
 /// here, so that encoding writes them back. Almost every value has none, which
 /// takes one pointer of memory and no allocation.
+///
+/// If you use this type through another crate, import it from that crate.
 ///
 /// ```
 /// use oxirush_utils::fields::Extra;

@@ -17,13 +17,16 @@
 
 //! 3GPP identities: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI.
 //!
+//! If you use this module through another crate, such as oxirush-nas, write
+//! `oxirush_nas` for `oxirush_utils` in the examples.
+//!
 //! A value is checked when you create it. Encoding does not fail, except for the
 //! NAI form of an IMSI: see [`NaiSuci::to_nas_octets`]. `Display` prints the
 //! whole identity. Nothing is masked.
 //!
-//! The types that hold text or a list need the `alloc` feature: [`Supi`],
-//! [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`]. So do the NAS octets of
-//! [`Imsi`], [`Imei`] and [`Imeisv`].
+//! The types that hold text or a list need the feature `alloc` of oxirush-utils:
+//! [`Supi`], [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`]. So do the NAS octets
+//! of [`Imsi`], [`Imei`] and [`Imeisv`].
 //!
 //! ```
 //! use oxirush_utils::identity::{Guti5g, Imsi, Plmn};
@@ -39,7 +42,7 @@
 //! 208-93 5g-guti-20893caff81deadbeef 208930000000001
 //! ```
 //!
-//! With the feature `tree`, an identity is its text in a tree and in serde. A
+//! With the feature `tree` of oxirush-utils, an identity is its text in a tree and in serde. A
 //! [`Suci`] has neither: use [`ImsiSuci`] or [`NaiSuci`].
 //!
 //! ```

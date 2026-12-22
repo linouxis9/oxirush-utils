@@ -935,7 +935,7 @@ pub struct Table<P: Protocol> {
     pub constructors: P::Interfaces,
 }
 
-/// The rules for a row on some interfaces. See [`Row::on`].
+/// The rules for a row on some interfaces, from `Row::on`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct On {
     /// The weakest presence, or `None` if one of the interfaces lacks the row.

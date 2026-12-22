@@ -148,9 +148,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   fewer for a path that edits each entry of a list. `Map::insert` into a large object
   takes half as many.
 - `Reading::members` does not allocate for a type with up to 8 members.
-- Messages of `tables` take fewer instructions. For the session requests of PFCP: `decode`
-  15 %, `encode` into a buffer with room 20 %, `check` 50 %, writing a tree 40 % and
-  reading one 60 %.
+- Messages of `tables` take fewer instructions to decode, encode and check, and so do
+  their trees.
 - **Breaking:** a `Scope` written by hand needs the method `present`, and its
   `Placing::Placed` the index of the row.
 

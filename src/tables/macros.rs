@@ -71,9 +71,9 @@
 /// | `new(...)` | Creates the struct from its mandatory IEs |
 /// | `with_name(value)` | Sets an IE, or appends to a list, and returns the struct |
 /// | `set_name(value)`, `push_flow(value)` | Sets an IE, or appends to a list |
-/// | `name()` | Returns the IE, or a [`Missing`](crate::tables::Missing) error |
+/// | `name()` | Returns the IE, or its value if it has only one (see [`Read`](crate::fields::Read)). Fails with [`Missing`](crate::tables::Missing) |
 /// | `clear_name()` | Removes the IE, also if it is kept as octets |
-/// | `push_null(type)`, `has_null(type)` | Adds an IE with length 0, or finds one. Some protocols remove a parameter with it |
+/// | `push_null(type)`, `has_null(type)` | Adds an IE with length 0, or finds one. In some protocols, it removes a parameter |
 /// | `table()` | Returns the [`Table`](crate::tables::Table) |
 /// | `into_owned()`, `OwnedSessionRequest` | The struct without borrowed octets |
 ///
@@ -157,7 +157,7 @@ macro_rules! __table {
         #[derive(Debug, Clone, Default, PartialEq, Eq)]
         pub struct $ty<'a> {
             $(
-                #[doc = concat!("The ", $row, " IE.")]
+                #[doc = $crate::__table!(@row_doc $row $p [$(* $($max)?)?] $([$($role),*])?)]
                 pub $field: $crate::__table!(@field [$(* $($max)?)?] $p ($vty $(<$vlt>)?) [$($vlt)?]),
             )*
             /// IEs kept as octets: empty, unknown, malformed or repeated too often.
@@ -201,14 +201,14 @@ macro_rules! __table {
         }
 
         impl $ty<'_> {
-            #[doc = concat!("Copies the borrowed octets and returns a `", stringify!($ty), "<'static>`.")]
+            #[doc = concat!("Copies the borrowed octets and returns the value as `", stringify!($ty), "<'static>`.")]
             #[doc(alias("to_owned", "owned", "keep"))]
             pub fn into_owned(self) -> $ty<'static> {
                 $crate::fields::IntoOwned::into_owned(self)
             }
         }
 
-        #[doc = concat!("A [`", stringify!($ty), "`] that owns its octets, for a struct that keeps it.")]
+        #[doc = concat!("[`", stringify!($ty), "`] with octets of its own, for a struct that keeps it.")]
         pub type [<Owned $ty>] = $ty<'static>;
 
         impl<'a> $ty<'a> {
@@ -239,8 +239,8 @@ macro_rules! __table {
 
             /// Adds an IE of this type with length 0.
             ///
-            /// Some protocols remove a parameter with it. It replaces the IE of this
-            /// type, unless the IE can repeat.
+            /// In some protocols, such as PFCP, it removes a parameter. It replaces the IE
+            /// of this type, unless the IE can repeat.
             pub fn push_null(&mut self, key: <$proto as $crate::tables::Protocol>::Key) -> &mut Self {
                 $crate::tables::push_null(self, key);
                 self
@@ -248,8 +248,8 @@ macro_rules! __table {
 
             /// Returns `true` if there is an IE of this type with length 0.
             ///
-            /// Some protocols remove a parameter with it. The accessor of the IE does
-            /// not return it.
+            /// In some protocols, such as PFCP, it removes a parameter. The accessor of the
+            /// IE does not return it.
             pub fn has_null(&self, key: <$proto as $crate::tables::Protocol>::Key) -> bool {
                 $crate::tables::has_null(self, key)
             }
@@ -674,6 +674,18 @@ macro_rules! __table {
         } }
     };
     (@kind $fam:tt message $ty:ident) => {};
+
+    // The documentation of a field. The roles of a row can differ in their presence.
+    (@row_doc $row:literal $p:ident []) => { concat!("The ", $row, " IE, ", $crate::__table!(@presence_word $p), ".") };
+    (@row_doc $row:literal $p:ident [*]) => { concat!("The ", $row, " IEs, ", $crate::__table!(@presence_word $p), ".") };
+    (@row_doc $row:literal $p:ident [* $max:literal]) => { concat!("The ", $row, " IEs, ", $crate::__table!(@presence_word $p), ", ", $max, " at most.") };
+    (@row_doc $row:literal $p:ident [] $roles:tt) => { concat!("The ", $row, " IE.") };
+    (@row_doc $row:literal $p:ident $repeat:tt $roles:tt) => { concat!("The ", $row, " IEs.") };
+    (@presence_word M) => { "mandatory" };
+    (@presence_word C) => { "conditional" };
+    (@presence_word Cb) => { "conditional" };
+    (@presence_word CO) => { "conditional-optional" };
+    (@presence_word $other:ident) => { "optional" };
 
     // Constructors. `@new` collects the arguments: it takes the mandatory rows
     // one by one, and `$pick` drops those that the interface lacks.
@@ -1181,7 +1193,7 @@ macro_rules! messages {
 
         impl<'a> Message<'a> {
             $(
-                #[doc = concat!("Returns the message as a `", stringify!($ty), "`. Fails if it has another type.")]
+                #[doc = concat!("Returns the `", stringify!($ty), "`, or an error for another message.")]
                 #[inline]
                 pub fn [<as_ $ty:snake>](&self) -> core::result::Result<&$ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();
@@ -1191,7 +1203,7 @@ macro_rules! messages {
                     })
                 }
 
-                #[doc = concat!("Returns the message as a mutable `", stringify!($ty), "`. Fails if it has another type.")]
+                #[doc = concat!("Returns the `", stringify!($ty), "` to change it, or an error for another message.")]
                 #[inline]
                 pub fn [<as_ $ty:snake _mut>](&mut self) -> core::result::Result<&mut $ty<'a>, $crate::tables::WrongMessage> {
                     let found = self.body.name();

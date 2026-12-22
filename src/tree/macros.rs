@@ -23,6 +23,8 @@
 /// to keep it. For a `&str` that is not a literal, pass a `String` or a
 /// `&String`.
 ///
+/// If you use this macro through another crate, import it from that crate.
+///
 /// ```
 /// use oxirush_utils::tree;
 ///
@@ -42,10 +44,10 @@ macro_rules! tree {
 macro_rules! __tree {
     // The entries of a list: those done, then the rest.
     (@list [$($done:expr,)*]) => {
-        $crate::tree::__vec![$($done,)*]
+        $crate::__alloc::vec![$($done,)*]
     };
     (@list [$($done:expr),*]) => {
-        $crate::tree::__vec![$($done),*]
+        $crate::__alloc::vec![$($done),*]
     };
     (@list [$($done:expr,)*] null $($rest:tt)*) => {
         $crate::__tree!(@list [$($done,)* $crate::__tree!(null)] $($rest)*)
@@ -121,7 +123,7 @@ macro_rules! __tree {
         $crate::tree::Value::Bool(false)
     };
     ([]) => {
-        $crate::tree::Value::Array($crate::tree::__vec![])
+        $crate::tree::Value::Array($crate::__alloc::vec![])
     };
     ([ $($list:tt)+ ]) => {
         $crate::tree::Value::Array($crate::__tree!(@list [] $($list)+))

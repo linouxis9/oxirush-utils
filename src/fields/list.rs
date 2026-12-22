@@ -28,6 +28,8 @@ use core::ops::{Deref, DerefMut};
 ///
 /// `List` dereferences to a slice.
 ///
+/// If you use this type through another crate, import it from that crate.
+///
 /// ```
 /// use oxirush_utils::fields::List;
 ///

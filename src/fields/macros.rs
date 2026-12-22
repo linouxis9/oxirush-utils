@@ -169,7 +169,7 @@ macro_rules! bits {
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub struct $ty {
             $(
-                #[doc = concat!("The ", $name, " field.")]
+                #[doc = concat!("The ", $crate::__bits!(@what $width [$($kind)? $(+ $octet2 $low2 $width2)?]), " \"", $name, "\".")]
                 $(#[$field_meta])*
                 pub $field: $crate::__bits!(@type $width [$($kind)? $(+ $octet2 $low2 $width2)?]),
             )*
@@ -417,12 +417,12 @@ macro_rules! __bits {
     };
     // A flag.
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal 1] []) => { $crate::fields::__pastey::paste! {
-        #[doc = concat!("Returns the ", $name, " flag.")]
+        #[doc = concat!("Returns the flag \"", $name, "\".")]
         pub fn $field(&self) -> bool {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::get_bits(&self.$storage, $octet, $low, 1) == 1
         }
-        #[doc = concat!("Sets the ", $name, " flag.")]
+        #[doc = concat!("Sets the flag \"", $name, "\".")]
         pub fn [<set_ $field>](&mut self, value: bool) -> &mut Self {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, 1, u8::from(value));
@@ -431,16 +431,16 @@ macro_rules! __bits {
     }};
     // A number, or a value of a table.
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal $width:tt] [$($kind:ident)?]) => { $crate::fields::__pastey::paste! {
-        #[doc = concat!("Returns the ", $name, " field.")]
+        #[doc = concat!("Returns the field \"", $name, "\".")]
         pub fn $field(&self) -> $crate::__bits!(@type $width [$($kind)?]) {
             $crate::__bits!(@from [$($kind)?] self.[<$field _raw>]())
         }
-        #[doc = concat!("Returns the ", $name, " field as plain bits.")]
+        #[doc = concat!("Returns the field \"", $name, "\" as plain bits.")]
         pub fn [<$field _raw>](&self) -> u8 {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::get_bits(&self.$storage, $octet, $low, $width)
         }
-        #[doc = concat!("Sets the ", $name, " field. Fails if the value does not fit.")]
+        #[doc = concat!("Sets the field \"", $name, "\". Fails if the value does not fit.")]
         pub fn [<set_ $field>](
             &mut self,
             value: $crate::__bits!(@type $width [$($kind)?]),
@@ -449,7 +449,7 @@ macro_rules! __bits {
             $crate::fields::OutOfRange::check($name, u32::from(bits), $width)?;
             core::result::Result::Ok(self.[<set_ $field _raw>](bits))
         }
-        #[doc = concat!("Sets the ", $name, " field from plain bits. Bits that do not fit are ignored.")]
+        #[doc = concat!("Sets the field \"", $name, "\" from plain bits. Bits that do not fit are ignored.")]
         pub fn [<set_ $field _raw>](&mut self, value: u8) -> &mut Self {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, $width, value);
@@ -458,18 +458,18 @@ macro_rules! __bits {
     }};
     // A number in two parts, the high bits first.
     (@over $storage:tt $field:ident $name:literal [$octet:literal $low:literal $width:tt] [+ $octet2:literal $low2:literal $width2:tt]) => { $crate::fields::__pastey::paste! {
-        #[doc = concat!("Returns the ", $name, " field.")]
+        #[doc = concat!("Returns the field \"", $name, "\".")]
         pub fn $field(&self) -> u16 {
             self.[<$field _raw>]()
         }
-        #[doc = concat!("Returns the ", $name, " field as plain bits.")]
+        #[doc = concat!("Returns the field \"", $name, "\" as plain bits.")]
         pub fn [<$field _raw>](&self) -> u16 {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::storage_holds::<_, { $octet2 + 1 }>(&self.$storage);
             (u16::from($crate::fields::get_bits(&self.$storage, $octet, $low, $width)) << $width2)
                 | u16::from($crate::fields::get_bits(&self.$storage, $octet2, $low2, $width2))
         }
-        #[doc = concat!("Sets the ", $name, " field. Fails if the value does not fit.")]
+        #[doc = concat!("Sets the field \"", $name, "\". Fails if the value does not fit.")]
         pub fn [<set_ $field>](
             &mut self,
             value: u16,
@@ -477,7 +477,7 @@ macro_rules! __bits {
             $crate::fields::OutOfRange::check($name, u32::from(value), $width + $width2)?;
             core::result::Result::Ok(self.[<set_ $field _raw>](value))
         }
-        #[doc = concat!("Sets the ", $name, " field from plain bits. Bits that do not fit are ignored.")]
+        #[doc = concat!("Sets the field \"", $name, "\" from plain bits. Bits that do not fit are ignored.")]
         pub fn [<set_ $field _raw>](&mut self, value: u16) -> &mut Self {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::storage_holds::<_, { $octet2 + 1 }>(&self.$storage);
@@ -531,7 +531,7 @@ macro_rules! __bits {
     (@new $ty:ident [$field:ident $name:literal 1 []]) => {};
     (@new $ty:ident [$field:ident $name:literal $width:tt [$($kind:tt)*]]) => {
         impl $ty {
-            #[doc = concat!("Creates a value from its ", $name, " field.")]
+            /// Creates the IE from its value.
             pub fn new($field: $crate::__bits!(@type $width [$($kind)*])) -> Self {
                 Self { $field, ..Self::default() }
             }
@@ -544,6 +544,8 @@ macro_rules! __bits {
         }
     };
     (@new $ty:ident $($fields:tt)*) => {};
+    (@what 1 []) => { "flag" };
+    (@what $($width:tt)*) => { "field" };
     (@type 1 []) => { bool };
     (@type $width:tt []) => { u8 };
     (@type $width:tt [$kind:ident]) => { $kind };
@@ -717,20 +719,20 @@ macro_rules! layout {
         #[derive(Clone, Default, PartialEq, Eq)]
         pub struct $ty $(<$lt>)? {
             $($(
-                #[doc = concat!("The ", $head_name, " field.")]
+                #[doc = concat!("The field \"", $head_name, "\".")]
                 $(#[$head_meta])*
                 pub $head: $hkind,
             )*)?
             $(
                 $(
-                    #[doc = concat!("The ", $flag_name, " flag or field, at bit ", stringify!($bit), ".")]
+                    #[doc = $crate::__layout!(@flag_doc $flag_name $bit $($width)?)]
                     $(#[$flag_meta])*
                     pub $flag: $crate::__layout!(@bits type [$($width $(as $fkind)?)?]),
                 )*
                 /// The spare bits of the flags. A sender sets them to 0.
                 pub spare: $fk,
                 $(
-                    #[doc = concat!("The ", $field_name, " field.")]
+                    #[doc = concat!("The field \"", $field_name, "\".")]
                     $(#[$field_meta])*
                     pub $field: $crate::__layout!(@type [$($cond)?] $kind $(<$klt>)? $(<$param $(<$plt>)?>)?),
                 )*
@@ -1080,6 +1082,8 @@ macro_rules! layout {
 #[macro_export]
 macro_rules! __layout {
     (@spare $fk:ty) => { "Spare" };
+    (@flag_doc $name:literal $bit:literal) => { concat!("The flag \"", $name, "\", bit ", stringify!($bit), ".") };
+    (@flag_doc $name:literal $bit:literal $width:literal) => { concat!("The field \"", $name, "\", from bit ", stringify!($bit), ".") };
     (@read $ty:ident [$($lt:lifetime)?] []) => {
         impl $(<$lt>)? $crate::fields::Read for $ty $(<$lt>)? {
             type Value<'r> = &'r Self where Self: 'r;
@@ -1115,7 +1119,7 @@ macro_rules! __layout {
         }
 
         impl $ty<'_> {
-            #[doc = concat!("Copies the borrowed octets and returns a `", stringify!($ty), "<'static>`.")]
+            #[doc = concat!("Copies the borrowed octets and returns the value as `", stringify!($ty), "<'static>`.")]
             #[doc(alias("to_owned", "owned", "keep"))]
             #[inline]
             pub fn into_owned(self) -> $ty<'static> {
@@ -1123,7 +1127,7 @@ macro_rules! __layout {
             }
         }
 
-        #[doc = concat!("A [`", stringify!($ty), "`] that owns its octets, for a struct that keeps it.")]
+        #[doc = concat!("[`", stringify!($ty), "`] with octets of its own, for a struct that keeps it.")]
         pub type [<Owned $ty>] = $ty<'static>;
     }};
     (@named [] $ty:ident) => { <$ty as $crate::tables::IeType>::TYPE_NAME };

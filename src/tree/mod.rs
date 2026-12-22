@@ -17,6 +17,9 @@
 
 //! JSON trees of messages, with paths to select and edit values.
 //!
+//! If you use this module through another crate, such as oxirush-nas, write
+//! `oxirush_nas` for `oxirush_utils` in the examples.
+//!
 //! A tree is a [`Value`]: JSON whose objects keep the order of their members.
 //! The [`tree!`](crate::tree!) macro writes one in code, and `parse` reads JSON
 //! text. `use oxirush_utils::tree;` imports the macro and this module.
@@ -113,9 +116,6 @@ pub use value::{Entry, Map, Number, Value};
 #[cfg(feature = "tables")]
 pub(crate) use {value::same, walk::open_and_set};
 
-// `tree!` needs `vec!` in a crate without `std`.
-#[doc(hidden)]
-pub use alloc::vec as __vec;
 pub use walk::{
     Absent, Edit, Family, Key, Listed, Next, Place, Plain, Removal, Root, Step, insert, insert_in,
     open_in, paths, paths_in, places_in, remove, remove_in, select, select_in, set, set_in,
