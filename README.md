@@ -53,13 +53,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Installation
 
+Version 0.6 is not released yet. Until then, take it from Git:
+
 ```toml
 [dependencies]
-oxirush-utils = { version = "0.6", features = ["tree", "fields"] }
+oxirush-utils = { git = "https://github.com/linouxis9/oxirush-utils", features = ["tree", "fields"] }
 # For the example of a tree in JSON and YAML
 serde_json = "1"
 serde_norway = "0.9"
 ```
+
+The documentation on docs.rs is that of 0.5. For this version, run
+`cargo doc -p oxirush-utils --open`.
 
 | Feature | Adds | Needs |
 |---------|------|-------|
@@ -391,10 +396,8 @@ table! {
 ```
 
 The macro writes the struct, its decoder and encoder, a check against the table
-and the JSON tree. The
-[module documentation](https://docs.rs/oxirush-utils/latest/oxirush_utils/tables/)
-has a complete protocol. [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp)
-is a large one.
+and the JSON tree. The [documentation of the module](src/tables/mod.rs) has a complete
+protocol. [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) is a large one.
 
 ## Limits
 
