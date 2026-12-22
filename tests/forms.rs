@@ -187,6 +187,22 @@ fn a_name_is_its_letters_and_its_digits() {
     assert_eq!(tree::member(members, "cause"), None);
 }
 
+/// Each octet of a name is a letter, a digit, or an octet that does not matter.
+#[test]
+fn a_name_compares_by_each_of_its_characters() {
+    let folded = |c: char| Some(c.to_ascii_lowercase()).filter(char::is_ascii_alphanumeric);
+    for a in '\0'..='\u{17f}' {
+        for b in '\0'..='\u{17f}' {
+            let names = (format!("x{a}y"), format!("X{b}Y"));
+            assert_eq!(
+                tree::same_name(&names.0, &names.1),
+                folded(a) == folded(b),
+                "{names:?}"
+            );
+        }
+    }
+}
+
 /// A value with each kind of member.
 #[derive(Debug, PartialEq)]
 struct Sample {

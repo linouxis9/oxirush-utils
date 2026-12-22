@@ -17,6 +17,32 @@
 
 //! How two names are compared.
 
+// The lower case of each ASCII letter, each digit as it is, and 0 for any other octet.
+const FOLDED: [u8; 256] = {
+    let mut folded = [0; 256];
+    let mut octet = 0;
+    while octet < 128 {
+        if (octet as u8).is_ascii_alphanumeric() {
+            folded[octet] = (octet as u8).to_ascii_lowercase();
+        }
+        octet += 1;
+    }
+    folded
+};
+
+// The next letter or digit of a name, or 0 at its end.
+#[inline]
+const fn next(name: &[u8], at: &mut usize) -> u8 {
+    while *at < name.len() {
+        let folded = FOLDED[name[*at] as usize];
+        *at += 1;
+        if folded != 0 {
+            return folded;
+        }
+    }
+    0
+}
+
 // Compares the ASCII letters and digits, without case. A constant function, so that
 // the macros compare the names of a table as a tree does.
 #[inline]
@@ -24,20 +50,14 @@ pub(crate) const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let (mut i, mut j, mut found) = (0, 0, false);
     loop {
-        while i < a.len() && !a[i].is_ascii_alphanumeric() {
-            i += 1;
-        }
-        while j < b.len() && !b[j].is_ascii_alphanumeric() {
-            j += 1;
-        }
-        if i == a.len() || j == b.len() {
-            return found && i == a.len() && j == b.len();
-        }
-        if !a[i].eq_ignore_ascii_case(&b[j]) {
+        let (x, y) = (next(a, &mut i), next(b, &mut j));
+        if x != y {
             return false;
         }
+        if x == 0 {
+            return found;
+        }
         found = true;
-        (i, j) = (i + 1, j + 1);
     }
 }
 
