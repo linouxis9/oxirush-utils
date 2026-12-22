@@ -373,3 +373,22 @@ fn an_identity_is_its_text() {
         "invalid IMSI: expected a string, found 1"
     );
 }
+
+/// serde_json gives a number as an object with one member if a crate of the build enables
+/// its feature `arbitrary_precision`.
+#[test]
+fn a_number_of_any_precision_is_a_number() {
+    let read = |text: &str| {
+        let member = [("$serde_json::private::Number", text)];
+        let object = serde_core::de::value::MapDeserializer::new(member.into_iter());
+        <Value as serde_core::Deserialize>::deserialize(object)
+            .map_err(|error: serde_core::de::value::Error| error.to_string())
+    };
+    assert_eq!(read("4.50"), Ok(Value::from(4.5)));
+    assert_eq!(read("18446744073709551615"), Ok(Value::from(u64::MAX)));
+    assert_eq!(read("-3"), Ok(Value::from(-3)));
+    assert_eq!(
+        read("1e999"),
+        Err("number out of range: expected at most 64 bits".into())
+    );
+}

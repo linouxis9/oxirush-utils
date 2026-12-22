@@ -804,7 +804,14 @@ impl serde_core::Serialize for Value {
         match self {
             Value::Null => serializer.serialize_unit(),
             Value::Bool(boolean) => serializer.serialize_bool(*boolean),
-            Value::Number(number) => number.serialize(serializer),
+            // With the feature `arbitrary_precision`, a number serializes itself as an
+            // object that only serde_json knows.
+            Value::Number(number) => match (number.as_u64(), number.as_i64(), number.as_f64()) {
+                (Some(number), _, _) => serializer.serialize_u64(number),
+                (_, Some(number), _) => serializer.serialize_i64(number),
+                (_, _, Some(number)) => serializer.serialize_f64(number),
+                _ => number.serialize(serializer),
+            },
             Value::String(text) => serializer.serialize_str(text),
             Value::Array(entries) => {
                 let mut list = serializer.serialize_seq(Some(entries.len()))?;
@@ -830,6 +837,17 @@ impl<'de> serde_core::Deserialize<'de> for Value {
     fn deserialize<D: serde_core::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         deserializer.deserialize_any(Visitor)
     }
+}
+
+// The member that serde_json writes in the place of a number if a crate of the build
+// enables its feature `arbitrary_precision`.
+const NUMBER: &str = "$serde_json::private::Number";
+
+// The number with the type that it has without that feature.
+fn plain(number: Number) -> Option<Value> {
+    (number.as_u64().map(Value::from))
+        .or_else(|| number.as_i64().map(Value::from))
+        .or_else(|| number.as_f64().map(Value::from))
 }
 
 struct Visitor;
@@ -913,6 +931,13 @@ impl<'de> serde_core::de::Visitor<'de> for Visitor {
                 )));
             }
             members.push((Cow::Owned(name), value));
+        }
+        if let [(name, Value::String(text))] = members.as_slice()
+            && name == NUMBER
+        {
+            let number = text.parse::<Number>().ok();
+            return (number.and_then(plain))
+                .ok_or_else(|| A::Error::custom("number out of range: expected at most 64 bits"));
         }
         if members.len() > 1 {
             let mut names: Vec<&str> = members.iter().map(|(name, _)| &**name).collect();
