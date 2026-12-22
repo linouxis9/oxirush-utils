@@ -300,8 +300,8 @@ mod registry;
 
 #[cfg(feature = "tree")]
 pub use paths::{
-    Of, Paths, RowAt, TreeProtocol, TreeScope, field_tree, located, read_field, remove, row_at,
-    scope_from_tree, scope_to_tree, select, set,
+    Of, Paths, RowAt, SpareMember, TreeProtocol, TreeScope, field_tree, located, read_field,
+    remove, row_at, scope_from_tree, scope_to_tree, select, set,
 };
 
 pub use check::{

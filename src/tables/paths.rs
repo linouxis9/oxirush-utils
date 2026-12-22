@@ -47,6 +47,20 @@ use crate::fields::Copying;
 
 type Key<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 
+/// The member of the tree of a grouped IE that has the spare bits of its header. See
+/// [`TreeProtocol::SPARE`].
+#[derive(Debug, Clone, Copy)]
+pub struct SpareMember<P: Protocol> {
+    /// The name of the member. No row of a table has this name.
+    pub name: &'static str,
+    /// The largest number that the bits hold.
+    pub max: u64,
+    /// Returns the bits of a header, as a number.
+    pub bits: fn(P::Key) -> u64,
+    /// Returns the key of a header with these bits.
+    pub with: fn(P::Key, u64) -> P::Key,
+}
+
 /// A protocol whose messages have a tree.
 ///
 /// The defaults suit a message with the members `message`, `header` and `ies`.
@@ -64,6 +78,13 @@ pub trait TreeProtocol: RegistryTree + Messages + Checking {
     /// place of the first one. A message that is read from the tree has its IEs in the
     /// order of the tree.
     const WIRE_ORDER: bool = false;
+    /// The member with the spare bits of the header, in the tree of a grouped IE.
+    ///
+    /// Set it if your IE headers have spare bits (see [`Protocol::row_key`]): the tree of a
+    /// grouped IE that has some is then its IEs and this member, such as
+    /// `{"Level": 5, "Spare": 2}`, and it encodes to the same octets. Without it, the tree of
+    /// such an IE is its octets alone, and a path cannot go into it.
+    const SPARE: Option<SpareMember<Self>> = None;
     /// Returns the tree of an IE kept as octets.
     ///
     /// By default, this is `{"octets": ...}`.
@@ -93,6 +114,10 @@ pub type RowAt<P> = Option<(&'static Row<P>, &'static IeTypeInfo<P>)>;
 fn row_of_type<P: TreeProtocol>(table: &Table<P>, ie_type: u16) -> Option<&'static Row<P>> {
     let rows: &'static [Row<P>] = table.rows;
     rows.iter().find(|row| row.key.ie_type() == ie_type)
+}
+
+fn is_spare<P: TreeProtocol>(name: &str) -> bool {
+    P::SPARE.is_some_and(|spare| tree::same_name(spare.name, name))
 }
 
 fn is_header_field<P: TreeProtocol>(name: &str) -> bool {
@@ -198,12 +223,22 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
 }
 
 // Shows a value whose header has spare bits as the octets of its IE: that form has the bits.
+// A grouped IE can show them beside its IEs.
 #[cold]
 fn show_spare<'a, P: TreeProtocol, S: Scope<'a, P = P>>(
     scope: &S,
     value: &WithSpare<P>,
     members: &mut Map,
 ) {
+    let entry = match members.get_mut(value.row.name) {
+        Some(Value::Array(entries)) => entries.get_mut(value.position),
+        single => single,
+    };
+    let Some(entry) = entry else { return };
+    if let (Some(_), Some(spare), Value::Object(ies)) = (value.row.content, P::SPARE, &mut *entry) {
+        ies.push(spare.name, tree::unsigned((spare.bits)(value.header_key)));
+        return;
+    }
     let mut ie = Vec::new();
     // A value that does not encode keeps its tree.
     if scope.emit(value.row.key, value.nth, &mut ie).is_err() {
@@ -212,16 +247,33 @@ fn show_spare<'a, P: TreeProtocol, S: Scope<'a, P = P>>(
     let Ok((_, content)) = P::next_ie(&mut &ie[..]) else {
         return;
     };
-    let raw = P::Raw::new_with::<Copying>(value.header_key, content);
-    match members.get_mut(value.row.name) {
-        Some(Value::Array(entries)) => {
-            if let Some(entry) = entries.get_mut(value.position) {
-                *entry = P::raw_tree(&raw);
-            }
-        }
-        Some(single) => *single = P::raw_tree(&raw),
-        None => {}
-    }
+    *entry = P::raw_tree(&P::Raw::new_with::<Copying>(value.header_key, content));
+}
+
+// Takes the spare bits of the header out of the tree of a grouped IE. Returns the key of the
+// header and the rest of the tree, or `None` if the tree has no such bits.
+fn take_spare<P: TreeProtocol>(
+    row: &Row<P>,
+    value: &Value,
+    reading: &mut Reading,
+) -> Result<Option<(P::Key, Value)>, Refused> {
+    let (Some(_), Some(spare), Some(members)) = (row.content, P::SPARE, value.as_object()) else {
+        return Ok(None);
+    };
+    // One look at each name: most grouped IEs have no such member.
+    let mut written = members.iter();
+    let Some((name, bits)) = written.find(|(name, _)| tree::same_name(name, spare.name)) else {
+        return Ok(None);
+    };
+    let bits = match bits.is_null() {
+        true => 0,
+        false => reading.within(spare.name, bits, |bits, reading| {
+            reading.unsigned(bits, 0, spare.max)
+        })?,
+    };
+    let mut ies = members.clone();
+    ies.shift_remove(name);
+    Ok(Some(((spare.with)(row.key, bits), Value::Object(ies))))
 }
 
 #[cold]
@@ -527,8 +579,16 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
                 "expected one value, and {\"octets\": ...} for each repetition",
             ));
         }
-        scope.read_field(row.key, value, reading)?;
-        entries.placed.push((position, Placed::Field(row.key)));
+        let mut header_key = row.key;
+        match take_spare(row, value, reading)? {
+            Some((key, ies)) => {
+                scope.read_field(row.key, &ies, reading)?;
+                entries.spare |= key != row.key;
+                header_key = key;
+            }
+            None => scope.read_field(row.key, value, reading)?,
+        }
+        entries.placed.push((position, Placed::Field(header_key)));
         has_value = true;
         first = false;
         Ok(())
@@ -818,6 +878,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
             Of::Message(_) if tree::same_name(name, "header") => Of::Header,
             Of::Message(_) => Of::Takes(&Takes::Text),
             Of::Header if is_header_field::<P>(name) => Of::Takes(&Takes::Number(u64::MAX)),
+            Of::Ies(_) if is_spare::<P>(name) => Of::Takes(&Takes::Number(u64::MAX)),
             Of::Ies(_) => Of::Takes(P::KEPT),
             Of::Value(info)
                 if info
@@ -847,7 +908,7 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
                 .iter()
                 .any(|member| tree::same_name(member, name)),
             Of::Header => is_header_field::<P>(name),
-            Of::Ies(table) => row_named::<P>(table, name).is_some(),
+            Of::Ies(table) => row_named::<P>(table, name).is_some() || is_spare::<P>(name),
             Of::Value(info) => info
                 .members
                 .iter()

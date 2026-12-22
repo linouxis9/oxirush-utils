@@ -162,7 +162,8 @@ macro_rules! __table {
             )*
             /// IEs kept as octets: empty, unknown, malformed or repeated too often.
             pub raw: $crate::__alloc::vec::Vec<$crate::__table!(@raw $raw 'a, $proto)>,
-            /// The original order of the IEs. Empty if it is that of the table.
+            /// The original order of the IEs, with the spare bits of their headers. Empty if it is
+            /// that of the table, without spare bits.
             pub order: $crate::tables::Order<$proto>,
         }
 
