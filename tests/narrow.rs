@@ -173,6 +173,25 @@ fn found(octets: &[u8]) -> Vec<String> {
     found.iter().map(ToString::to_string).collect()
 }
 
+/// `Debug` hides a key, also if its header has spare bits, and what an unknown IE has.
+#[test]
+fn debug_hides_an_ie_with_spare_bits() {
+    let octets = |ie_type| {
+        let ie = RawIe::<Demo> {
+            key: (ie_type, 0),
+            octets: b"secret"[..].into(),
+        };
+        format!("{ie:?}")
+    };
+    for ie_type in [0x08, 0x18, 0x09, 0x19] {
+        let text = octets(ie_type);
+        assert!(text.ends_with("octets: 6 octets }"), "{text}");
+    }
+    for ie_type in [0x01, 0x11] {
+        assert!(octets(ie_type).contains("736563726574"));
+    }
+}
+
 /// An IE that a tree has as octets is that of its row, also in a row of another instance.
 #[test]
 fn octets_under_the_name_of_a_row_have_its_key() {

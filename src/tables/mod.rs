@@ -566,7 +566,7 @@ pub trait Raw<'a>: Sized {
 /// it.
 ///
 /// `Debug` hides the content of an IE that [may contain a
-/// secret](holds_secret()).
+/// secret](holds_secret()), and of an IE whose type is unknown.
 pub struct RawIe<'a, P: Protocol> {
     /// The key of the IE, with the spare bits of its header.
     pub key: P::Key,
@@ -595,7 +595,8 @@ impl<P: Registry> Debug for RawIe<'_, P> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let mut debug = f.debug_struct("RawIe");
         debug.field("key", &self.key);
-        match holds_secret::<P>(self.key.ie_type()) {
+        let ie_type = P::row_key(self.key).ie_type();
+        match P::ie_type_info(ie_type).is_none() || holds_secret::<P>(ie_type) {
             true => debug.field("octets", &format_args!("{} octets", self.octets.len())),
             false => debug.field("octets", &self.octets),
         };
