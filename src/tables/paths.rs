@@ -20,7 +20,7 @@
 //! A scope is an object. Its members are the IEs, named as in its table and in
 //! the order of the table. A row that may repeat is a list. An IE kept as
 //! octets is `{"octets": ...}`, under the name of its row or type, or its
-//! number.
+//! number. An IE whose header has spare bits has this form too.
 //!
 //! A path is a JSON pointer, so a `/` in a name is written `~1`.
 //!
@@ -40,7 +40,8 @@ use crate::tree::{
 use super::registry::ie_type_info;
 use super::{
     Checking, Entry, FieldValues, Form, IeTypeInfo, Key as _, MessageTypeInfo, Messages, Placed,
-    Protocol, Raw, RegistryTree, Row, Scope, Table, each_entry, keep_order,
+    Placing, Protocol, Raw, RegistryTree, Row, Scope, Table, WithSpare, each_entry, keep_order,
+    with_spare,
 };
 use crate::fields::Copying;
 
@@ -174,6 +175,9 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
             }
         });
     }
+    for value in with_spare(scope) {
+        show_spare::<P, S>(scope, &value, &mut members);
+    }
     // The member of each name.
     let mut unknown = BTreeMap::new();
     for ie in raws.iter().filter(|ie| table.row_of(ie.key()).is_none()) {
@@ -187,6 +191,33 @@ pub fn scope_to_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(s
     Value::Object(members)
 }
 
+// Shows a value whose header has spare bits as the octets of its IE: that form has the bits.
+#[cold]
+fn show_spare<'a, P: TreeProtocol, S: Scope<'a, P = P>>(
+    scope: &S,
+    value: &WithSpare<P>,
+    members: &mut Map,
+) {
+    let mut ie = Vec::new();
+    // A value that does not encode keeps its tree.
+    if scope.emit(value.row.key, value.nth, &mut ie).is_err() {
+        return;
+    }
+    let Ok((_, content)) = P::next_ie(&mut &ie[..]) else {
+        return;
+    };
+    let raw = P::Raw::new_with::<Copying>(value.header_key, content);
+    match members.get_mut(value.row.name) {
+        Some(Value::Array(entries)) => {
+            if let Some(entry) = entries.get_mut(value.position) {
+                *entry = P::raw_tree(&raw);
+            }
+        }
+        Some(single) => *single = P::raw_tree(&raw),
+        None => {}
+    }
+}
+
 #[cold]
 fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: Map) -> Map {
     let table = S::TABLE;
@@ -197,7 +228,7 @@ fn in_wire_order<'a, P: TreeProtocol, S: Scope<'a, P = P>>(scope: &S, members: M
     let mut kept = scope.raw().iter();
     for placed in scope.order() {
         let key = match placed {
-            Placed::Field(key) => *key,
+            Placed::Field(key) => P::row_key(*key),
             Placed::Raw => {
                 let Some(ie) = kept.next() else { continue };
                 ie.key()
@@ -298,6 +329,7 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     let mut entries = Entries {
         placed: Vec::with_capacity(members.len()),
         kept: Vec::new(),
+        spare: false,
     };
     // One bit for each row, and the row after the last one.
     let (mut rows_written, mut next) = (0_u128, 0);
@@ -364,9 +396,10 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
     let Entries {
         mut placed,
         mut kept,
+        spare,
     } = entries;
     // Fast path: the order is that of the table.
-    if kept.is_empty() && !P::WIRE_ORDER {
+    if kept.is_empty() && !P::WIRE_ORDER && !spare {
         return Ok(scope);
     }
     // A stable sort: the entries of a row keep their order.
@@ -384,6 +417,8 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
 struct Entries<P: Protocol, R> {
     placed: Vec<(usize, Placed<P::Key>)>,
     kept: Vec<(usize, R)>,
+    // Whether a value has spare bits in the header of its IE.
+    spare: bool,
 }
 
 // Finds a row as `tree::named` does. The names of the rows differ, so that the
@@ -446,6 +481,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
 ) -> Result<(), Refused> {
     let list = row.is_some_and(Row::is_list);
     let mut has_value = false;
+    let mut first = true;
     let mut entry = |value: &Value, reading: &mut Reading| -> Result<(), Refused> {
         let row = match row {
             Some(row) if !is_octets(value) => row,
@@ -457,6 +493,15 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
                     let why =
                         alloc::format!("expected the name {} for an IE of this type", row.name);
                     return Err(reading.refuse(ErrorKind::Value, why));
+                }
+                // As the decoder does: a value, if it is the first IE of its row.
+                let alone = core::mem::take(&mut first);
+                if (list || alone) && row.is_some_and(|row| place_spare(scope, row, &raw)) {
+                    let placed = Placed::Field(raw.header_key());
+                    entries.placed.push((position, placed));
+                    entries.spare = true;
+                    has_value = true;
+                    return Ok(());
                 }
                 entries.kept.push((position, raw));
                 entries.placed.push((position, Placed::Raw));
@@ -474,6 +519,7 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
         scope.read_field(row.key, value, reading)?;
         entries.placed.push((position, Placed::Field(row.key)));
         has_value = true;
+        first = false;
         Ok(())
     };
     match held {
@@ -484,6 +530,22 @@ fn read_ies<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>(
         single => entry(single, reading)?,
     }
     Ok(())
+}
+
+// Decodes an IE whose header has spare bits into its field.
+fn place_spare<'a, S: Scope<'a>>(
+    scope: &mut S,
+    row: &Row<S::P>,
+    ie: &<S::P as Protocol>::Raw<'a>,
+) -> bool {
+    ie.header_key() != ie.key()
+        && ie.key() == row.key
+        && ie.has_true_length()
+        && S::P::placeable(row.key, ie.content())
+        && matches!(
+            scope.place::<Copying>(row.key, ie.content()),
+            Placing::Placed(_)
+        )
 }
 
 fn no_such_ie<P: TreeProtocol>(table: &Table<P>, names: &[&str], written: &str) -> String {

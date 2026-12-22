@@ -360,6 +360,21 @@ pub trait Protocol: Debug + Sized + 'static {
         !content.is_empty()
     }
 
+    /// Returns the key of the row for an IE, without the spare bits of its header.
+    ///
+    /// Use it if the header of an IE has spare bits, which a receiver ignores.
+    /// Then [`next_ie`](Self::next_ie) returns the key with these bits,
+    /// `placeable` returns `false` for it, and
+    /// [`write_header`](Self::write_header) writes them. Such an IE is decoded
+    /// into its field, and its key is kept in the order of the scope. So it
+    /// encodes to the same octets.
+    ///
+    /// By default, this is `key`.
+    #[inline]
+    fn row_key(key: Self::Key) -> Self::Key {
+        key
+    }
+
     /// Returns `true` if IEs of this type contain a secret, such as a key,
     /// although they have no value in [`ies!`](crate::ies).
     ///
@@ -516,8 +531,13 @@ pub trait Raw<'a>: Sized {
         key: Self::Key,
         content: &'i [u8],
     ) -> Self;
-    /// Returns the key.
+    /// Returns the key of its row, see [`Protocol::row_key`].
     fn key(&self) -> Self::Key;
+    /// Returns the key with the spare bits of the header.
+    #[inline]
+    fn header_key(&self) -> Self::Key {
+        self.key()
+    }
     /// Returns the content without the header.
     fn content(&self) -> &[u8];
     /// Writes the IE with its header.
@@ -540,7 +560,7 @@ pub trait Raw<'a>: Sized {
 /// `Debug` hides the content of an IE that [may contain a
 /// secret](holds_secret()).
 pub struct RawIe<'a, P: Protocol> {
-    /// The key of the IE.
+    /// The key of the IE, with the spare bits of its header.
     pub key: P::Key,
     /// The content without the header.
     pub octets: crate::fields::Octets<'a>,
@@ -595,6 +615,9 @@ impl<'a, P: Protocol> Raw<'a> for RawIe<'a, P> {
         }
     }
     fn key(&self) -> P::Key {
+        P::row_key(self.key)
+    }
+    fn header_key(&self) -> P::Key {
         self.key
     }
     fn content(&self) -> &[u8] {
@@ -1198,7 +1221,8 @@ impl<T> Entries<T> for crate::fields::List<T> {
 /// lets a decoded message encode back to the same octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placed<K> {
-    /// The next value of the field with this key.
+    /// The next value of the field with this key. If the header of the IE had spare
+    /// bits, the key has them too: see [`Protocol::row_key`].
     Field(K),
     /// The next IE kept as octets.
     Raw,
@@ -1418,9 +1442,23 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     let mut kept_first: Vec<KeyOf<'a, S>> = Vec::new();
     let mut rest = octets;
     while !rest.is_empty() {
-        let (key, body) = <S::P as Protocol>::next_ie(&mut rest)?;
+        let (header_key, body) = <S::P as Protocol>::next_ie(&mut rest)?;
+        let mut key = header_key;
         let placing = match !<S::P as Protocol>::placeable(key, body) {
-            true => Placing::Unexpected,
+            true => {
+                key = <S::P as Protocol>::row_key(header_key);
+                let placing = place_with_spare::<M, S>(scope, header_key, body, &kept_first);
+                if let Placing::Placed(_) = placing {
+                    // Only the order keeps the spare bits, so the scope has one now.
+                    let placed = Placed::Field(header_key);
+                    match &mut order {
+                        Some(order) => order.push(placed),
+                        None => order = Some(order_until(scope, placed)),
+                    }
+                    continue;
+                }
+                placing
+            }
             false if !kept_first.is_empty() && kept_first.contains(&key) => Placing::Repeated,
             false => scope.place::<M>(key, body),
         };
@@ -1439,7 +1477,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
         let (placed, at) = match placing {
             Placing::Placed(row) => (Placed::Field(key), rank(row, false)),
             _ => {
-                let raw = <S::P as Protocol>::Raw::new_with::<M>(key, body);
+                let raw = <S::P as Protocol>::Raw::new_with::<M>(header_key, body);
                 scope.raw_mut().push(raw);
                 let row = S::position(key).unwrap_or(MAX_ROWS);
                 (Placed::Raw, rank(row, true))
@@ -1454,18 +1492,45 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             continue;
         }
         // The first IE out of order: fill in the order of those before it.
-        let raws = scope.raw();
-        let before = match placed {
-            Placed::Raw => &raws[..raws.len() - 1],
-            Placed::Field(_) => raws,
-        };
-        let count = |key| scope.count(key) - usize::from(placed == Placed::Field(key));
-        let mut kept = in_table_order(S::TABLE, before, count);
-        kept.push(placed);
-        order = Some(kept);
+        order = Some(order_until(scope, placed));
     }
     *scope.order_mut() = order.unwrap_or_default();
     Ok(())
+}
+
+// The order up to `last`, which was just placed: that of the table, then `last`.
+fn order_until<'a, S: Scope<'a>>(
+    scope: &S,
+    last: Placed<KeyOf<'a, S>>,
+) -> Vec<Placed<KeyOf<'a, S>>> {
+    let raws = scope.raw();
+    let (before, field) = match last {
+        Placed::Raw => (&raws[..raws.len() - 1], None),
+        Placed::Field(key) => (raws, Some(<S::P as Protocol>::row_key(key))),
+    };
+    let count = |key| scope.count(key) - usize::from(field == Some(key));
+    let mut order = in_table_order(S::TABLE, before, count);
+    order.push(last);
+    order
+}
+
+// Decodes an IE into its field if only the spare bits of its header prevent it.
+#[cold]
+#[inline(never)]
+fn place_with_spare<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope<'a>>(
+    scope: &mut S,
+    header_key: KeyOf<'a, S>,
+    body: &'i [u8],
+    kept_first: &[KeyOf<'a, S>],
+) -> Placing {
+    let key = <S::P as Protocol>::row_key(header_key);
+    if key == header_key || !<S::P as Protocol>::placeable(key, body) {
+        return Placing::Unexpected;
+    }
+    match kept_first.contains(&key) {
+        true => Placing::Repeated,
+        false => scope.place::<M>(key, body),
+    }
 }
 
 fn presizes<'a, S: Scope<'a>>(presize: bool) -> bool {
@@ -1522,11 +1587,18 @@ pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S
 
 /// Removes the IEs of a type that are kept as octets, and their places in the order.
 ///
-/// `cleared` says that the field is empty now, so its places go too.
+/// `cleared` says that the field is empty now, so its places go too. Otherwise its value is
+/// new, and has no spare bits in its header.
 #[doc(hidden)]
 #[inline]
 pub fn remove_kept<'a, S: Scope<'a>>(scope: &mut S, key: KeyOf<'a, S>, cleared: bool) {
-    if !scope.raw().is_empty() || cleared && !scope.order().is_empty() {
+    let has_spare = |placed: &Placed<_>| match *placed {
+        Placed::Field(of) => of != key && <S::P as Protocol>::row_key(of) == key,
+        Placed::Raw => false,
+    };
+    if !scope.raw().is_empty()
+        || !scope.order().is_empty() && (cleared || scope.order().iter().any(has_spare))
+    {
         remove_kept_ies(scope, key, cleared);
     }
 }
@@ -1536,8 +1608,12 @@ pub fn remove_kept<'a, S: Scope<'a>>(scope: &mut S, key: KeyOf<'a, S>, cleared: 
 fn remove_kept_ies<'a, S: Scope<'a>>(scope: &mut S, key: KeyOf<'a, S>, cleared: bool) {
     let mut order = core::mem::take(scope.order_mut());
     let mut raws = scope.raw().iter();
-    order.retain(|placed| match *placed {
-        Placed::Field(of) => !cleared || of != key,
+    order.retain_mut(|placed| match placed {
+        Placed::Field(of) if <S::P as Protocol>::row_key(*of) == key => {
+            *of = key;
+            !cleared
+        }
+        Placed::Field(_) => true,
         Placed::Raw => raws.next().is_none_or(|ie| ie.key() != key),
     });
     scope.raw_mut().retain(|ie| ie.key() != key);
@@ -1581,7 +1657,7 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>, mut each: impl
     let (mut values, mut kept) = (0, 0);
     for placed in scope.order() {
         match *placed {
-            Placed::Field(of) if of == key && values < count => {
+            Placed::Field(of) if <S::P as Protocol>::row_key(of) == key && values < count => {
                 each(Entry::Value(values));
                 values += 1;
             }
@@ -1622,6 +1698,58 @@ pub fn value_positions<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>) -> Vec<usiz
         }
     });
     positions
+}
+
+/// A value of a scope whose IE has spare bits in its header.
+#[derive(Debug)]
+pub struct WithSpare<P: Protocol + 'static> {
+    /// The row of the value.
+    pub row: &'static Row<P>,
+    /// The key with the spare bits.
+    pub header_key: P::Key,
+    /// The index of the value in its field.
+    pub nth: usize,
+    /// The index of the value in the tree.
+    pub position: usize,
+}
+
+/// Returns the values whose IEs have spare bits in their headers, see
+/// [`Protocol::row_key`].
+pub fn with_spare<'a, S: Scope<'a>>(scope: &S) -> Vec<WithSpare<S::P>> {
+    let mut found = Vec::new();
+    let has_spare = |placed: &Placed<_>| match *placed {
+        Placed::Field(key) => <S::P as Protocol>::row_key(key) != key,
+        Placed::Raw => false,
+    };
+    if !scope.order().iter().any(has_spare) {
+        return found;
+    }
+    // For each row with values: how many were seen, and their positions.
+    let mut rows: alloc::collections::BTreeMap<usize, (usize, Vec<usize>)> = Default::default();
+    for placed in scope.order() {
+        let Placed::Field(header_key) = *placed else {
+            continue;
+        };
+        let key = <S::P as Protocol>::row_key(header_key);
+        let Some(at) = S::position(key) else {
+            continue;
+        };
+        let row = &S::TABLE.rows[at];
+        let seen = rows.entry(at);
+        let (nth, positions) = seen.or_insert_with(|| (0, value_positions(scope, row)));
+        if header_key != key
+            && let Some(&position) = positions.get(*nth)
+        {
+            found.push(WithSpare {
+                row,
+                header_key,
+                nth: *nth,
+                position,
+            });
+        }
+        *nth += 1;
+    }
+    found
 }
 
 /// Returns the index in the tree of each IE kept as octets.
@@ -1676,6 +1804,12 @@ fn positions_of<'a, S: Scope<'a>>(
     entries
 }
 
+// The index of the row of a key, which can have the spare bits of a header.
+#[inline]
+fn position_of<'a, S: Scope<'a>>(key: KeyOf<'a, S>) -> Option<usize> {
+    S::position(key).or_else(|| S::position(<S::P as Protocol>::row_key(key)))
+}
+
 /// The maximum number of rows in a table.
 pub const MAX_ROWS: usize = 128;
 
@@ -1719,7 +1853,7 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
     let mut ordered = [0u32; MAX_ROWS];
     for placed in order {
         if let Placed::Field(key) = placed
-            && let Some(at) = S::position(*key)
+            && let Some(at) = position_of::<S>(*key)
         {
             ordered[at] += 1;
         }
@@ -1741,11 +1875,17 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
     for placed in order {
         match placed {
             Placed::Field(key) => {
-                let Some(at) = S::position(*key) else {
+                let Some(at) = position_of::<S>(*key) else {
                     continue;
                 };
                 emit_added(at, out)?;
-                scope.emit(*key, emitted[at] as usize, out)?;
+                let (start, row) = (out.len(), table.rows[at].key);
+                // The header again, if it has spare bits
+                if scope.emit(row, emitted[at] as usize, out)? && row != *key {
+                    let ie = &mut out[start..];
+                    ie[..<S::P as Protocol>::HEADER].fill(0);
+                    <S::P as Protocol>::write_header(*key, ie)?;
+                }
                 emitted[at] += 1;
             }
             Placed::Raw => {

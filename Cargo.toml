@@ -70,6 +70,10 @@ name = "protocol"
 required-features = ["tables", "tree"]
 
 [[test]]
+name = "spare"
+required-features = ["tables", "tree"]
+
+[[test]]
 name = "forms"
 required-features = ["tree"]
 
