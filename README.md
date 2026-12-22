@@ -63,6 +63,10 @@ serde_json = "1"
 serde_norway = "0.9"
 ```
 
+If your program also takes another crate of this family from Git, use the revision
+of oxirush-utils in the `Cargo.toml` of that crate: add `rev = "..."`. With another
+revision, Cargo builds oxirush-utils twice, and the types of the two do not mix.
+
 The documentation on docs.rs is that of 0.5. For this version, run
 `cargo doc -p oxirush-utils --open`.
 
