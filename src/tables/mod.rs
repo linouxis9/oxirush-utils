@@ -633,6 +633,9 @@ pub trait IeType {
 /// [`Read`](crate::fields::Read) with [`reads_itself!`](crate::reads_itself) and,
 /// for trees, [`Tree`](crate::tree::Tree). If its tree is an object, write the
 /// names of its members in [`MEMBERS`](Self::MEMBERS).
+///
+/// Its tree cannot be a list or an object with the member `octets`. In the tree of
+/// a message, these are several IEs, and an IE kept as octets.
 pub trait Codec<'a>: Sized {
     /// The protocol.
     type P: Checking;

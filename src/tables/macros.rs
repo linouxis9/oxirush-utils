@@ -1132,7 +1132,7 @@ macro_rules! messages {
         }
 
         /// The IEs of a message, with one variant per message type.
-        #[derive(Debug, Clone, PartialEq, Eq)]
+        #[derive(Clone, PartialEq, Eq)]
         #[non_exhaustive]
         pub enum Body<'a> {
             $(
@@ -1146,6 +1146,20 @@ macro_rules! messages {
                 /// The octets after the header.
                 octets: $crate::fields::Octets<'a>,
             },
+        }
+
+        impl core::fmt::Debug for Body<'_> {
+            /// Writes only the size of an unknown message, which can have a secret.
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                match self {
+                    $( Self::$ty(body) => f.debug_tuple(stringify!($ty)).field(body).finish(), )*
+                    Self::Other { message_type, octets } => f
+                        .debug_struct("Other")
+                        .field("message_type", message_type)
+                        .field("octets", &format_args!("{} octets", octets.len()))
+                        .finish(),
+                }
+            }
         }
 
         $(
@@ -1342,8 +1356,11 @@ macro_rules! messages {
                     Ok(match code {
                         $( $code => Self::$ty($crate::__alloc::boxed::Box::new($crate::tables::scope_from_tree(value, reading)?)), )*
                         other => {
-                            let (_, octets) = reading.alternative(value, &["octets"])?;
-                            let octets = reading.within("octets", octets, |value, reading| reading.octets(value))?;
+                            // An unknown message can have a secret.
+                            let octets = reading.secret(|reading| {
+                                let (_, octets) = reading.alternative(value, &["octets"])?;
+                                reading.within("octets", octets, |value, reading| reading.octets(value))
+                            })?;
                             Self::Other { message_type: other, octets: octets.into() }
                         }
                     })

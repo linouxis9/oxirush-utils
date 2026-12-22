@@ -164,6 +164,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - A scope with more than 65,535 IEs of one row, out of the order of the table, did not
   encode to the same octets.
 - `table!` and `messages!` did not compile in a module with a `type Result<T>`.
+- An object with more than 4,096 members could not be parsed, and the tree of a message
+  can have more. The limit is now 65,536.
+- `Debug` of a message of an unknown type showed its octets, which can have a secret. It
+  now gives their number. An error for them gives only the type: `found a string`.
 - An IE with a secret field is hidden when it is kept as octets, in errors and in
   `Debug`. `Protocol::holds_secret` only had to name it: delete these types from it.
 - `Debug` of a `layout!` value with a secret field could show a part of the secret. A

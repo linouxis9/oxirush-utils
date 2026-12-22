@@ -383,6 +383,27 @@ fn debug_hides_a_secret_that_is_kept_as_octets() {
     assert_eq!(encoded, octets);
 }
 
+/// A message of an unknown type can have a secret.
+#[test]
+fn an_unknown_message_shows_no_octets() {
+    let body = Body::decode::<Borrowing>(9, b"\x06\x06s3cret").unwrap();
+    assert_eq!(
+        format!("{body:?}"),
+        "Other { message_type: 9, octets: 8 octets }"
+    );
+    for written in [
+        tree!({"octets": "s3cret"}),
+        tree!("s3cret"),
+        tree!({"s3cret": 1}),
+    ] {
+        let error = tree::read(&written, "ies", |value, reading| {
+            Body::from_ies_tree(Err(9), value, reading)
+        });
+        let error = error.unwrap_err();
+        assert!(!format!("{error} {error:?}").contains("s3c"), "{error}");
+    }
+}
+
 /// A password whose length is too small: its last octets are after the last field.
 #[test]
 fn debug_hides_the_octets_after_a_secret() {

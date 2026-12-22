@@ -184,29 +184,29 @@ fn an_object_of_many_members_keeps_them_where_they_are() {
 }
 
 #[test]
-fn an_object_that_is_read_has_4096_members_at_most() {
+fn an_object_that_is_read_has_65536_members_at_most() {
     let object = |count: usize| {
         let members: Vec<String> = (0..count)
             .map(|index| format!("\"m{index}\":{index}"))
             .collect();
         format!("{{{}}}", members.join(","))
     };
-    let read: Value = object(4096).parse().unwrap();
-    assert_eq!(read.as_object().map(Map::len), Some(4096));
-    assert_eq!(read["m4095"], tree!(4095));
-    let error = object(4097).parse::<Value>().unwrap_err();
+    let read: Value = object(65_536).parse().unwrap();
+    assert_eq!(read.as_object().map(Map::len), Some(65_536));
+    assert_eq!(read["m65535"], tree!(65_535));
+    let error = object(65_537).parse::<Value>().unwrap_err();
     assert!(
         error
             .to_string()
-            .starts_with("expected at most 4096 members"),
+            .starts_with("expected at most 65536 members"),
         "{error}"
     );
     // In a list, as deep as it is
-    let error = format!("[{{\"a\":{}}}]", object(4097))
+    let error = format!("[{{\"a\":{}}}]", object(65_537))
         .parse::<Value>()
         .unwrap_err();
     assert!(
-        error.to_string().starts_with("expected at most 4096"),
+        error.to_string().starts_with("expected at most 65536"),
         "{error}"
     );
 }
