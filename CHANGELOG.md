@@ -36,7 +36,7 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   `Vec<u8>`. `Text`, `TextLv8`, `TextLv16` and `SecretTextLv8` are created from a `&str`
   or a `String`.
 - `SecretTextLv8::text()`.
-- `fields::PlmnId` can be parsed: `"208-93".parse::<PlmnId>()?`.
+- `fields::PlmnId::new("208", "93")?`, and `"208-93".parse::<PlmnId>()?`.
 - `tree::Reading::within` also takes a name that is a `String`.
 - `u8`, `u16`, `u32` and `u64` implement `Tree`:
   `reading.member(&members, "sst", u8::from_tree)?`.

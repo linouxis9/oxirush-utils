@@ -1110,8 +1110,9 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
 /// ```
 /// use oxirush_utils::fields::PlmnId;
 ///
-/// let plmn: PlmnId = "208-93".parse()?;
+/// let plmn = PlmnId::new("208", "93")?;
 /// assert_eq!(plmn, PlmnId([0x02, 0xf8, 0x39]));
+/// assert_eq!("208-93".parse(), Ok(plmn));
 /// # Ok::<(), oxirush_utils::identity::Error>(())
 /// ```
 ///
@@ -1121,6 +1122,15 @@ impl<'a, T: FieldTree<'a>> FieldTree<'a> for Entries16<T> {
 pub struct PlmnId(pub [u8; 3]);
 
 impl PlmnId {
+    /// Creates a PLMN from its MCC and its MNC, such as `"208"` and `"93"`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Plmn::new`](crate::identity::Plmn::new).
+    pub fn new(mcc: &str, mnc: &str) -> Result<Self, crate::identity::Error> {
+        crate::identity::Plmn::new(mcc, mnc).map(Self::from)
+    }
+
     /// Returns the PLMN, or `None` if a digit is invalid.
     #[inline]
     pub fn plmn(self) -> Option<crate::identity::Plmn> {
