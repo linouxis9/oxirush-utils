@@ -280,9 +280,9 @@ macro_rules! __table {
             #[allow(unreachable_patterns)]
             fn position(key: <$proto as $crate::tables::Protocol>::Key) -> Option<usize> {
                 #[allow(non_camel_case_types, dead_code)]
-                enum Row { $($field),* }
+                enum __Row { $($field),* }
                 match key {
-                    $( $crate::__table!(@key $vty $($instance)?) => Some(Row::$field as usize), )*
+                    $( $crate::__table!(@key $vty $($instance)?) => Some(__Row::$field as usize), )*
                     _ => None,
                 }
             }
@@ -309,7 +309,7 @@ macro_rules! __table {
                 $( $crate::__table!(@reserve [$(* $($max)?)?] self.$field, [<count_ $field>]); )*
             }
 
-            fn place<'i, M: $crate::fields::MakeOctets<'i, 'a>>(&mut self, key: <$proto as $crate::tables::Protocol>::Key, body: &'i [u8]) -> $crate::tables::Placing {
+            fn place<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(&mut self, key: <$proto as $crate::tables::Protocol>::Key, body: &'i [u8]) -> $crate::tables::Placing {
                 #[allow(non_camel_case_types, dead_code)]
                 enum __Row { $($field),* }
                 #[allow(unreachable_patterns)]
@@ -541,13 +541,13 @@ macro_rules! __table {
     (@checked) => { false };
     (@checked $($scope:ident)+) => { true };
     (@place [] Cb ($t:ty) $f:expr, $body:expr, $row:expr) => {
-        $crate::__table!(@placing $f, $row, $crate::tables::decode_boxed::<M, _>(&mut $f, $body))
+        $crate::__table!(@placing $f, $row, $crate::tables::decode_boxed::<__M, _>(&mut $f, $body))
     };
     (@place [] Ob ($t:ty) $f:expr, $body:expr, $row:expr) => {
-        $crate::__table!(@placing $f, $row, $crate::tables::decode_boxed::<M, _>(&mut $f, $body))
+        $crate::__table!(@placing $f, $row, $crate::tables::decode_boxed::<__M, _>(&mut $f, $body))
     };
     (@place [] $p:ident ($t:ty) $f:expr, $body:expr, $row:expr) => {
-        $crate::__table!(@placing $f, $row, $crate::tables::Codec::decode_into::<M>(&mut $f, $body))
+        $crate::__table!(@placing $f, $row, $crate::tables::Codec::decode_into::<__M>(&mut $f, $body))
     };
     (@placing $f:expr, $row:expr, $decoded:expr) => {
         match $f.is_some() {
@@ -559,7 +559,7 @@ macro_rules! __table {
     (@place [* $($max:literal)?] $p:ident ($t:ty) $f:expr, $body:expr, $row:expr) => {
         if $crate::__table!(@full [$($max)?] $f) {
             $crate::tables::Placing::Repeated
-        } else if <$t as $crate::tables::Codec>::decode_push::<M>(&mut $f, $body) {
+        } else if <$t as $crate::tables::Codec>::decode_push::<__M>(&mut $f, $body) {
             $crate::tables::Placing::Placed($row)
         } else {
             $crate::tables::Placing::Malformed
@@ -592,8 +592,8 @@ macro_rules! __table {
             const TABLE: Option<&'static $crate::tables::Table<$proto>> = Some(<Self as $crate::tables::Scope>::TABLE);
             const SECRET: bool = <Self as $crate::tables::Scope>::HOLDS_SECRET;
 
-            fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
-                $crate::tables::decode_scope::<M, Self>(octets).ok()
+            fn decode_with<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
+                $crate::tables::decode_scope::<__M, Self>(octets).ok()
             }
 
             fn encode(&self, out: &mut $crate::__alloc::vec::Vec<u8>) -> core::result::Result<(), <$proto as $crate::tables::Protocol>::Error> {
@@ -605,19 +605,19 @@ macro_rules! __table {
             }
 
             // Decode in place, because the struct is large.
-            fn decode_into<'i, M: $crate::fields::MakeOctets<'i, 'a>>(slot: &mut Option<Self>, octets: &'i [u8]) -> bool {
+            fn decode_into<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(slot: &mut Option<Self>, octets: &'i [u8]) -> bool {
                 let scope = slot.insert(Self::default());
-                if $crate::tables::decode_scope_sized::<M, Self>(scope, octets, false).is_err() {
+                if $crate::tables::decode_scope_sized::<__M, Self>(scope, octets, false).is_err() {
                     *slot = None;
                     return false;
                 }
                 true
             }
 
-            fn decode_push<'i, M: $crate::fields::MakeOctets<'i, 'a>>(list: &mut impl $crate::tables::Entries<Self>, octets: &'i [u8]) -> bool {
+            fn decode_push<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(list: &mut impl $crate::tables::Entries<Self>, octets: &'i [u8]) -> bool {
                 list.push(Self::default());
                 let last = list.len() - 1;
-                if $crate::tables::decode_scope_sized::<M, Self>(&mut list[last], octets, false).is_err() {
+                if $crate::tables::decode_scope_sized::<__M, Self>(&mut list[last], octets, false).is_err() {
                     list.pop();
                     return false;
                 }
@@ -1255,15 +1255,15 @@ macro_rules! messages {
                 self.table().map(|table| table.name)
             }
 
-            pub(crate) fn decode<'i, M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> core::result::Result<Self, $crate::tables::IeFault> {
+            pub(crate) fn decode<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(message_type: u8, octets: &'i [u8]) -> core::result::Result<Self, $crate::tables::IeFault> {
                 Ok(match message_type {
                     $( $code => {
                         // Decode in place, because the struct is large.
                         let mut body = $crate::__alloc::boxed::Box::<$ty<'a>>::default();
-                        $crate::tables::decode_scope_sized::<M, _>(&mut *body, octets, true)?;
+                        $crate::tables::decode_scope_sized::<__M, _>(&mut *body, octets, true)?;
                         Self::$ty(body)
                     } )*
-                    other => Self::Other { message_type: other, octets: M::octets(octets) },
+                    other => Self::Other { message_type: other, octets: __M::octets(octets) },
                 })
             }
 

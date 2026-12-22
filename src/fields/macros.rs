@@ -121,6 +121,9 @@ macro_rules! bits {
             $( $field:ident $name:literal : $octet:literal $low:literal $width:tt $(+ $octet2:literal $low2:literal $width2:tt)? $(as $kind:ident)? ),* $(,)?
         }
     ) => {
+        // `cargo check` evaluates this too.
+        const _: () = { let _ = $ty::MASKS; };
+
         $(#[$meta])*
         impl $ty$(<$life>)? {
             /// The bits that belong to a field, for each octet.
@@ -184,7 +187,11 @@ macro_rules! bits {
 
         $crate::__bits!(@new $ty $([$field $name $width [$($kind)? $(+ $octet2 $low2 $width2)?]])*);
 
-        const _: () = $crate::fields::check_names($ty::MEMBERS);
+        const _: () = {
+            $crate::fields::check_names($ty::MEMBERS);
+            // `cargo check` evaluates this too.
+            let _ = $ty::MASKS;
+        };
 
         impl $ty {
             pub(crate) const FIELDS: &'static [&'static str] = &[$($name),*];
@@ -240,7 +247,7 @@ macro_rules! bits {
         impl<'a> $crate::tables::Codec<'a> for $ty {
             type P = $proto;
 
-            fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
+            fn decode_with<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
                 if octets.len() < $crate::__bits!(@min $n $($min)?) {
                     return None;
                 }
@@ -860,11 +867,11 @@ macro_rules! layout {
                 $($( || <$kind $(<$klt>)? $(<$param $(<$plt>)?>)? as $crate::fields::Field>::SECRET )*)?;
 
             #[allow(unused_variables)]
-            fn decode_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
+            fn decode_with<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
                 let mut rest = octets;
-                $($( let $head = <$hkind as $crate::fields::Field>::read_with::<M>(&mut rest)?; )*)?
+                $($( let $head = <$hkind as $crate::fields::Field>::read_with::<__M>(&mut rest)?; )*)?
                 $(
-                    let first = <$fk as $crate::fields::Field>::read_with::<M>(&mut rest)?;
+                    let first = <$fk as $crate::fields::Field>::read_with::<__M>(&mut rest)?;
                     $( let $flag = $crate::__layout!(@bits read [$($width $(as $fkind)?)?] first, $bit); )*
                     $(
                         let $field = $crate::__layout!(@decode [$($cond)?] $crate::__layout!(@read rest, [$kind $(<$klt>)? $(<$param $(<$plt>)?>)?] $(, $length)?));
@@ -1114,11 +1121,11 @@ macro_rules! __layout {
     (@part $tree:tt, $ty:ident [$($lt:lifetime)?] $part:literal) => {
         impl<'a> $crate::fields::Field<'a> for $ty $(<$lt>)? {
             const SECRET: bool = <Self as $crate::tables::Codec>::SECRET;
-            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
-                let length = usize::from(<u16 as $crate::fields::Field>::read_with::<M>(octets)?);
+            fn read_with<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+                let length = usize::from(<u16 as $crate::fields::Field>::read_with::<__M>(octets)?);
                 let (within, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
-                <Self as $crate::tables::Codec>::decode_with::<M>(within)
+                <Self as $crate::tables::Codec>::decode_with::<__M>(within)
             }
             fn write(&self, out: &mut $crate::__alloc::vec::Vec<u8>) {
                 // `put` rejects a part that does not encode or is too long.
@@ -1166,11 +1173,11 @@ macro_rules! __layout {
     (@decode [$cond:expr] $read:expr) => { match $cond { true => Some($read?), false => None } };
     (@from_tree [] $reading:ident, $read:expr, $name:expr, $kind:ty) => { <$kind as $crate::fields::FieldTree>::read_member($read, $name, $reading) };
     (@from_tree [$cond:expr] $reading:ident, $read:expr, $name:expr, $kind:ty) => { $reading.optional($read, $name, <$kind as $crate::fields::FieldTree>::from_tree) };
-    (@read $rest:ident, [$($kind:tt)+]) => { <$($kind)+ as $crate::fields::Field>::read_with::<M>(&mut $rest) };
+    (@read $rest:ident, [$($kind:tt)+]) => { <$($kind)+ as $crate::fields::Field>::read_with::<__M>(&mut $rest) };
     (@read $rest:ident, [$($kind:tt)+], $length:expr) => {{
         let (mut head, tail) = $rest.split_at(usize::min($length, $rest.len()));
         $rest = tail;
-        <$($kind)+ as $crate::fields::Field>::read_with::<M>(&mut head)
+        <$($kind)+ as $crate::fields::Field>::read_with::<__M>(&mut head)
     }};
     (@bits $op:ident [] $($rest:tt)*) => { $crate::__bits!(@ $op 1 [] $($rest)*) };
     (@bits $op:ident [$width:literal] $($rest:tt)*) => { $crate::__bits!(@ $op $width [] $($rest)*) };
@@ -1371,7 +1378,7 @@ macro_rules! named_values {
 
         impl<'a> $crate::fields::Field<'a> for $ty {
             const OCTETS: Option<usize> = Some(1);
-            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
+            fn read_with<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
                 let (&first, rest) = octets.split_first()?;
                 *octets = rest;
                 Some(Self::from_value(first))
@@ -1382,7 +1389,7 @@ macro_rules! named_values {
             fn size(&self) -> usize {
                 1
             }
-            fn check<D: $crate::fields::Deviate>(&self, path: &$crate::fields::Path<'_>, clause: &'static str, found: &mut $crate::__alloc::vec::Vec<D>) {
+            fn check<__D: $crate::fields::Deviate>(&self, path: &$crate::fields::Path<'_>, clause: &'static str, found: &mut $crate::__alloc::vec::Vec<__D>) {
                 if self.name().is_none() {
                     let value = self.value().into();
                     let finding = match (Self::RESERVED.contains(&self.value()), self.effective().value()) {
@@ -1390,7 +1397,7 @@ macro_rules! named_values {
                         (false, read) if u32::from(read) != value => $crate::fields::Finding::ReadAs { value, read: read.into() },
                         (false, _) => $crate::fields::Finding::SpareValue { value },
                     };
-                    found.push(D::found(path, Some(clause), finding));
+                    found.push(__D::found(path, Some(clause), finding));
                 }
             }
         }

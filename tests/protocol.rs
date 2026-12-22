@@ -149,11 +149,18 @@ ies! {
     8 "Ports" variable "Clause 7.8" => Ports;
     9 "Mode" variable "Clause 7.9" => Mode;
     10 "Route" variable "Clause 7.10" => Route;
+    11 "M" variable "Clause 7.11" => M<'a>;
+    12 "Row" grouped "Table 7.12" => Row<'a>;
 }
 
 named_values! {
     /// How a value is sent.
     pub enum Sent "Table 7.9" bits 4 { 0 Never "never", 1 Once "once" }
+}
+
+named_values! {
+    /// A type with the name of a parameter that a macro could have.
+    pub enum D "Table 7.11" bits 4 { 0 Low "low", 1 High "high" }
 }
 
 layout! {
@@ -182,6 +189,11 @@ layout! {
     pub struct Route "Clause 7.10" {
         flags(u8) { sent "Sent": 1 / 2 as Sent, has_port "HAS": 3 }
         port "Port": u16 if has_port,
+    }
+
+    /// A type with the name of a parameter that a macro could have.
+    pub struct M<'a> "Clause 7.11" {
+        fields { d "D": Narrow<D>, k "K": TextLv8<'a> }
     }
 
     /// A secret between other fields.
@@ -223,6 +235,14 @@ table! {
 
 table! {
     protocol: Small, tree: true;
+    /// A type with the name of one that a macro could have.
+    group Row = 12, "Row", "Table 7.12" {
+        m: "M" M M<'a>,
+    }
+}
+
+table! {
+    protocol: Small, tree: true;
     /// A request.
     message Request = 1, "Request", "Table 6.1" {
         name: "Name" O Name<'a>,
@@ -234,6 +254,8 @@ table! {
         ports: "Ports" O Ports,
         mode: "Mode" O Mode,
         route: "Route" O Route,
+        m: "M" O M<'a>,
+        rows: "Row" O* Row<'a>,
     }
 }
 
@@ -256,7 +278,7 @@ fn read(ies: &Value) -> core::result::Result<Body<'static>, tree::Error> {
 #[test]
 fn an_ie_with_a_secret_field_holds_a_secret() {
     let secret = |ie_type| tables::holds_secret::<Small>(ie_type);
-    let held: Vec<u16> = (0..=10).filter(|ie_type| secret(*ie_type)).collect();
+    let held: Vec<u16> = (0..=12).filter(|ie_type| secret(*ie_type)).collect();
     // The login, the session and the group that contain one, the key and the proof
     assert_eq!(held, [2, 3, 5, 6, 7]);
 }
@@ -648,6 +670,11 @@ fn a_value_comes_back_from_its_tree() {
         (
             &[10, 3, 0b101, 0, 80],
             tree!({"Route": {"Sent": "once", "HAS": true, "Port": 80}}),
+        ),
+        (&[11, 3, 1, 1, b'a'], tree!({"M": {"D": "high", "K": "a"}})),
+        (
+            &[12, 5, 11, 3, 0, 1, b'b'],
+            tree!({"Row": [{"M": {"D": "low", "K": "b"}}]}),
         ),
         (&[8, 0], tree!({"Ports": {"octets": "", "Length": 0}})),
         // Kept as octets: a list of ports that is too short, and an IE without a row

@@ -136,11 +136,11 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   fewer for a path that edits each entry of a list. `Map::insert` into a large object
   takes half as many.
 - `Reading::members` does not allocate for a type with up to 8 members.
-- Messages of `tables` are faster. For the session requests of PFCP, `decode` takes about
-  15 % fewer instructions, `encode` into a buffer with room 20 %, `check` 50 %, writing a
-  tree 40 % and reading one 60 %.
-- **Breaking:** `Scope` has the method `present`, and `Placing::Placed` holds the index of
-  the row. `table!` writes both.
+- Messages of `tables` take fewer instructions. For the session requests of PFCP: `decode`
+  15 %, `encode` into a buffer with room 20 %, `check` 50 %, writing a tree 40 % and
+  reading one 60 %.
+- **Breaking:** a `Scope` written by hand needs the method `present`, and its
+  `Placing::Placed` the index of the row.
 
 ### Fixed
 
@@ -165,7 +165,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
   feature `arbitrary_precision` of serde_json.
 - A scope with more than 65,535 IEs of one row, out of the order of the table, did not
   encode to the same octets.
-- `table!` and `messages!` did not compile in a module with a `type Result<T>`.
+- `table!` and `messages!` did not compile in a module with a `type Result<T>`, and the
+  macros not with a type of the protocol named `M`, `D` or `Row`.
 - An object with more than 4,096 members could not be parsed, and the tree of a message
   can have more. The limit is now 65,536.
 - `Debug` of a message of an unknown type showed its octets, which can have a secret. It
