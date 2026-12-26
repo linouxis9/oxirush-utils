@@ -2825,3 +2825,20 @@ fn checking_a_clear_identity_gives_the_constructor_error() {
         }
     }
 }
+
+/// TS 23.003 clauses 19.4.2.3 and 28.6 reserve two TACs in each system.
+#[test]
+fn reserved_tracking_area_codes_are_read_but_cannot_be_assigned() {
+    let plmn = plmn("310-410");
+    for tac in [0, 1, 0xfffd, 0xfffe, 0xffff] {
+        let tai = TaiEps::new(plmn, tac);
+        assert_eq!(TaiEps::from_nas_octets(tai.to_nas_octets()), Ok(tai));
+        assert_eq!(TaiEps::is_assignable_tac(tac), tac != 0 && tac != 0xfffe);
+    }
+    for tac in [0, 1, 0xfffe, 0xff_fffd, 0xff_fffe, 0xff_ffff] {
+        let tai = Tai5gs::new(plmn, tac).unwrap();
+        assert_eq!(Tai5gs::from_nas_octets(tai.to_nas_octets()), Ok(tai));
+        assert_eq!(Tai5gs::is_assignable_tac(tac), tac != 0 && tac != 0xff_fffe);
+    }
+    assert!(!Tai5gs::is_assignable_tac(0x100_0000));
+}

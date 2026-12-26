@@ -83,8 +83,11 @@ No feature is enabled by default. The minimum supported Rust version is 1.88.
 
 ## Convert an identity
 
-Creating or decoding an invalid identity returns an error. The number of MNC
-digits matters: the networks `208-93` and `208-093` are different.
+Identity constructors check the format. The number of MNC digits matters.
+The networks `208-93` and `208-093` are different.
+
+A tracking area identity can contain a reserved tracking area code (TAC).
+Before assigning a TAC, call `TaiEps::is_assignable_tac` or `Tai5gs::is_assignable_tac`.
 
 ```rust
 use oxirush_utils::identity::{Guti5g, Imsi, ImsiSuci, Plmn, RoutingIndicator, Supi};
@@ -190,8 +193,8 @@ Enable the `idna` feature to check internationalized realms and usernames.
 
 | Function | Use it |
 |----------|--------|
-| `from_nas_octets` | To reject everything that the specification does not allow |
-| `from_nas_octets_tolerant` | To accept some known errors of real equipment. It returns the identity and the list of errors that it found |
+| `from_nas_octets` | To reject errors in the encoded identity |
+| `from_nas_octets_tolerant` | To accept the deviations listed for that decoder and inspect them alongside the identity |
 
 ```rust
 use oxirush_utils::identity::{Imeisv, MobileIdentityType5gs};

@@ -60,6 +60,13 @@ pub struct Tai5gs {
 }
 
 impl Tai5gs {
+    /// Returns whether a network can assign this TAC (TS 23.003 clause 28.6).
+    ///
+    /// [`Self::new`] also accepts reserved codes found in received identities.
+    pub const fn is_assignable_tac(tac: u32) -> bool {
+        matches!(tac, 1..=0xff_fffd | 0xff_ffff)
+    }
+
     /// Creates a tracking area identity.
     ///
     /// # Errors
@@ -164,6 +171,13 @@ pub struct TaiEps {
 }
 
 impl TaiEps {
+    /// Returns whether a network can assign this TAC (TS 23.003 clause 19.4.2.3).
+    ///
+    /// [`Self::new`] also accepts reserved codes found in received identities.
+    pub const fn is_assignable_tac(tac: u16) -> bool {
+        !matches!(tac, 0 | 0xfffe)
+    }
+
     /// Creates a tracking area identity.
     pub fn new(plmn: Plmn, tac: u16) -> Self {
         Self { plmn, tac }

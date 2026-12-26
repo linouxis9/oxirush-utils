@@ -9,6 +9,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Added
 
+- `TaiEps::is_assignable_tac` and `Tai5gs::is_assignable_tac` distinguish assignable
+  tracking area codes from reserved ones.
 - `ImsiSuci::check_msin` and `NaiSuci::check_null` check a clear identity
   without making a temporary SUCI. `ImsiSuci::imsi` no longer allocates.
 - `fields::check_apn` checks an APN or DNN with an optional operator identifier.
