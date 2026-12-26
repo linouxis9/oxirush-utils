@@ -1811,47 +1811,41 @@ pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     let mut positions = alloc::vec![None; raws.len()];
     // One pass for all rows, and one for all unknown types: a message has room for
     // thousands of empty IEs.
-    let (mut of_rows, mut unknown) = ([false; MAX_ROWS], Vec::new());
+    // Distinguish zero, one and several kept IEs per row.
+    let (mut of_rows, mut unknown) = ([0u8; MAX_ROWS], Vec::new());
     for (at, ie) in raws.iter().enumerate() {
         match S::position(ie.key()) {
-            Some(row) => of_rows[row] = true,
+            Some(row) => of_rows[row] = of_rows[row].saturating_add(1),
             None => unknown.push(at),
         }
     }
-    unknown.sort_by_key(|&at| raws[at].key());
+    // The original index breaks ties, so an in-place sort preserves wire order.
+    unknown.sort_unstable_by_key(|&at| (raws[at].key(), at));
     let same_type = |one: &usize, other: &usize| raws[*one].key() == raws[*other].key();
     for of_type in unknown.chunk_by(same_type).filter(|ies| ies.len() > 1) {
         for (nth, &at) in of_type.iter().enumerate() {
             positions[at] = Some(nth);
         }
     }
-    let rows = S::TABLE.rows.iter().zip(of_rows);
-    for (row, _) in rows.filter(|(_, kept)| *kept) {
-        let mut of_row = Vec::new();
-        let entries = positions_of(scope, row, |entry, position| {
+    for (row, kept) in S::TABLE.rows.iter().zip(of_rows) {
+        if kept == 0 || (kept == 1 && !row.is_list() && scope.count(row.key) == 0) {
+            continue;
+        }
+        positions_of(scope, row, |entry, position| {
             if let Entry::Kept(at) = entry {
-                of_row.push((at, position));
+                positions[at] = Some(position);
             }
         });
-        let listed = row.is_list() || entries > 1;
-        for (at, position) in of_row {
-            positions[at] = listed.then_some(position);
-        }
     }
     positions
 }
 
-fn positions_of<'a, S: Scope<'a>>(
-    scope: &S,
-    row: &Row<S::P>,
-    mut each: impl FnMut(Entry, usize),
-) -> usize {
-    let mut entries = 0;
+fn positions_of<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>, mut each: impl FnMut(Entry, usize)) {
+    let mut position = 0;
     each_entry(scope, row.key, |entry| {
-        each(entry, entries);
-        entries += 1;
+        each(entry, position);
+        position += 1;
     });
-    entries
 }
 
 // The index of the row of a key, which can have the spare bits of a header.

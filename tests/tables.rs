@@ -414,6 +414,47 @@ fn many_unknown_ies_have_paths_in_linear_time() {
     );
 }
 
+#[test]
+fn raw_singletons_have_an_index_only_in_a_list() {
+    let positions = |octets: &[u8]| tables::kept_positions(&request(octets));
+    assert_eq!(positions(&[0x10]), [None]);
+    assert_eq!(positions(&[0x40]), [Some(0)]);
+    assert_eq!(positions(&[0x11, 0x01, 0x10]), [Some(1)]);
+    assert_eq!(positions(&[0x10, 0x11, 0x01]), [Some(0), Some(1)]);
+    assert_eq!(
+        positions(&[0x10; 512]),
+        (0..512).map(Some).collect::<Vec<_>>()
+    );
+}
+
+/// Sorting unknown keys also preserves the order of occurrences in a shuffled list.
+#[test]
+fn shuffled_unknown_ies_keep_their_occurrence_numbers() {
+    let count_keys = |count: usize| {
+        let mut scope = Bare::default();
+        for index in 0..count {
+            let key = (index as u16).wrapping_mul(40503);
+            scope.raw.push(raw(key, 0, &[]));
+        }
+        let before = KEYS_READ.get();
+        assert_eq!(tables::kept_positions(&scope), vec![None; count]);
+        let reads = KEYS_READ.get() - before;
+
+        for index in (0..count).rev() {
+            scope.raw.push(scope.raw[index].clone());
+        }
+        let positions = tables::kept_positions(&scope);
+        assert_eq!(positions[..count], vec![Some(0); count]);
+        assert_eq!(positions[count..], vec![Some(1); count]);
+        reads
+    };
+    let (some, twice) = (count_keys(1024), count_keys(2048));
+    assert!(
+        twice < 3 * some,
+        "{some} keys for 1024 IEs, {twice} for 2048"
+    );
+}
+
 /// More IEs of one row than a `u16` counts, before a row of the table that comes first.
 #[test]
 fn many_ies_out_of_order_keep_their_octets() {
