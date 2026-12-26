@@ -36,7 +36,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! oxirush-utils = { version = "0.6", features = ["tables", "tree"] }
+//! oxirush-utils = { git = "https://github.com/linouxis9/oxirush-utils", features = ["tables", "tree"] }
 //! ```
 //!
 #![cfg_attr(feature = "tree", doc = "```")]

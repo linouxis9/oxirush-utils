@@ -4,8 +4,12 @@
 [![Documentation](https://docs.rs/oxirush-utils/badge.svg)](https://docs.rs/oxirush-utils)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Building blocks for 4G and 5G protocols in Rust: subscriber and network
-identities, messages as JSON trees, and macros for binary codecs.
+Read and write 4G and 5G identities in Rust. You can also edit message
+trees and build binary codecs from tables of information elements.
+
+With a three-digit mobile network code (MNC), NAS and NGAP place the digits
+in different orders. Use `to_nas_octets()` for NAS and `to_ap_octets()` for
+NGAP or S1AP.
 
 ```rust
 use oxirush_utils::identity::{Guti5g, Plmn};
@@ -15,7 +19,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // AMF region, AMF set, AMF pointer and 5G-TMSI
     let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
 
-    // NAS and NGAP encode a PLMN in different orders
     assert_eq!(plmn.to_string(), "310-410");
     assert_eq!(plmn.to_nas_octets(), [0x13, 0x00, 0x14]);
     assert_eq!(plmn.to_ap_octets(), [0x13, 0x40, 0x01]);
@@ -53,22 +56,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Installation
 
-Version 0.6 is not released yet. Until then, take it from Git:
+Use Git for the unreleased 0.6 version. These features cover all the examples.
 
 ```toml
 [dependencies]
-oxirush-utils = { git = "https://github.com/linouxis9/oxirush-utils", features = ["tree", "fields"] }
+oxirush-utils = { git = "https://github.com/linouxis9/oxirush-utils", features = ["tables", "tree"] }
 # For the example of a tree in JSON and YAML
 serde_json = "1"
 serde_norway = "0.9"
 ```
 
-If your program also takes another crate of this family from Git, use the revision
-of oxirush-utils in the `Cargo.toml` of that crate: add `rev = "..."`. With another
-revision, Cargo builds oxirush-utils twice, and the types of the two do not mix.
+If another OxiRush crate depends on this one, use the same Git revision in
+both manifests. Copy its `rev` field. Cargo treats different revisions as
+different crates, even when both say 0.6.0.
 
-The documentation on docs.rs is that of 0.5. For this version, run
-`cargo doc -p oxirush-utils --open`.
+To read the documentation for this version, run
+`cargo doc -p oxirush-utils --all-features --open` in the crate checkout.
 
 | Feature | Adds | Needs |
 |---------|------|-------|
@@ -189,7 +192,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Enable the `idna` feature to check internationalized realms and usernames.
 
-## Accept known errors of other implementations
+## Choose a NAS decoder
 
 | Function | Use it |
 |----------|--------|
@@ -274,7 +277,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Select and edit values by path
 
 A path is a JSON pointer, such as `/slices/0/sst`. Use `*` for every entry of a
-list, and `-` to insert at the end of a list.
+list and `-` to insert at the end. Parse a path once with `tree::Path::new`
+if you use it repeatedly.
+
+A tree can contain sensitive data. Report a failed edit by its error and
+path. Keep the tree out of logs.
 
 ```rust
 // Imports the module `tree` and the macro `tree!`
@@ -285,14 +292,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut message = tree!({
         "message-type": "registration-request",
         "requested-nssai": [{"sst": 1}, {"sst": 2, "sd": "0000ff"}],
-        "t3512-value": null,
+        "requested-t3512-value": null,
     });
 
     // Case, spaces and hyphens in a name do not matter
-    assert_eq!(tree::select(&message, "/Requested NSSAI/*/sst")?, [&tree!(1), &tree!(2)]);
+    let types = tree::Path::new("/Requested NSSAI/*/sst")?;
+    assert_eq!(tree::select(&message, &types)?, [&tree!(1), &tree!(2)]);
 
     // A null value selects nothing
-    assert!(tree::select(&message, "/t3512-value/unit")?.is_empty());
+    assert!(tree::select(&message, "/requested-t3512-value/unit")?.is_empty());
 
     // A name that the value does not have is an error
     assert_eq!(
@@ -318,9 +326,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tree::set(&mut message, "/requested-nssai/0/sd", tree!("000001"))?;
     tree::insert(&mut message, "/requested-nssai/-", tree!({"sst": 3}))?;
     tree::remove(&mut message, "/requested-nssai/1")?;
+    assert_eq!(tree::select(&message, &types)?, [&tree!(1), &tree!(3)]);
     assert_eq!(message["requested-nssai"], tree!([{"sst": 1, "sd": "000001"}, {"sst": 3}]));
     Ok(())
 }
+```
+
+## Check an APN or DNN
+
+Use `fields::check_apn` where a network identifier alone is valid. Use
+`check_full_apn` when the message requires an operator identifier too.
+Both functions take length-prefixed labels.
+
+```rust
+use oxirush_utils::fields::{check_apn, check_full_apn, fqdn_of};
+
+let network = fqdn_of("internet").unwrap();
+assert!(check_apn(&network).is_ok());
+assert!(check_full_apn(&network).is_err());
+
+let full = fqdn_of("internet.mnc093.mcc208.gprs").unwrap();
+assert!(check_full_apn(&full).is_ok());
 ```
 
 ## Describe bit fields
@@ -384,9 +410,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Write a TLV codec
 
-The `tables` feature has macros that write the messages of a protocol from their
-tables of IEs. You describe the header of an IE, the fields of each value, and
-one table for each message:
+The [complete protocol](src/tables/mod.rs#L35) defines the headers, values
+and messages. Enable `tables` and `tree` to build it.
+
+### One message table from the complete codec
+
+This fragment uses `Demo`, `Name` and `Flow` from that example.
 
 ```rust,ignore
 table! {
@@ -400,9 +429,13 @@ table! {
 }
 ```
 
-The macro writes the struct, its decoder and encoder, a check against the table
-and the JSON tree. The [documentation of the module](src/tables/mod.rs) has a complete
-protocol. [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) is a large one.
+The macro generates a struct, a decoder, an encoder, a table check and
+a JSON tree. For a larger example, see
+[oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp).
+
+Edit a decoded struct directly to preserve the positions of interleaved IEs.
+The tree groups repeated IEs by name. Call `into_owned()` before reusing
+the input buffer if you need to keep a borrowed value.
 
 ## Limits
 
@@ -413,25 +446,16 @@ protocol. [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) is a large o
   `nai::check_username`.
 - `Suci` has no tree and no serde, because its text can be ambiguous. Use `ImsiSuci` or
   `NaiSuci`.
-- The `tree` feature enables `float_roundtrip` in `serde_json` for your whole
-  build. Your own numbers with a fraction are then read exactly, and more slowly.
+- When reading JSON or YAML, the tree treats a single string member named
+  `$serde_json::private::Number` as a number. This form is reserved by serde_json.
+- The `tree` feature enables `serde_json/float_roundtrip` for your build.
+  Parsing a floating-point number can take longer.
 
 ## Performance
 
-Trees compared with `serde_json::Value`:
-
-| Operation | This crate | serde_json 1 |
-|---|---|---|
-| Read a tree of 925 octets | 5,046 ns | 1.2× slower |
-| Write the tree | 1,597 ns | 2.6× slower |
-| Select one value | 425 ns | 1.1× slower |
-| Read an object of 4096 members | 833 µs | 1.8× slower |
-| Insert 4096 members one by one | 25.5 ms | 19× faster |
-
-Reading a 5G-GUTI takes 27 ns, and reading the SUCI of an IMSI 132 ns.
-
-Measured on one core of a Xeon E5-2680 v4 with Rust 1.100, at commit 824b57f.
-See [`benches/README.md`](benches/README.md) for all figures and the commands.
+[Benchmarks](benches/README.md) compare trees with `serde_json::Value`
+and measure allocations for borrowed and owned values. The published figures
+describe an earlier revision.
 
 ## Tests
 
@@ -441,17 +465,13 @@ cargo test --all-features
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains the fuzz targets.
 
-## The OxiRush family
+## Related crates
 
-- [oxirush-utils](https://github.com/linouxis9/oxirush-utils): 3GPP identities and JSON trees.
-- [oxirush-aper](https://github.com/linouxis9/oxirush-aper): the aligned PER codec of NGAP and S1AP.
-- [oxirush-nas](https://github.com/linouxis9/oxirush-nas): the NAS messages of 5G and 4G.
-- [oxirush-security](https://github.com/linouxis9/oxirush-security): NAS security, AKA and key derivation.
-- [oxirush-ngap](https://github.com/linouxis9/oxirush-ngap): NGAP, between a gNB and an AMF.
-- [oxirush-s1ap](https://github.com/linouxis9/oxirush-s1ap): S1AP, between an eNB and an MME.
-- [oxirush-gtp-u](https://github.com/linouxis9/oxirush-gtp-u): GTP-U tunnels and a test UPF.
-- [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp): PFCP, between an SMF and a UPF.
-- [oxirush-sctp](https://github.com/linouxis9/oxirush-sctp): SCTP sockets for NGAP and S1AP.
+- [oxirush-nas](https://github.com/linouxis9/oxirush-nas) decodes NAS messages for 4G and 5G.
+- [oxirush-pfcp](https://github.com/linouxis9/oxirush-pfcp) uses the table macros for PFCP.
+- [oxirush-gtpv2c](https://github.com/linouxis9/oxirush-gtpv2c) uses them for GTPv2-C.
+
+See [OxiRush](https://github.com/linouxis9/oxirush) for the full list.
 
 ## License
 

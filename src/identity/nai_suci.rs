@@ -342,7 +342,8 @@ impl NaiSuci {
     ///   most 200 characters.
     ///
     /// The realm of an IMSI is a home network domain, such as
-    /// `5gc.mnc093.mcc208.3gppnetwork.org`.
+    /// `5gc.mnc093.mcc208.3gppnetwork.org`. The MSIN can have ten digits
+    /// if the MNC starts with zero, otherwise at most nine.
     ///
     /// # Errors
     ///
@@ -518,8 +519,8 @@ impl NaiSuci {
     ///
     /// # Errors
     ///
-    /// The SUPI is an IMSI. Use an [`ImsiSuci`] for it: the NAI does not say
-    /// how many digits the MNC has.
+    /// The SUPI is an IMSI. Use [`ImsiSuci`] with the known PLMN. The NAI
+    /// can leave the number of MNC digits ambiguous.
     ///
     /// [`ImsiSuci`]: super::ImsiSuci
     pub fn to_nas_octets(&self) -> Result<Vec<u8>, Error> {

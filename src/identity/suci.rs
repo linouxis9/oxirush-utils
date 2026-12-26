@@ -694,9 +694,9 @@ impl FromStr for ImsiSuci {
 /// [`ImsiSuci`] or a [`NaiSuci`] instead.
 ///
 /// The service-based interfaces have no text for an IMSI in NAI format. This
-/// text has the realm in the place of the MCC and the MNC, because the realm
-/// does not say whether the MNC has two or three digits. Create an [`ImsiSuci`]
-/// to have the MCC and the MNC.
+/// text uses the realm in place of the MCC and MNC. A leading zero in the
+/// MNC can be padding. Use an [`ImsiSuci`] with the known PLMN to preserve
+/// the number of MNC digits.
 ///
 /// ```
 /// use oxirush_utils::identity::{ImsiSuci, NaiSuci, Plmn, RoutingIndicator, Suci, SupiType};
