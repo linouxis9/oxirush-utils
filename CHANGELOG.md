@@ -170,6 +170,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Fixed
 
+- Appending an empty slice to `Octets` or resizing it to its current length
+  no longer copies borrowed octets.
 - A SUCI in NAI format rejects an MSIN that would make the IMSI longer than
   15 digits, even when the realm includes a network identifier.
 - `Fault::SupiTypeMismatch` reports a mismatch between the SUPI type in the NAI

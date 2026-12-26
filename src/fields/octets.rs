@@ -187,6 +187,9 @@ impl<'a> Octets<'a> {
     // doubles.
     fn lengthen(&mut self, length: usize) -> &mut [u8] {
         let current = self.len();
+        if length == current {
+            return &mut [];
+        }
         let in_place = match &self.0 {
             Repr::Borrowed(_) => false,
             Repr::Inline { .. } => length <= INLINE,
@@ -230,12 +233,13 @@ impl<'a> Octets<'a> {
         self.lengthen(self.len() + 1).fill(octet);
     }
 
-    /// Appends a slice. Borrowed octets are copied first.
+    /// Appends a slice. An empty slice leaves borrowed octets borrowed.
     pub fn extend_from_slice(&mut self, more: &[u8]) {
         self.lengthen(self.len() + more.len()).copy_from_slice(more);
     }
 
     /// Changes the length. New octets are set to `octet`.
+    /// Borrowed octets stay borrowed unless the length increases.
     pub fn resize(&mut self, length: usize, octet: u8) {
         match length < self.len() {
             true => self.truncate(length),
@@ -741,6 +745,22 @@ mod tests {
         changed.as_mut_slice()[2] = 4;
         assert_eq!(changed, [1, 2, 4]);
         assert_eq!(format!("{changed:?}"), "010204");
+    }
+
+    #[test]
+    fn unchanged_lengths_keep_borrowed_octets() {
+        for length in [0, 22, 23] {
+            let bytes = &b"abcdefghijklmnopqrstuvw"[..length];
+            let mut octets = Octets::borrowed(bytes);
+            octets.extend_from_slice(&[]);
+            assert_eq!(octets.as_borrowed(), Some(bytes));
+            octets.resize(length, 0);
+            assert_eq!(octets.as_borrowed(), Some(bytes));
+            octets.push(42);
+            assert!(!octets.is_borrowed());
+            assert_eq!(&octets[..length], bytes);
+            assert_eq!(octets[length], 42);
+        }
     }
 
     #[test]
