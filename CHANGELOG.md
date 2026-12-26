@@ -170,6 +170,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Fixed
 
+- `tree::paths` lists the enclosing object or list if a child needs a literal
+  `*` or a path longer than 4096 octets.
 - Appending an empty slice to `Octets` or resizing it to its current length
   no longer copies borrowed octets.
 - A SUCI in NAI format rejects an MSIN that would make the IMSI longer than

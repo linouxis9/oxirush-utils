@@ -77,7 +77,8 @@
 //! | `-` | The end of a list, for [`insert`] and [`set`] |
 //!
 //! Write `~1` for a `/` and `~0` for a `~` inside a segment. The empty path is
-//! the whole tree. A member with the name `*` has no path of its own.
+//! the whole tree. A member named `*` has no path of its own. [`paths`] lists
+//! the containing object instead.
 //!
 //! A path has at most 4096 octets and 64 segments, and selects at most 65,536
 //! values.

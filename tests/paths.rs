@@ -2584,3 +2584,45 @@ fn an_edit_of_many_entries_of_a_long_list() {
     tree::remove(&mut tree, "/list/*").unwrap();
     assert_eq!(tree, tree!({"list": []}));
 }
+
+#[test]
+fn listed_paths_select_only_the_value_they_describe() {
+    let mut plain = tree!({"*": 1, "b": 2});
+    assert_eq!(tree::paths(&plain), [(String::new(), &plain)]);
+    assert_eq!(tree::select(&plain, "/*").unwrap(), [&tree!(1), &tree!(2)]);
+    assert!(tree::remove(&mut plain, "").is_err());
+    assert_eq!(plain, tree!({"*": 1, "b": 2}));
+
+    let mut nested = tree!({"a/b": {"b": 1, "*": 2}, "~": {"x": 3}, "long": {"y": 4}});
+    nested["long"]["x".repeat(4096).as_str()] = tree!(5);
+    let paths = tree::paths(&nested);
+    assert_eq!(
+        paths,
+        [
+            ("/a~1b".into(), &nested["a/b"]),
+            ("/~0/x".into(), &tree!(3)),
+            ("/long".into(), &nested["long"]),
+        ]
+    );
+    for (path, value) in paths {
+        assert_eq!(tree::select(&nested, &path), Ok(vec![value]));
+        let mut edited = nested.clone();
+        tree::set(&mut edited, &path, 8).unwrap();
+        assert_eq!(tree::select(&edited, &path), Ok(vec![&tree!(8)]));
+    }
+    // Count the escaped length of a name, including the leading slash.
+    for (name, exact) in [
+        ("x".repeat(4095), true),
+        ("x".repeat(4096), false),
+        (format!("{}x", "~".repeat(2047)), true),
+        ("/".repeat(2048), false),
+    ] {
+        let mut tree = tree!({});
+        tree[name.as_str()] = tree!(42);
+        let paths = tree::paths(&tree);
+        assert_eq!(paths.len(), 1);
+        let (path, value) = &paths[0];
+        assert_eq!(!path.is_empty(), exact);
+        assert_eq!(tree::select(&tree, path).unwrap(), [*value]);
+    }
+}

@@ -21,7 +21,7 @@ use super::forms::same_name;
 use super::member;
 use super::members::type_of;
 use super::not_a_member;
-use super::path::{AsPath, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
+use super::path::{AsPath, MAX_OCTETS, MAX_SEGMENTS, MAX_SELECTED, Path, escape, position};
 use super::value::{Map, Value};
 use super::{Error, ErrorKind};
 use alloc::format;
@@ -964,8 +964,8 @@ pub fn select<'v, P: AsPath + ?Sized>(tree: &'v Value, path: &P) -> Result<Vec<&
 /// Returns every value of a tree with its path, with the rules of a family.
 ///
 /// Objects and lists are not listed themselves, unless they are empty or a list
-/// holds only plain values. `null` is skipped. A value deeper than 64 levels is
-/// listed as a whole.
+/// holds only plain values. `null` is skipped. A container is listed as a
+/// whole if a child would need a literal `*` or exceed the path limits.
 pub fn paths_in<'v, F: Family>(family: &F, tree: &'v Value) -> Vec<(String, &'v Value)> {
     let root = family.root();
     let (mut path, depth) = match root.name.is_empty() || !root.stands_for.is_empty() {
@@ -983,6 +983,8 @@ pub fn paths_in<'v, F: Family>(family: &F, tree: &'v Value) -> Vec<(String, &'v 
 /// Returns every value of a tree with its path.
 ///
 /// A list of plain values counts as one value, and `null` is skipped.
+/// A container is listed as a whole if a child has the name `*` or
+/// its path would exceed 4096 octets or 64 segments.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -1015,12 +1017,20 @@ fn inside<'v, F: Family>(
     path: &mut String,
     depth: usize,
     found: &mut Vec<(String, &'v Value)>,
-) {
+) -> Option<()> {
     let length = path.len();
+    if segment == "*" || length + 1 + segment.len() > MAX_OCTETS {
+        return None;
+    }
+    let segment = escape(segment);
+    if length + 1 + segment.len() > MAX_OCTETS {
+        return None;
+    }
     path.push('/');
-    path.push_str(&escape(segment));
+    path.push_str(&segment);
     list(family, child, shape, path, depth + 1, found);
     path.truncate(length);
+    Some(())
 }
 
 fn list<'v, F: Family>(
@@ -1031,8 +1041,23 @@ fn list<'v, F: Family>(
     depth: usize,
     found: &mut Vec<(String, &'v Value)>,
 ) {
+    let before = found.len();
+    if depth >= MAX_SEGMENTS || children(family, value, shape, path, depth, found).is_none() {
+        // A sibling may have been listed before the unaddressable child.
+        found.truncate(before);
+        found.push((path.clone(), value));
+    }
+}
+
+fn children<'v, F: Family>(
+    family: &F,
+    value: &'v Value,
+    shape: &F::Shape,
+    path: &mut String,
+    depth: usize,
+    found: &mut Vec<(String, &'v Value)>,
+) -> Option<()> {
     match value {
-        _ if depth >= MAX_SEGMENTS => found.push((path.clone(), value)),
         Value::Object(members) if !members.is_empty() => {
             for (name, member) in members.iter() {
                 let of_member = family.member(shape, name, Some(member));
@@ -1040,13 +1065,13 @@ fn list<'v, F: Family>(
                     continue;
                 }
                 match family.listed(shape, name) {
-                    Listed::Member => inside(family, name, member, &of_member, path, depth, found),
+                    Listed::Member => inside(family, name, member, &of_member, path, depth, found)?,
                     Listed::As(other) => {
-                        inside(family, other, member, &of_member, path, depth, found);
+                        inside(family, other, member, &of_member, path, depth, found)?;
                     }
                     Listed::Hidden => {}
                     Listed::Through if is_empty(member) => {}
-                    Listed::Through => list(family, member, &of_member, path, depth, found),
+                    Listed::Through => children(family, member, &of_member, path, depth, found)?,
                     Listed::Root => {
                         let mut rooted = format!("/{}", family.root().name);
                         let before = found.len();
@@ -1070,16 +1095,17 @@ fn list<'v, F: Family>(
                     .as_ref()
                     .and_then(|names| names.get(index)?.as_deref());
                 match named {
-                    Some(name) => inside(family, name, entry, &of_entry, path, depth, found),
+                    Some(name) => inside(family, name, entry, &of_entry, path, depth, found)?,
                     None => {
                         let position = index.to_string();
-                        inside(family, &position, entry, &of_entry, path, depth, found);
+                        inside(family, &position, entry, &of_entry, path, depth, found)?;
                     }
                 }
             }
         }
         plain => found.push((path.clone(), plain)),
     }
+    Some(())
 }
 
 /// Sets the value at `path`, with the rules of a family.
