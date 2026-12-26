@@ -166,6 +166,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Fixed
 
+- A SUCI in NAI format rejects an MSIN that would make the IMSI longer than
+  15 digits, even when the realm includes a network identifier.
+- `Fault::SupiTypeMismatch` reports a mismatch between the SUPI type in the NAI
+  and the format in the NAS header. Encoding an IMSI NAI still returns `Fault::Value`.
 - `is_full_apn` now checks the label characters, reserved network names and
   encoded lengths of APNs and DNNs.
 - Appending a repeated IE preserves the order of earlier occurrences, including

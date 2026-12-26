@@ -229,29 +229,19 @@ pub fn home_network_domain(plmn: Plmn) -> String {
 
 #[cfg(feature = "alloc")]
 // `5gc.[nid<NID>.]mnc<MNC>.mcc<MCC>.3gppnetwork.org`
-fn is_home_network_domain(realm: &str) -> bool {
-    let mut labels = realm.split('.');
-    if labels.next() != Some("5gc") {
-        return false;
-    }
-    let mut label = labels.next();
-    let nid = label.and_then(|label| label.strip_prefix("nid"));
-    if let Some(nid) = nid {
+fn home_network_mnc(realm: &str) -> Option<&str> {
+    let mut labels = realm.strip_prefix("5gc.")?.split('.');
+    let mut label = labels.next()?;
+    if let Some(nid) = label.strip_prefix("nid") {
         if !super::valid_nid(nid.as_bytes()) {
-            return false;
+            return None;
         }
-        label = labels.next();
+        label = labels.next()?;
     }
-    let three_digits = |label: Option<&str>, prefix: &str| {
-        label
-            .and_then(|label| label.strip_prefix(prefix))
-            .is_some_and(|digits| digits.len() == 3 && digits.bytes().all(|d| d.is_ascii_digit()))
-    };
-    three_digits(label, "mnc")
-        && three_digits(labels.next(), "mcc")
-        && labels.next() == Some("3gppnetwork")
-        && labels.next() == Some("org")
-        && labels.next().is_none()
+    let mnc = label.strip_prefix("mnc")?;
+    let mcc = labels.next()?.strip_prefix("mcc")?;
+    let three_digits = |code: &str| code.len() == 3 && code.bytes().all(|d| d.is_ascii_digit());
+    (three_digits(mnc) && three_digits(mcc) && labels.eq(["3gppnetwork", "org"])).then_some(mnc)
 }
 
 #[cfg(feature = "alloc")]
@@ -286,11 +276,9 @@ fn is_gli(text: &str) -> bool {
 }
 
 #[cfg(feature = "alloc")]
-fn check_clear(kind: SupiType, clear: &str) -> Result<(), Error> {
+fn check_clear(kind: SupiType, clear: &str, max_msin: usize) -> Result<(), Error> {
     match kind {
-        // The realm does not give the length of the MNC, so allow any MSIN of
-        // up to 10 digits.
-        SupiType::Imsi => decimal("msin", clear, 1, 10),
+        SupiType::Imsi => decimal("msin", clear, 1, max_msin),
         // An anonymous SUCI has no username (TS 23.003 clause 28.7.3).
         SupiType::NetworkSpecific if clear.is_empty() => Ok(()),
         SupiType::NetworkSpecific | SupiType::Gci => check_username(clear),
@@ -439,10 +427,15 @@ impl NaiSuci {
             }
         }
         check_realm(realm)?;
-        if supi_type == SupiType::Imsi && !is_home_network_domain(realm) {
-            let expected = "a home network domain such as \
-                            5gc.mnc093.mcc208.3gppnetwork.org";
-            return Err(Error::new("realm", Fault::Form { expected }));
+        let mut max_msin = 10;
+        if supi_type == SupiType::Imsi {
+            let expected = "a home network domain such as 5gc.mnc093.mcc208.3gppnetwork.org";
+            let mnc =
+                home_network_mnc(realm).ok_or(Error::new("realm", Fault::Form { expected }))?;
+            // Only a leading zero can be padding for a two-digit MNC.
+            if !mnc.starts_with('0') {
+                max_msin = 9;
+            }
         }
         let member = "scheme-output";
         match ephemeral_key_octets(scheme) {
@@ -450,7 +443,7 @@ impl NaiSuci {
                 let expected = "UTF-8 text";
                 let clear = core::str::from_utf8(&output)
                     .map_err(|_| Error::new(member, Fault::Form { expected }))?;
-                check_clear(supi_type, clear)?;
+                check_clear(supi_type, clear, max_msin)?;
             }
             Some(key) => {
                 let (shortest, longest) = (key + 1 + MAC_TAG, key + LONGEST_USERNAME + MAC_TAG);
@@ -604,9 +597,11 @@ impl NaiSuci {
             core::str::from_utf8(text).map_err(|_| Error::new("nai", Fault::Form { expected }))?;
         let suci = Self::from_str(text)?;
         if suci.supi_type.nas_format() != format {
-            let expected = "the SUPI type of the first octet";
-            let given = suci.supi_type.type_number().into();
-            return Err(Error::new("supi-type", Fault::Value { given, expected }));
+            let given = suci.supi_type.type_number();
+            return Err(Error::new(
+                "supi-type",
+                Fault::SupiTypeMismatch { given, format },
+            ));
         }
         Ok((suci, faults))
     }

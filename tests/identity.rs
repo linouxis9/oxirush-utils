@@ -1658,6 +1658,8 @@ fn a_suci_in_the_form_of_a_nai_is_read_and_written_back() {
     for (format, text) in [(1, gci), (2, gli), (3, gci), (2, text)] {
         let error = NaiSuci::from_nas_octets(&nas(format, text)).unwrap_err();
         assert_eq!(error.member, "supi-type", "{format} {text}");
+        let given = nai_suci(text).supi_type().type_number();
+        assert_eq!(error.fault, Fault::SupiTypeMismatch { given, format });
     }
     // An anonymous SUCI has no username.
     let anonymous = nai_suci("type1.rid678.schid0.userid@example.com");
@@ -2738,4 +2740,49 @@ fn the_faults_are_iterated() {
     }
     assert_eq!((seen, faults.len()), (1, 1));
     assert_eq!(faults.into_iter().collect::<Vec<_>>(), faults.to_vec());
+}
+
+/// A nonzero leading digit in a home network domain rules out a two-digit MNC.
+#[test]
+fn an_imsi_in_a_nai_has_at_most_fifteen_digits() {
+    let routing = RoutingIndicator::new("678").unwrap();
+    for nid in ["", "nid000007ed9d5."] {
+        for (domain, maximum) in [("mnc410.mcc310", 9), ("mnc015.mcc234", 10)] {
+            let realm = format!("5gc.{nid}{domain}.3gppnetwork.org");
+            for length in [9, 10, 11] {
+                let msin = "1".repeat(length);
+                let text = format!("type0.rid678.schid0.userid{msin}@{realm}");
+                let parsed = text.parse::<NaiSuci>();
+                let built = NaiSuci::null(SupiType::Imsi, routing, &msin, &realm);
+                assert_eq!(parsed, built);
+                if length <= maximum {
+                    assert_eq!(parsed.unwrap().to_string(), text);
+                } else {
+                    let error = parsed.unwrap_err();
+                    assert_eq!(error.member, "msin");
+                    assert!(matches!(error.fault, Fault::Length { max, .. } if max == maximum));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_mismatched_supi_type_differs_from_an_unencodable_one() {
+    let text = "type0.rid678.schid0.userid0999999999@5gc.mnc015.mcc234.3gppnetwork.org";
+    let encode = nai_suci(text).to_nas_octets().unwrap_err();
+    let decode = NaiSuci::from_nas_octets(&nas(1, text)).unwrap_err();
+    assert_eq!((encode.member, decode.member), ("supi-type", "supi-type"));
+    assert!(matches!(encode.fault, Fault::Value { given: 0, .. }));
+    assert_eq!(
+        decode.fault,
+        Fault::SupiTypeMismatch {
+            given: 0,
+            format: 1
+        }
+    );
+    assert_eq!(
+        decode.to_string(),
+        "invalid supi-type: expected the SUPI type for NAS format 1, found type0",
+    );
 }

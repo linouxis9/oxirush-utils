@@ -76,6 +76,13 @@ pub enum Fault {
         /// A description of the valid values.
         expected: &'static str,
     },
+    /// The NAI and the first octet of the mobile identity describe different SUPI types.
+    SupiTypeMismatch {
+        /// The SUPI type number in the NAI.
+        given: u8,
+        /// The SUPI format in the first octet of the mobile identity.
+        format: u8,
+    },
     /// An invalid character.
     Character {
         /// The character given.
@@ -170,6 +177,12 @@ impl fmt::Display for Error {
             }
             Fault::Value { given, expected } => {
                 write!(f, "expected {expected}, found {given}")
+            }
+            Fault::SupiTypeMismatch { given, format } => {
+                write!(
+                    f,
+                    "expected the SUPI type for NAS format {format}, found type{given}"
+                )
             }
             Fault::Character { given, expected } => {
                 write!(f, "expected {expected}, found {given:?}")
