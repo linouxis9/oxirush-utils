@@ -282,12 +282,9 @@ pub fn paths(octets: &[u8]) {
     let value = value.unwrap_or(Value::Bool(true));
 
     // Each listed path selects its value.
-    let plain = !has_a_star(&tree);
     for (listed, held) in tree::paths(&tree) {
-        if plain && listed.len() <= 4096 {
-            let selected = tree::select(&tree, &listed).unwrap();
-            assert!(selected.contains(&held), "{listed}");
-        }
+        let selected = tree::select(&tree, &listed).unwrap();
+        assert_eq!(selected, [held], "{listed}");
     }
     for (listed, _) in tree::paths_in(&ById, &tree) {
         assert!(listed.starts_with("/t"), "{listed}");
@@ -300,6 +297,7 @@ pub fn paths(octets: &[u8]) {
     let _ = tree::select_in(&ById, &tree, &path);
 
     // A failed edit leaves the tree unchanged.
+    let plain = !has_a_star(&tree);
     let mut edited = tree.clone();
     match tree::set(&mut edited, &path, value.clone()) {
         // The new value is the one selected.
