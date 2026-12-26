@@ -2626,3 +2626,77 @@ fn listed_paths_select_only_the_value_they_describe() {
         assert_eq!(tree::select(&tree, path).unwrap(), [*value]);
     }
 }
+/// A wildcard over an oversized list can fail before it visits any entry.
+#[test]
+fn a_wildcard_stops_at_the_selection_limit() {
+    use std::cell::Cell;
+    struct Visits(Cell<usize>);
+    impl Family for Visits {
+        type Shape = ();
+        fn entry(&self, _: &(), _: Option<&Value>) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+    const MAX: usize = 65_536;
+    let visits = Visits(Cell::new(0));
+    for size in [MAX - 1, MAX, MAX + 1, 3 * MAX] {
+        let mut list = Value::Array(vec![tree!(1); size]);
+        visits.0.set(0);
+        let selected = tree::select_in(&visits, &list, "/*");
+        if size <= MAX {
+            assert_eq!(selected.unwrap().len(), size);
+            assert_eq!(visits.0.get(), size);
+        } else {
+            assert_eq!(selected.unwrap_err().kind(), ErrorKind::Limit);
+            assert_eq!(visits.0.get(), 0);
+            let error = tree::remove_in(&visits, &mut list, "/*").unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Limit);
+            assert_eq!(visits.0.get(), 0);
+            assert_eq!(list, Value::Array(vec![tree!(1); size]));
+        }
+    }
+    let list = Value::Array(vec![tree!([1]), Value::Array(vec![tree!(1); MAX])]);
+    visits.0.set(0);
+    let error = tree::select_in(&visits, &list, "/*/*").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Limit);
+    assert_eq!(visits.0.get(), 3);
+}
+
+/// Only accepted entries count toward the limit, including in family-specific selectors.
+#[test]
+fn a_filtered_selection_retains_at_most_the_limit() {
+    use std::{cell::Cell, rc::Rc};
+    struct Even {
+        shape: Rc<()>,
+        peak: Cell<usize>,
+    }
+    impl Family for Even {
+        type Shape = Rc<()>;
+        fn step<'v>(
+            &self,
+            place: &Place<'v, Self::Shape>,
+            segment: &str,
+            next: &mut Next<'v, Self::Shape>,
+        ) -> Result<Step<Self::Shape>, Error> {
+            assert_eq!(segment, "even");
+            let entries = place.value().unwrap().as_array().unwrap();
+            for index in (0..entries.len()).step_by(2) {
+                next.entry(index, &entries[index], self.shape.clone());
+                let retained = Rc::strong_count(&self.shape) - 1;
+                self.peak.set(self.peak.get().max(retained));
+            }
+            Ok(Step::Taken)
+        }
+    }
+    const MAX: usize = 65_536;
+    let even = Even {
+        shape: Rc::new(()),
+        peak: Cell::new(0),
+    };
+    let list = Value::Array(vec![tree!(1); 2 * MAX]);
+    assert_eq!(tree::select_in(&even, &list, "/even").unwrap().len(), MAX);
+    let list = Value::Array(vec![tree!(1); 3 * MAX]);
+    let error = tree::select_in(&even, &list, "/even").unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Limit);
+    assert_eq!(even.peak.get(), MAX);
+}

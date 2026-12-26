@@ -219,6 +219,7 @@ pub struct Next<'v, S> {
     index: Option<usize>,
     // Places to replace, with their decoded values.
     opened: Vec<(Option<u32>, Value)>,
+    overflow: bool,
     // For `absent_once`: how much of `found` is indexed, and the first absent
     // place of each shape. This keeps repeated calls linear.
     scanned: usize,
@@ -226,15 +227,37 @@ pub struct Next<'v, S> {
 }
 
 impl<'v, S> Next<'v, S> {
-    fn link(&mut self, key: LinkKey) -> Option<u32> {
-        match self.tracking {
-            true => self.links.add(key, self.from),
-            false => None,
+    // A family can add many places in one call. Reject the excess before
+    // allocating either the place or its edit links.
+    fn accepts(&mut self, count: usize) -> bool {
+        self.overflow |= count > MAX_SELECTED - self.found.len() - self.opened.len();
+        !self.overflow
+    }
+
+    fn put(
+        &mut self,
+        value: Option<&'v Value>,
+        shape: S,
+        entry: Option<&'v Map>,
+        track: impl FnOnce(&mut Links, Option<u32>) -> Option<u32>,
+    ) {
+        if !self.accepts(1) {
+            return;
         }
+        let at = match self.tracking {
+            true => track(&mut self.links, self.from),
+            false => None,
+        };
+        self.found.push(Place {
+            value,
+            shape,
+            at,
+            entry,
+        });
     }
 
     fn name(&mut self, name: &str) -> Option<u32> {
-        match self.tracking {
+        match self.tracking && !self.overflow {
             true => self.links.name(name, self.from),
             false => None,
         }
@@ -242,25 +265,15 @@ impl<'v, S> Next<'v, S> {
 
     /// Adds a member. `name` is its exact name in the tree.
     pub fn member(&mut self, name: &str, value: &'v Value, shape: S) {
-        let at = self.name(name);
-        let value = Some(value);
-        self.found.push(Place {
-            value,
-            shape,
-            at,
-            entry: None,
+        self.put(Some(value), shape, None, |links, from| {
+            links.name(name, from)
         });
     }
 
     /// Adds an entry of a list.
     pub fn entry(&mut self, position: usize, value: &'v Value, shape: S) {
-        let at = self.link(LinkKey::Position(position));
-        let value = Some(value);
-        self.found.push(Place {
-            value,
-            shape,
-            at,
-            entry: None,
+        self.put(Some(value), shape, None, |links, from| {
+            links.add(LinkKey::Position(position), from)
         });
     }
 
@@ -270,15 +283,9 @@ impl<'v, S> Next<'v, S> {
     /// 3, "criticality": "ignore"}]`. An edit then changes the member, not the
     /// entry. See also [`beside`](Self::beside).
     pub fn entry_member(&mut self, position: usize, entry: &'v Map, name: &str, shape: S) {
-        let at = match self.link(LinkKey::Position(position)) {
-            None => None,
-            link => self.links.name(name, link),
-        };
-        self.found.push(Place {
-            value: entry.get(name),
-            shape,
-            at,
-            entry: Some(entry),
+        self.put(entry.get(name), shape, Some(entry), |links, from| {
+            let at = links.add(LinkKey::Position(position), from);
+            links.name(name, at)
         });
     }
 
@@ -291,52 +298,33 @@ impl<'v, S> Next<'v, S> {
             return;
         };
         let held = member(entry, name);
-        let at = match self.tracking {
-            true => {
-                let before = self.links.get(place.at).and_then(|link| link.before);
-                (self.links).name(held.map_or(name, |(name, _)| name), before)
-            }
-            false => None,
-        };
-        self.found.push(Place {
-            value: held.map(|(_, value)| value),
+        self.put(
+            held.map(|(_, value)| value),
             shape,
-            at,
-            entry: Some(entry),
-        });
+            Some(entry),
+            |links, _| {
+                let before = links.get(place.at).and_then(|link| link.before);
+                links.name(held.map_or(name, |(name, _)| name), before)
+            },
+        );
     }
 
     /// Adds a member that is absent. `select` ignores it and `set` creates it.
     pub fn absent(&mut self, name: &str, shape: S) {
-        let at = self.name(name);
-        let value = None;
-        self.found.push(Place {
-            value,
-            shape,
-            at,
-            entry: None,
-        });
+        self.put(None, shape, None, |links, from| links.name(name, from));
     }
 
     // For `set` at the index after the last entry.
     fn added(&mut self, position: usize, shape: S) {
-        let at = self.link(LinkKey::Position(position));
-        self.found.push(Place {
-            value: None,
-            shape,
-            at,
-            entry: None,
+        self.put(None, shape, None, |links, from| {
+            links.add(LinkKey::Position(position), from)
         });
     }
 
     /// Adds the end of a list, where [`insert_in`] puts an entry.
     pub fn end(&mut self, shape: S) {
-        let at = self.link(LinkKey::End);
-        self.found.push(Place {
-            value: None,
-            shape,
-            at,
-            entry: None,
+        self.put(None, shape, None, |links, from| {
+            links.add(LinkKey::End, from)
         });
     }
 
@@ -368,20 +356,16 @@ impl<'v, S> Next<'v, S> {
 
     /// Adds the same place again with a new shape.
     pub fn stay(&mut self, place: &Place<'v, S>, shape: S) {
-        let (value, at, entry) = (place.value, place.at, place.entry);
-        self.found.push(Place {
-            value,
-            shape,
-            at,
-            entry,
-        });
+        self.put(place.value, shape, place.entry, |_, _| place.at);
     }
 
     /// Replaces the value at `place` by its decoded form, for [`Edit::Open`].
     ///
     /// See [`open_in`].
     pub fn open(&mut self, place: &Place<'v, S>, value: Value) {
-        self.opened.push((place.at, value));
+        if self.accepts(1) {
+            self.opened.push((place.at, value));
+        }
     }
 
     /// Runs `step` on the member `name` of `place`.
@@ -686,6 +670,9 @@ fn plain<'v, F: Family>(
                 for (name, value) in members {
                     if family.listed(shape, name) != Listed::Hidden {
                         next.member(name, value, family.member(shape, name, Some(value)));
+                        if next.overflow {
+                            break;
+                        }
                     }
                 }
                 return Ok(());
@@ -712,6 +699,10 @@ fn plain<'v, F: Family>(
                 _ => position(part),
             };
             if part == "*" {
+                if !next.accepts(entries.len()) {
+                    return Ok(());
+                }
+                next.found.reserve(entries.len());
                 for (position, entry) in entries.iter().enumerate() {
                     next.entry(position, entry, family.entry(shape, Some(entry)));
                 }
@@ -837,6 +828,7 @@ fn walk_to_open<'v, F: Family>(
         last: false,
         index: None,
         opened: Vec::new(),
+        overflow: false,
         scanned: 0,
         valueless: Vec::new(),
     };
@@ -866,7 +858,7 @@ fn walk_to_open<'v, F: Family>(
                 }
                 Err(error) => refusal = refusal.or(Some(error.located(path))),
             }
-            if next.found.len() + next.opened.len() > MAX_SELECTED {
+            if next.overflow {
                 let reason = format!("expected a path that selects at most {MAX_SELECTED} values");
                 return Err(Error::new(ErrorKind::Limit, path, reason));
             }
