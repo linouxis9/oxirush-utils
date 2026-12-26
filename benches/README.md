@@ -1,5 +1,9 @@
 # Benchmarks of oxirush-utils
 
+The tree benchmarks use JSON shaped like NGAP and S1AP Initial Context Setup
+Requests. Both implementations read the same input and select the same value.
+The trees are synthetic inputs for JSON operations.
+
 ## Run them
 
 ```sh
@@ -10,15 +14,28 @@ cargo bench --bench allocations   # allocations of one call
 
 Add part of a name to run fewer benchmarks: `cargo bench --bench tree -- read-tree`.
 
-## Compared with serde_json
+## Cases
 
-Trees of this crate and `serde_json::Value`, with the same JSON:
+- `read-tree` and `read-eps` parse the NGAP and S1AP examples of 925 and 866 octets.
+- `select` parses the path on every call. `select-parsed` reuses it.
+  `serde_json::Value::pointer` returns one value. A tree selector returns a list.
+- `refused-edit` tries to set a member of an absent object.
+- Object and list edits include a copy. The `copy-` rows measure that copy alone.
+- `borrow-`, `keep-` and `unchanged-` use 22 and 23 octets. Owned values
+  up to 22 octets fit inline.
+- `list-` builds a repeated field with zero, one or two values.
+- `imsi-clear` and `imsi-concealed` request the IMSI of a SUCI.
+
+## Results at commit 824b57f
+
+These results predate the S1AP, parsed path and storage cases. The run used
+Rust 1.100 on one core of an Intel Xeon E5-2680 v4 in a KVM guest.
 
 | Operation | This crate | serde_json 1 | serde_json is |
 |---|---|---|---|
 | Read a tree of 925 octets | 5,046 ns | 6,240 ns | 1.2× slower |
 | Write the tree | 1,597 ns | 4,139 ns | 2.6× slower |
-| Select one value | 425 ns | 473 ns | 1.1× slower |
+| Select one value | 425 ns | 473 ns | Comparable |
 | Read an object of 4096 members, 39,851 octets | 833 µs | 1,478 µs | 1.8× slower |
 | Insert 4096 members one by one | 25.5 ms | 1.32 ms | 19× faster |
 
@@ -35,7 +52,7 @@ Allocations of one call:
 | Read an object of 4096 members | 4,108 | 543,434 | 4,731 | 429,138 |
 | Insert 4096 members one by one | 4,107 | 477,898 | 4,731 | 429,138 |
 
-## This crate alone
+### This crate alone
 
 | Operation | Time | Allocations | Octets |
 |---|---|---|---|
@@ -51,7 +68,7 @@ Allocations of one call:
 | Copy the list and remove every other entry | 13.0 ms | 131,120 | 17,563,729 |
 | Copy the list and insert an entry before each one | 22.3 ms | 196,658 | 30,146,425 |
 
-## How they were measured
+### How the results were measured
 
 - Commit 824b57f, on 2026-11-15, with Rust 1.100.
 - One core of an Intel Xeon E5-2680 v4 (2.4 GHz), in a KVM guest with Linux 7.0.
