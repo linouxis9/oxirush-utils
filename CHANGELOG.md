@@ -9,6 +9,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Added
 
+- `fields::check_apn` checks an APN or DNN with an optional operator identifier.
+  Use `check_full_apn` where the operator identifier is mandatory.
 - `into_owned()` on decoded values, and an `OwnedX` alias for each type `X` that
   borrows. Use them to keep a value after its buffer is gone.
 - `fields::List`: a list that stores its first value without an allocation.
@@ -164,6 +166,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Fixed
 
+- `is_full_apn` now checks the label characters, reserved network names and
+  encoded lengths of APNs and DNNs.
 - Appending a repeated IE preserves the order of earlier occurrences, including
   empty and malformed IEs. A new value could precede the first one on the wire.
 - The size of a scope (`encoded_len`) counted 4 octets for each IE header. It now

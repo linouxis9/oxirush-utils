@@ -237,11 +237,7 @@ fn is_home_network_domain(realm: &str) -> bool {
     let mut label = labels.next();
     let nid = label.and_then(|label| label.strip_prefix("nid"));
     if let Some(nid) = nid {
-        // 11 hexadecimal digits, the first 0 to 2 (TS 23.003 clause 12.7)
-        let valid = nid.len() == 11
-            && nid.bytes().all(|digit| digit.is_ascii_hexdigit())
-            && matches!(nid.as_bytes()[0], b'0'..=b'2');
-        if !valid {
+        if !super::valid_nid(nid.as_bytes()) {
             return false;
         }
         label = labels.next();

@@ -1418,30 +1418,25 @@ fn fqdn_valid(mut octets: &[u8]) -> bool {
     if octets.len() > FQDN_OCTETS {
         return false;
     }
-    while let [length @ 1..=63, rest @ ..] = octets {
-        let Some(tail) = rest.get(usize::from(*length)..) else {
+    while !octets.is_empty() {
+        if next_label(&mut octets).is_none() {
             return false;
-        };
-        octets = tail;
+        }
     }
-    octets.is_empty()
+    true
 }
 
 /// The maximum length of an FQDN in octets, without the trailing zero.
 pub const FQDN_OCTETS: usize = 254;
 
 #[inline]
-fn fqdn_labels(mut octets: &[u8]) -> Option<Vec<&[u8]>> {
-    if octets.len() > FQDN_OCTETS {
+fn next_label<'a>(octets: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let [length @ 1..=63, rest @ ..] = *octets else {
         return None;
-    }
-    let mut labels = Vec::new();
-    while let [length @ 1..=63, rest @ ..] = octets {
-        let (label, tail) = rest.split_at_checked(usize::from(*length))?;
-        labels.push(label);
-        octets = tail;
-    }
-    (octets.is_empty() && !labels.is_empty()).then_some(labels)
+    };
+    let (label, tail) = rest.split_at_checked(usize::from(*length))?;
+    *octets = tail;
+    Some(label)
 }
 
 /// Returns `true` if the octets are padded base64 text.
@@ -1501,17 +1496,99 @@ pub fn is_http_field_value(octets: &[u8]) -> bool {
         && !octets.last().is_some_and(blank)
 }
 
-/// Returns `true` if the labels are an APN or DNN with its operator identifier.
+/// Checks a length-prefixed APN or DNN, with or without an operator identifier.
 ///
-/// The operator identifier is three labels, of which the last is `gprs`.
-#[inline]
+/// TS 23.003 clauses 9 and 9A allow 63 encoded octets for the network
+/// identifier and 100 for the full name. Both limits include length octets.
+///
+/// # Errors
+///
+/// The labels, the network identifier or the encoded length are invalid.
+pub fn check_apn(octets: &[u8]) -> Result<(), &'static str> {
+    apn_has_operator(octets).map(|_| ())
+}
+
+/// Checks a length-prefixed APN or DNN that requires an operator identifier.
+///
+/// The operator identifier may be a PLMN, a human-readable name or an SNPN
+/// identifier. This checks syntax only.
+///
+/// # Errors
+///
+/// [`check_apn`] fails or the operator identifier is missing.
+pub fn check_full_apn(octets: &[u8]) -> Result<(), &'static str> {
+    match apn_has_operator(octets)? {
+        true => Ok(()),
+        false => Err(MISSING_OPERATOR),
+    }
+}
+
+/// Returns `true` if [`check_full_apn`] accepts these labels.
 pub fn is_full_apn(octets: &[u8]) -> bool {
-    fqdn_labels(octets).is_some_and(|labels| {
-        labels.len() >= 4
-            && labels
-                .last()
-                .is_some_and(|last| last.eq_ignore_ascii_case(b"gprs"))
-    })
+    check_full_apn(octets).is_ok()
+}
+
+const MISSING_OPERATOR: &str = "no Operator Identifier in the APN/DNN, such as mnc001.mcc001.gprs";
+
+// Remember the possible operator suffix and the last network label.
+fn apn_has_operator(mut octets: &[u8]) -> Result<bool, &'static str> {
+    let mut network_len = octets.len();
+    if !(1..=100).contains(&network_len) {
+        return Err("expected 1 to 100 encoded octets in the APN/DNN");
+    }
+    let mut last = [&[][..]; 5];
+    while !octets.is_empty() {
+        let label = next_label(&mut octets).ok_or("invalid length of an APN/DNN label")?;
+        if label.starts_with(b"-")
+            || label.ends_with(b"-")
+            || !label
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+        {
+            return Err("expected ASCII letters, digits or interior hyphens in an APN/DNN label");
+        }
+        let reserved = [b"rac".as_slice(), b"lac", b"sgsn", b"rnc"];
+        if last[4].is_empty() && reserved.iter().any(|prefix| starts_with(label, prefix)) {
+            return Err("APN/DNN Network Identifier starts with rac, lac, sgsn or rnc");
+        }
+        last.rotate_left(1);
+        last[4] = label;
+    }
+    let [before, mut network, first, second, suffix] = last;
+    let full = suffix.eq_ignore_ascii_case(b"gprs");
+    if full {
+        if network.is_empty() {
+            return Err(MISSING_OPERATOR);
+        }
+        network_len -= first.len() + second.len() + suffix.len() + 3;
+        // An SNPN has one extra label before the default operator identifier.
+        if !before.is_empty()
+            && starts_with(network, b"nid")
+            && crate::identity::valid_nid(&network[3..])
+            && plmn_label(first, b"mnc")
+            && plmn_label(second, b"mcc")
+        {
+            network_len -= network.len() + 1;
+            network = before;
+        }
+        if network.eq_ignore_ascii_case(b"gprs") {
+            return Err("APN/DNN Network Identifier ends with the label gprs");
+        }
+    }
+    if network_len > 63 {
+        return Err("APN/DNN Network Identifier exceeds 63 encoded octets");
+    }
+    Ok(full)
+}
+
+fn starts_with(label: &[u8], prefix: &[u8]) -> bool {
+    label
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
+fn plmn_label(label: &[u8], prefix: &[u8]) -> bool {
+    label.len() == 6 && starts_with(label, prefix) && label[3..].iter().all(u8::is_ascii_digit)
 }
 
 /// Encodes a name such as `smf.example` as labels.
@@ -1538,10 +1615,13 @@ pub fn fqdn_of(name: &str) -> Option<Vec<u8>> {
 ///
 /// Returns `None` if the labels are invalid, are not UTF-8 or contain a dot.
 #[inline]
-pub fn fqdn_name(octets: &[u8]) -> Option<String> {
-    let mut text = String::new();
-    for label in fqdn_labels(octets)? {
-        let label = core::str::from_utf8(label)
+pub fn fqdn_name(mut octets: &[u8]) -> Option<String> {
+    if !(1..=FQDN_OCTETS).contains(&octets.len()) {
+        return None;
+    }
+    let mut text = String::with_capacity(octets.len() - 1);
+    while !octets.is_empty() {
+        let label = core::str::from_utf8(next_label(&mut octets)?)
             .ok()
             .filter(|label| !label.contains('.'))?;
         if !text.is_empty() {

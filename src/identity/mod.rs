@@ -127,3 +127,11 @@ pub mod nai {
 ///
 /// The list is empty if the octets follow the specification.
 pub type Tolerated<T> = (T, Faults);
+
+// TS 23.003 clause 12.7.1. The first digit selects the assignment mode.
+#[cfg(feature = "alloc")]
+pub(crate) fn valid_nid(digits: &[u8]) -> bool {
+    digits.len() == 11
+        && matches!(digits[0], b'0'..=b'2')
+        && digits.iter().all(u8::is_ascii_hexdigit)
+}

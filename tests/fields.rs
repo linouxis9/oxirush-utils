@@ -401,3 +401,89 @@ fn values_are_created_from_octets_and_from_text() {
         "invalid domain-name: expected a name of at most 253 octets, with labels of 1 to 63 octets"
     );
 }
+
+/// TS 23.003 clauses 9 and 9A count the length octet of every label.
+#[test]
+fn a_full_apn_has_two_valid_identifiers() {
+    use oxirush_utils::fields::{fqdn_broken, fqdn_of, is_full_apn};
+    let full = |name: &str| {
+        let labels = fqdn_of(name).unwrap();
+        assert_eq!(fqdn_broken(&labels), None);
+        is_full_apn(&labels)
+    };
+    for name in [
+        "internet.mnc093.mcc208.gprs",
+        "i-ms.network.OPERATOR.example.GPRS",
+        "ims.nid000007ed9d5.mnc093.mcc208.gprs",
+    ] {
+        assert!(full(name), "{name}");
+    }
+    for name in [
+        "bad_label.mnc093.mcc208.gprs",
+        "ims.-bad.example.gprs",
+        "bad-.operator.example.gprs",
+        "Racetrack.operator.example.gprs",
+        "LAC.operator.example.gprs",
+        "sgsn-x.operator.example.gprs",
+        "rNc42.operator.example.gprs",
+        "ims.GPRS.operator.example.gprs",
+        "mnc093.mcc208.gprs",
+        "internet",
+    ] {
+        assert!(!full(name), "{name}");
+    }
+    for (length, valid) in [(62, true), (63, false)] {
+        let network = "a".repeat(length);
+        assert_eq!(full(&format!("{network}.a.b.gprs")), valid);
+        assert_eq!(
+            full(&format!("{network}.nid000007ed9d5.mnc093.mcc208.gprs")),
+            valid
+        );
+    }
+    for (length, valid) in [(29, true), (30, false)] {
+        let name = format!("{}.{}.b.gprs", "a".repeat(62), "b".repeat(length));
+        assert_eq!(fqdn_of(&name).unwrap().len(), length + 71);
+        assert_eq!(full(&name), valid);
+    }
+}
+
+#[test]
+fn an_apn_can_omit_its_operator_on_some_interfaces() {
+    use oxirush_utils::fields::{check_apn, check_full_apn, fqdn_name, fqdn_of};
+    let missing = "no Operator Identifier in the APN/DNN, such as mnc001.mcc001.gprs";
+    for name in ["internet", "a.b", &"a".repeat(62)] {
+        let labels = fqdn_of(name).unwrap();
+        assert_eq!(check_apn(&labels), Ok(()));
+        assert_eq!(check_full_apn(&labels), Err(missing));
+        assert_eq!(fqdn_name(&labels).as_deref(), Some(name));
+    }
+    for name in ["ims.mnc093.mcc208.gprs", "data.network.example.gprs"] {
+        let labels = fqdn_of(name).unwrap();
+        assert_eq!(check_apn(&labels), Ok(()));
+        assert_eq!(check_full_apn(&labels), Ok(()));
+    }
+    for name in [
+        "rAc1",
+        "gprs",
+        "a-b.gprs",
+        "*.example",
+        "a_b",
+        &"x".repeat(63),
+    ] {
+        assert!(check_apn(&fqdn_of(name).unwrap()).is_err(), "{name}");
+    }
+    let labels = fqdn_of("bad_label.mnc093.mcc208.gprs").unwrap();
+    assert_ne!(check_full_apn(&labels).unwrap_err(), missing);
+    for malformed in [
+        &[][..],
+        &[0],
+        &[2, b'x'],
+        &[1, b'a', 0],
+        &[64],
+        b"ims.example.com",
+    ] {
+        assert!(check_apn(malformed).is_err());
+        assert!(check_full_apn(malformed).is_err());
+        assert_eq!(fqdn_name(malformed), None);
+    }
+}
