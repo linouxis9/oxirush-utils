@@ -431,6 +431,82 @@ fn request(octets: &[u8]) -> Request<'_> {
     tables::decode_scope::<Borrowing, _>(octets).unwrap()
 }
 
+/// An appended value follows every received occurrence of its row.
+#[test]
+fn appended_ies_keep_their_priority() {
+    let a = &[0x42, 0x11, 0x10][..];
+    let b = &[0x42, 0x11, 0x20][..];
+    let c = &[0x42, 0x11, 0x30][..];
+    let text = &[0x31, b'x'][..];
+    let unknown = &[0x91, 0x23][..];
+    let malformed = &[0x41, 0x15][..];
+    let empty = &[0x40][..];
+    let flags = &[0x11, 0x01][..];
+    for (before, after) in [
+        // A later row comes first.
+        ([text, a].concat(), [text, a, c].concat()),
+        // A row with no previous occurrence follows the table.
+        ([text, flags].concat(), [c, text, flags].concat()),
+        // A row with empty or malformed IEs keeps those in place.
+        (
+            [a, text, empty, flags].concat(),
+            [a, text, empty, c, flags].concat(),
+        ),
+        (
+            [a, malformed, empty, text].concat(),
+            [a, malformed, empty, c, text].concat(),
+        ),
+        (
+            [unknown, empty, a, malformed, flags].concat(),
+            [unknown, empty, a, malformed, c, flags].concat(),
+        ),
+        (
+            [text, malformed, unknown].concat(),
+            [text, malformed, c, unknown].concat(),
+        ),
+    ] {
+        let mut edited = request(&before);
+        assert_eq!(encoded(&edited), before);
+        edited.push_pairs(Pair::new(Flags {
+            level: 3,
+            ..Default::default()
+        }));
+        let sent = encoded(&edited);
+        assert_eq!(sent, after, "{before:02x?}");
+        let reread = request(&sent);
+        assert_eq!(reread.pairs, edited.pairs);
+        assert_eq!(reread.raw, edited.raw);
+        assert_eq!(
+            tables::kept_positions(&reread),
+            tables::kept_positions(&edited)
+        );
+    }
+    // Pair allows two occurrences. The third stays in place as raw octets.
+    let before = [a, text, b, flags].concat();
+    let mut edited = request(&before);
+    edited.pairs.push(Pair::new(Flags {
+        level: 3,
+        ..Default::default()
+    }));
+    let sent = encoded(&edited);
+    assert_eq!(sent, [a, text, b, c, flags].concat());
+    assert_eq!(request(&sent).raw, [raw(4, 2, &[0x11, 0x30])]);
+
+    // Text has no occurrence limit.
+    let before = [text, a, &[0x31, b'y'], flags].concat();
+    let mut edited = request(&before);
+    edited.push_text(Text {
+        text: Rest(vec![b'z'].into()),
+        ..Default::default()
+    });
+    let sent = encoded(&edited);
+    assert_eq!(
+        sent,
+        [text, a, &[0x31, b'y'], &[0x31, b'z'], flags].concat()
+    );
+    assert_eq!(request(&sent).text, edited.text);
+}
+
 /// `clear_` leaves no IE of its type: a receiver would read a second one, which it ignored
 /// before.
 #[test]
@@ -480,7 +556,7 @@ fn set_replaces_the_ies_kept_as_octets() {
         level: 2,
         ..Default::default()
     }));
-    assert_eq!(encoded(&list), [0x11, 0, 0x42, 0x11, 0x20, 0x41, 0x15]);
+    assert_eq!(encoded(&list), [0x11, 0, 0x41, 0x15, 0x42, 0x11, 0x20]);
 }
 
 /// An IE of length 0 is written, and found when it is received.
@@ -1046,8 +1122,8 @@ fn an_ie_type_is_found_by_its_number() {
     assert_eq!(tables::places_len(&[]), 0);
 }
 
-/// Any message of up to four IEs keeps its octets, and only one that is not in
-/// the order of its table keeps an order.
+/// Any message of up to four IEs keeps its octets. In table order,
+/// messages of typed values need no record of that order.
 #[test]
 fn every_order_of_ies_is_kept() {
     // Of each row a value, an empty IE and one that does not decode, and two IEs

@@ -646,7 +646,7 @@ impl<'a, P: Protocol> Raw<'a> for RawIe<'a, P> {
     }
 }
 
-/// The original order of the IEs of a scope. Empty if it is that of the table.
+/// The original order of the IEs of a scope. See [`Placed`].
 pub type Order<P> = Vec<Placed<<P as Protocol>::Key>>;
 
 /// What [`ies!`](crate::ies) writes for the type of a value: its IE type.
@@ -1226,8 +1226,8 @@ impl<T> Entries<T> for crate::fields::List<T> {
 
 /// The next IE in the original order of a decoded scope.
 ///
-/// A scope keeps this order only if it differs from the order of its table. It
-/// lets a decoded message encode back to the same octets.
+/// A scope records the order when it differs from the table, a header has
+/// spare bits or a repeated row has an IE kept as octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placed<K> {
     /// The next value of the field with this key. If the header of the IE had spare
@@ -1304,8 +1304,8 @@ pub trait Scope<'a>: Default {
     fn raw(&self) -> &[<Self::P as Protocol>::Raw<'a>];
     /// Returns the IEs kept as octets, to change them.
     fn raw_mut(&mut self) -> &mut Vec<<Self::P as Protocol>::Raw<'a>>;
-    /// Returns the original order, or an empty slice if it is that of the
-    /// table.
+    /// Returns the original order, or an empty slice if the table suffices.
+    /// See [`Placed`].
     fn order(&self) -> &[Placed<<Self::P as Protocol>::Key>];
     /// Returns the original order, to change it.
     fn order_mut(&mut self) -> &mut Order<Self::P>;
@@ -1476,7 +1476,7 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
     if presizes::<S>(presize) {
         scope.presize(octets);
     }
-    // Stays `None` while the IEs follow the order of the table.
+    // The usual case needs no copy of the order.
     let mut order: Option<Vec<Placed<KeyOf<'a, S>>>> = None;
     let mut last = 0;
     // A receiver uses the first IE of a row, even if it is empty or malformed.
@@ -1527,7 +1527,9 @@ pub fn decode_scope_sized<'i, 'a, M: crate::fields::MakeOctets<'i, 'a>, S: Scope
             order.push(placed);
             continue;
         }
-        if at >= last {
+        // A later append must follow even an empty or malformed IE of its row.
+        let kept_in_list = matches!(placed, Placed::Raw) && is_list::<S>(key);
+        if at >= last && !kept_in_list {
             last = at;
             continue;
         }
@@ -1585,6 +1587,10 @@ fn once<'a, S: Scope<'a>>(key: KeyOf<'a, S>) -> bool {
     S::TABLE.row_of(key).is_some_and(|row| !row.is_list())
 }
 
+fn is_list<'a, S: Scope<'a>>(key: KeyOf<'a, S>) -> bool {
+    S::position(key).is_some_and(|at| S::TABLE.rows[at].is_list())
+}
+
 // IEs kept as octets come after the values of their row; unknown IEs come last.
 fn rank(row: usize, kept: bool) -> usize {
     2 * row + usize::from(kept)
@@ -1606,9 +1612,13 @@ fn in_table_order<P: Protocol>(
     order
 }
 
-/// Sets the order of a scope, unless it is that of the table.
+/// Sets the order of a scope, unless the table alone suffices.
 #[doc(hidden)]
 pub fn keep_order<'a, S: Scope<'a>>(scope: &mut S, order: Vec<Placed<KeyOf<'a, S>>>) {
+    if scope.raw().iter().any(|ie| is_list::<S>(ie.key())) {
+        *scope.order_mut() = order;
+        return;
+    }
     let table = S::TABLE;
     let ordered = in_table_order(table, scope.raw(), |key| scope.count(key));
     // The order must also be kept if the raw IEs are not grouped by row.
@@ -1859,7 +1869,8 @@ pub const MAX_ROWS: usize = 128;
 /// they follow the table: the values of each row, its IEs kept as octets, and
 /// the unknown IEs last.
 ///
-/// A value added after decoding is written at the place of its row.
+/// Appended values follow the last received IE of their row. A new row
+/// precedes the first received row that comes later in the table.
 ///
 /// # Errors
 ///
@@ -1889,53 +1900,72 @@ pub fn encode_scope<'a, S: Scope<'a>>(scope: &S, out: &mut Vec<u8>) -> Result<()
         }
         return Ok(());
     }
-    // Values beyond these counts were added after decoding.
-    let mut ordered = [0u32; MAX_ROWS];
-    for placed in order {
-        if let Placed::Field(key) = placed
-            && let Some(at) = position_of::<S>(*key)
-        {
-            ordered[at] += 1;
+    // A row can occur on both sides of a later row. Only a row with no
+    // recorded position can go straight to its place in the table.
+    let mut last = [0usize; MAX_ROWS];
+    let mut raw = scope.raw().iter();
+    for (index, placed) in order.iter().enumerate() {
+        let at = match *placed {
+            Placed::Field(key) => position_of::<S>(key),
+            Placed::Raw => raw.next().and_then(|ie| S::position(ie.key())),
+        };
+        if let Some(at) = at {
+            last[at] = index + 1;
         }
     }
-    let mut next_added = 0;
-    let mut emit_added = |before: usize, out: &mut Vec<u8>| -> Result<(), Error<'a, S>> {
-        while next_added < table.rows.len() && next_added < before {
-            let key = table.rows[next_added].key;
-            let mut nth = ordered[next_added] as usize;
-            while scope.emit(key, nth, out)? {
-                nth += 1;
+    let tail = |at: usize, mut nth: usize, out: &mut Vec<u8>| -> Result<(), Error<'a, S>> {
+        while scope.emit(table.rows[at].key, nth, out)? {
+            nth += 1;
+        }
+        Ok(())
+    };
+    let mut next = 0;
+    let mut new_rows = |before: usize, out: &mut Vec<u8>| -> Result<(), Error<'a, S>> {
+        while next < before {
+            if last[next] == 0 {
+                tail(next, 0, out)?;
             }
-            next_added += 1;
+            next += 1;
         }
         Ok(())
     };
     let mut emitted = [0u32; MAX_ROWS];
     let mut raw = scope.raw().iter();
-    for placed in order {
-        match placed {
+    for (index, placed) in order.iter().enumerate() {
+        let at = match *placed {
             Placed::Field(key) => {
-                let Some(at) = position_of::<S>(*key) else {
+                let Some(at) = position_of::<S>(key) else {
                     continue;
                 };
-                emit_added(at, out)?;
+                new_rows(at, out)?;
                 let (start, row) = (out.len(), table.rows[at].key);
-                // The header again, if it has spare bits
-                if scope.emit(row, emitted[at] as usize, out)? && row != *key {
+                // Restore spare bits only on the received occurrence.
+                if scope.emit(row, emitted[at] as usize, out)? && row != key {
                     let ie = &mut out[start..];
                     ie[..<S::P as Protocol>::HEADER].fill(0);
-                    <S::P as Protocol>::write_header(*key, ie)?;
+                    <S::P as Protocol>::write_header(key, ie)?;
                 }
                 emitted[at] += 1;
+                at
             }
             Placed::Raw => {
-                if let Some(ie) = raw.next() {
+                let Some(ie) = raw.next() else {
+                    continue;
+                };
+                let Some(at) = S::position(ie.key()) else {
                     ie.encode(out)?;
-                }
+                    continue;
+                };
+                new_rows(at, out)?;
+                ie.encode(out)?;
+                at
             }
+        };
+        if last[at] == index + 1 {
+            tail(at, emitted[at] as usize, out)?;
         }
     }
-    emit_added(usize::MAX, out)?;
+    new_rows(table.rows.len(), out)?;
     for ie in raw {
         ie.encode(out)?;
     }

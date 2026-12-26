@@ -164,6 +164,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Fixed
 
+- Appending a repeated IE preserves the order of earlier occurrences, including
+  empty and malformed IEs. A new value could precede the first one on the wire.
 - The size of a scope (`encoded_len`) counted 4 octets for each IE header. It now
   counts the header of the protocol.
 - A table can have 128 rows. The limit was 127.

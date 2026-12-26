@@ -394,3 +394,22 @@ fn a_new_value_has_no_spare_bits() {
     changed.clear_levels();
     assert_eq!(encoded(&changed), [1, 0x00, 1, 3]);
 }
+
+/// Appending an IE leaves the spare bits on their original occurrences.
+#[test]
+fn appended_ies_keep_received_spare_bits() {
+    use in_wire_order::*;
+    let group = &[2, 0x20, 4, 1, 0x00, 1, 5][..];
+    let level = &[1, 0x32, 1, 2][..];
+    let empty = &[1, 0x62, 0][..];
+    let unknown = &[9, 0x10, 1, 7][..];
+    let received = [group, level, empty, unknown].concat();
+    let mut edited = request(&received);
+    edited.push_levels(Level {
+        value: 3,
+        ..Default::default()
+    });
+    let sent = encoded(&edited);
+    assert_eq!(sent, [group, level, empty, &[1, 2, 1, 3], unknown].concat());
+    assert_eq!(request(&sent).levels, edited.levels);
+}
