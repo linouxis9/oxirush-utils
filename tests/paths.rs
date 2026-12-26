@@ -2700,3 +2700,70 @@ fn a_filtered_selection_retains_at_most_the_limit() {
     assert_eq!(error.kind(), ErrorKind::Limit);
     assert_eq!(even.peak.get(), MAX);
 }
+
+#[test]
+fn an_object_wildcard_preserves_skipped_members_and_calls_the_family_in_order() {
+    use std::cell::RefCell;
+    struct Keep(RefCell<Vec<String>>);
+    impl Family for Keep {
+        type Shape = bool;
+        fn member(&self, _: &bool, name: &str, _: Option<&Value>) -> bool {
+            name == "null-me"
+        }
+        fn listed(&self, _: &bool, name: &str) -> Listed {
+            if name == "keep" {
+                Listed::Hidden
+            } else {
+                Listed::Member
+            }
+        }
+        fn removal(&self, as_null: &bool) -> Removal {
+            if *as_null {
+                Removal::Null
+            } else {
+                Removal::Take
+            }
+        }
+        fn edited(&self, _: &mut Value, at: &[tree::Key], _: &bool, _: Edit) {
+            if let Some(tree::Key::Name(name)) = at.last() {
+                self.0.borrow_mut().push(name.clone());
+            }
+        }
+    }
+    let family = Keep(RefCell::new(Vec::new()));
+    let mut tree = tree!({"a": {"b": 1, "keep": 2, "c": 3, "null-me": 4, "d": null}});
+    tree::remove_in(&family, &mut tree, "/a/*").unwrap();
+    assert_eq!(
+        tree.to_string(),
+        r#"{"a":{"keep":2,"null-me":null,"d":null}}"#
+    );
+    assert_eq!(*family.0.borrow(), ["b", "c", "null-me"]);
+    family.0.borrow_mut().clear();
+    tree::set_in(&family, &mut tree, "/a/*", tree!({"x": 7})).unwrap();
+    assert_eq!(
+        tree.to_string(),
+        r#"{"a":{"keep":2,"null-me":{"x":7},"d":{"x":7}}}"#
+    );
+    assert_eq!(*family.0.borrow(), ["null-me", "d"]);
+
+    // Members of different objects must be edited independently.
+    let mut list = tree!([{"x": 1, "y": 2}, {"x": 3, "y": 4}]);
+    tree::set(&mut list, "/*/*", 5).unwrap();
+    assert_eq!(list, tree!([{"x": 5, "y": 5}, {"x": 5, "y": 5}]));
+    tree::remove(&mut list, "/*/*").unwrap();
+    assert_eq!(list, tree!([{}, {}]));
+}
+
+/// Every distinct IE type of a 16-bit protocol can have a member in one object.
+#[test]
+fn an_object_wildcard_edits_the_largest_supported_object() {
+    let names = (0..=u16::MAX).map(|id| format!(r#""{id}":0"#));
+    let json = format!("{{{}}}", names.collect::<Vec<_>>().join(","));
+    let mut object = json.parse::<Value>().unwrap();
+    tree::set(&mut object, "/*", 7).unwrap();
+    let members = object.as_object().unwrap();
+    assert_eq!(members.len(), 65_536);
+    assert!(members.values().all(|value| value.as_u64() == Some(7)));
+    tree::remove(&mut object, "/*").unwrap();
+    assert!(object.as_object().unwrap().is_empty());
+}

@@ -63,6 +63,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Changed
 
+- `tree::set` and `tree::remove` now edit the members of one object selected
+  by `*` without searching the object again for every member.
 - **Breaking:** decoded types have a lifetime: `Octets<'a>`, `Lv8<'a>`,
   `HeartbeatRequest<'a>`. Use the `Owned` alias in your own structs.
 - **Breaking:** `Octets::from(&slice)` borrows. It copied the octets before. Use
