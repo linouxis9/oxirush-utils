@@ -2786,3 +2786,42 @@ fn a_mismatched_supi_type_differs_from_an_unencodable_one() {
         "invalid supi-type: expected the SUPI type for NAS format 1, found type0",
     );
 }
+
+#[test]
+fn checking_a_clear_identity_gives_the_constructor_error() {
+    let routing = RoutingIndicator::default();
+    for network in ["310-410", "208-93"] {
+        let plmn = plmn(network);
+        for msin in ["", "a", "1", "123456789", "1234567890", "12345678901"] {
+            let checked = ImsiSuci::check_msin(plmn, msin);
+            let built = ImsiSuci::null(plmn, routing, msin);
+            assert_eq!(checked, built.as_ref().map(|_| ()).map_err(|e| *e));
+            if let Ok(suci) = built {
+                assert_eq!(
+                    suci.imsi().unwrap().as_str(),
+                    format!("{}{msin}", plmn.digits())
+                );
+            }
+        }
+    }
+    for kind in [
+        SupiType::Imsi,
+        SupiType::NetworkSpecific,
+        SupiType::Gci,
+        SupiType::Gli,
+    ] {
+        for realm in [
+            "example.com",
+            "example",
+            "5gc.mnc410.mcc310.3gppnetwork.org",
+        ] {
+            for clear in ["", "1234567890", "user", "bad@name", "QUJDRA=="] {
+                for routing in [routing, RoutingIndicator::new("678").unwrap()] {
+                    let checked = NaiSuci::check_null(kind, routing, clear, realm);
+                    let built = NaiSuci::null(kind, routing, clear, realm);
+                    assert_eq!(checked, built.map(|_| ()));
+                }
+            }
+        }
+    }
+}

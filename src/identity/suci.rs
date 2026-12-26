@@ -31,7 +31,7 @@ use super::{Error, Fault};
 #[cfg(feature = "alloc")]
 use super::{Faults, Imsi, Plmn, SupiType, Tolerated, tbcd};
 #[cfg(feature = "alloc")]
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
 
@@ -283,21 +283,30 @@ impl ImsiSuci {
         routing_indicator: RoutingIndicator,
         msin: &str,
     ) -> Result<Self, Error> {
-        Self::of_msin(plmn, routing_indicator, msin.into())
+        Self::of_msin(plmn, routing_indicator, msin)
+    }
+
+    /// Checks the MSIN against its PLMN without creating a SUCI.
+    ///
+    /// # Errors
+    ///
+    /// The MSIN is empty, contains a non-digit or makes the IMSI longer than 15 digits.
+    pub fn check_msin(plmn: Plmn, msin: &str) -> Result<(), Error> {
+        decimal("msin", msin, 1, plmn.msin_length())
     }
 
     fn of_msin(
         plmn: Plmn,
         routing_indicator: RoutingIndicator,
-        msin: String,
+        msin: impl AsRef<str> + Into<Vec<u8>>,
     ) -> Result<Self, Error> {
-        decimal("msin", &msin, 1, plmn.msin_length())?;
+        Self::check_msin(plmn, msin.as_ref())?;
         Ok(Self {
             plmn,
             routing_indicator,
             scheme: ProtectionScheme::NULL,
             key_id: 0,
-            output: msin.into_bytes(),
+            output: msin.into(),
         })
     }
 
@@ -394,9 +403,11 @@ impl ImsiSuci {
 
     /// Returns the IMSI, or `None` if it is concealed.
     pub fn imsi(&self) -> Option<Imsi> {
-        let mut digits = String::from(self.plmn.digits());
-        digits.push_str(self.msin()?);
-        Imsi::new(&digits).ok()
+        let msin = self.msin()?;
+        let mut digits = Text::<15>::new();
+        digits.push(self.plmn.digits());
+        digits.push(msin);
+        Imsi::new(digits.as_str()).ok()
     }
 
     /// Encodes the SUCI as a 5GS mobile identity (TS 24.501 clause 9.11.3.4).
@@ -565,7 +576,7 @@ impl<'a> Read<'a> {
 }
 
 #[cfg(feature = "alloc")]
-pub(super) fn null_key(key_id: u8) -> Result<(), Error> {
+fn null_key(key_id: u8) -> Result<(), Error> {
     if key_id != 0 {
         let expected = "0 for the null scheme";
         let given = key_id.into();

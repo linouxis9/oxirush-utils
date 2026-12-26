@@ -9,6 +9,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 ### Added
 
+- `ImsiSuci::check_msin` and `NaiSuci::check_null` check a clear identity
+  without making a temporary SUCI. `ImsiSuci::imsi` no longer allocates.
 - `fields::check_apn` checks an APN or DNN with an optional operator identifier.
   Use `check_full_apn` where the operator identifier is mandatory.
 - `into_owned()` on decoded values, and an `OwnedX` alias for each type `X` that

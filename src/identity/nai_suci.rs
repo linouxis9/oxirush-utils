@@ -23,7 +23,7 @@
 #[cfg(feature = "alloc")]
 use super::numbers::decimal;
 #[cfg(feature = "alloc")]
-use super::suci::{concealing_key, null_key};
+use super::suci::concealing_key;
 #[cfg(feature = "alloc")]
 use super::text::{is_plain, pad, write_hex};
 use super::{Error, Fault};
@@ -276,20 +276,11 @@ fn is_gli(text: &str) -> bool {
 }
 
 #[cfg(feature = "alloc")]
-fn check_clear(kind: SupiType, clear: &str, max_msin: usize) -> Result<(), Error> {
-    match kind {
-        SupiType::Imsi => decimal("msin", clear, 1, max_msin),
-        // An anonymous SUCI has no username (TS 23.003 clause 28.7.3).
-        SupiType::NetworkSpecific if clear.is_empty() => Ok(()),
-        SupiType::NetworkSpecific | SupiType::Gci => check_username(clear),
-        SupiType::Gli => match is_gli(clear) {
-            true => Ok(()),
-            false => {
-                let expected = "a GLI of at most 150 octets, in base64";
-                Err(Error::new("username", Fault::Form { expected }))
-            }
-        },
-    }
+fn msin_limit(realm: &str) -> Result<usize, Error> {
+    let expected = "a home network domain such as 5gc.mnc093.mcc208.3gppnetwork.org";
+    let mnc = home_network_mnc(realm).ok_or(Error::new("realm", Fault::Form { expected }))?;
+    // Only a leading zero can be padding for a two-digit MNC.
+    Ok(if mnc.starts_with('0') { 10 } else { 9 })
 }
 
 #[cfg(feature = "alloc")]
@@ -364,8 +355,44 @@ impl NaiSuci {
         clear: &str,
         realm: &str,
     ) -> Result<Self, Error> {
-        let (scheme, output) = (ProtectionScheme::NULL, clear.as_bytes().to_vec());
-        Self::checked(supi_type, routing_indicator, scheme, 0, output, realm)
+        Self::check_null(supi_type, routing_indicator, clear, realm)?;
+        Ok(Self {
+            supi_type,
+            routing_indicator,
+            scheme: ProtectionScheme::NULL,
+            key_id: 0,
+            output: clear.into(),
+            realm: realm.into(),
+        })
+    }
+
+    /// Checks a clear identity and its routing indicator without creating a SUCI.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`null`](Self::null).
+    pub fn check_null(
+        supi_type: SupiType,
+        routing_indicator: RoutingIndicator,
+        clear: &str,
+        realm: &str,
+    ) -> Result<(), Error> {
+        if matches!(supi_type, SupiType::Gci | SupiType::Gli) && routing_indicator.as_str() != "0" {
+            let expected = "0 for a GCI or a GLI";
+            return Err(Error::new("routing-indicator", Fault::Form { expected }));
+        }
+        check_realm(realm)?;
+        match supi_type {
+            SupiType::Imsi => decimal("msin", clear, 1, msin_limit(realm)?),
+            // An anonymous SUCI has no username (TS 23.003 clause 28.7.3).
+            SupiType::NetworkSpecific if clear.is_empty() => Ok(()),
+            SupiType::NetworkSpecific | SupiType::Gci => check_username(clear),
+            SupiType::Gli if is_gli(clear) => Ok(()),
+            SupiType::Gli => {
+                let expected = "a GLI of at most 150 octets, in base64";
+                Err(Error::new("username", Fault::Form { expected }))
+            }
+        }
     }
 
     /// Creates a SUCI from the output of a protection scheme.
@@ -396,55 +423,22 @@ impl NaiSuci {
             let fault = Fault::Value { given: 0, expected };
             return Err(Error::new("protection-scheme", fault));
         }
-        Self::checked(supi_type, routing_indicator, scheme, key_id, output, realm)
-    }
-
-    fn checked(
-        supi_type: SupiType,
-        routing_indicator: RoutingIndicator,
-        scheme: ProtectionScheme,
-        key_id: u8,
-        output: Vec<u8>,
-        realm: &str,
-    ) -> Result<Self, Error> {
-        match scheme.is_null() {
-            true => null_key(key_id)?,
-            false => concealing_key(key_id)?,
-        }
+        concealing_key(key_id)?;
         // TS 23.003 clauses 28.15.5 and 28.16.5
         if matches!(supi_type, SupiType::Gci | SupiType::Gli) {
-            if !scheme.is_null() {
-                let expected = "0 for a GCI or a GLI";
-                let given = scheme.identifier().into();
-                return Err(Error::new(
-                    "protection-scheme",
-                    Fault::Value { given, expected },
-                ));
-            }
-            if routing_indicator.as_str() != "0" {
-                let expected = "0 for a GCI or a GLI";
-                return Err(Error::new("routing-indicator", Fault::Form { expected }));
-            }
+            let expected = "0 for a GCI or a GLI";
+            let given = scheme.identifier().into();
+            return Err(Error::new(
+                "protection-scheme",
+                Fault::Value { given, expected },
+            ));
         }
         check_realm(realm)?;
-        let mut max_msin = 10;
         if supi_type == SupiType::Imsi {
-            let expected = "a home network domain such as 5gc.mnc093.mcc208.3gppnetwork.org";
-            let mnc =
-                home_network_mnc(realm).ok_or(Error::new("realm", Fault::Form { expected }))?;
-            // Only a leading zero can be padding for a two-digit MNC.
-            if !mnc.starts_with('0') {
-                max_msin = 9;
-            }
+            msin_limit(realm)?;
         }
         let member = "scheme-output";
         match ephemeral_key_octets(scheme) {
-            _ if scheme.is_null() => {
-                let expected = "UTF-8 text";
-                let clear = core::str::from_utf8(&output)
-                    .map_err(|_| Error::new(member, Fault::Form { expected }))?;
-                check_clear(supi_type, clear, max_msin)?;
-            }
             Some(key) => {
                 let (shortest, longest) = (key + 1 + MAC_TAG, key + LONGEST_USERNAME + MAC_TAG);
                 if !(shortest..=longest).contains(&output.len()) {
@@ -733,7 +727,6 @@ impl FromStr for NaiSuci {
         let (username, realm) = text
             .rsplit_once('@')
             .ok_or(Error::new("nai", Fault::Form { expected: A_NAI }))?;
-        check_realm(realm)?;
         // The last field may contain dots.
         let mut fields = username.splitn(4, '.');
         let mut field = |name: &'static str| fields.next().ok_or(missing(name));
