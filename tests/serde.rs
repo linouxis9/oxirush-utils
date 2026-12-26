@@ -392,3 +392,27 @@ fn a_number_of_any_precision_is_a_number() {
         Err("number out of range: expected at most 64 bits".into())
     );
 }
+
+#[test]
+fn the_serde_json_number_object_is_reserved_in_json_and_yaml() {
+    let literal = r#"{"$serde_json::private::Number":"4.50"}"#;
+    let number = Value::from(4.5);
+    assert_eq!(literal.parse::<Value>().unwrap(), number);
+    assert_eq!(serde_norway::from_str::<Value>(literal).unwrap(), number);
+    let ordinary = r#"{"$serde_json::private::Number":"4.50","x":1}"#;
+    assert!(ordinary.parse::<Value>().unwrap().is_object());
+    assert!(
+        serde_norway::from_str::<Value>(ordinary)
+            .unwrap()
+            .is_object()
+    );
+
+    let large = "18446744073709551616";
+    assert_eq!(
+        large.parse::<Value>().unwrap(),
+        Value::from(18_446_744_073_709_551_616_f64)
+    );
+    let invalid = r#"{"$serde_json::private::Number":"hello"}"#;
+    assert!(invalid.parse::<Value>().is_err());
+    assert!(serde_norway::from_str::<Value>(invalid).is_err());
+}

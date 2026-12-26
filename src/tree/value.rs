@@ -32,6 +32,11 @@ pub use serde_json::Number;
 ///
 /// Two objects are equal if they have the same members, in any order.
 ///
+/// Deserialization reserves the single-member object
+/// `{"$serde_json::private::Number":"4.50"}` for numbers. The string must
+/// parse as a number. This applies to JSON, YAML and other serde formats,
+/// even without `serde_json/arbitrary_precision`.
+///
 /// ```
 /// use oxirush_utils::tree;
 /// use oxirush_utils::tree::{Map, Value};
