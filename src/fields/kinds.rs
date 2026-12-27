@@ -1505,7 +1505,7 @@ pub fn is_http_field_value(octets: &[u8]) -> bool {
 ///
 /// The labels, the network identifier or the encoded length are invalid.
 pub fn check_apn(octets: &[u8]) -> Result<(), &'static str> {
-    apn_has_operator(octets).map(|_| ())
+    apn_network(octets).map(|_| ())
 }
 
 /// Checks a length-prefixed APN or DNN that requires an operator identifier.
@@ -1517,10 +1517,10 @@ pub fn check_apn(octets: &[u8]) -> Result<(), &'static str> {
 ///
 /// [`check_apn`] fails or the operator identifier is missing.
 pub fn check_full_apn(octets: &[u8]) -> Result<(), &'static str> {
-    match apn_has_operator(octets)? {
-        true => Ok(()),
-        false => Err(MISSING_OPERATOR),
+    if apn_network(octets)?.len() == octets.len() {
+        return Err(MISSING_OPERATOR);
     }
+    Ok(())
 }
 
 /// Returns `true` if [`check_full_apn`] accepts these labels.
@@ -1530,15 +1530,36 @@ pub fn is_full_apn(octets: &[u8]) -> bool {
 
 const MISSING_OPERATOR: &str = "no Operator Identifier in the APN/DNN, such as mnc001.mcc001.gprs";
 
-// Remember the possible operator suffix and the last network label.
-fn apn_has_operator(mut octets: &[u8]) -> Result<bool, &'static str> {
+/// Checks an APN or DNN and borrows its Network Identifier (TS 23.003
+/// clauses 9 and 9A). Both input and result use length-prefixed labels.
+///
+/// The network identifies the service. An optional Operator Identifier
+/// follows it. For an SNPN, the operator part includes the NID before
+/// the PLMN. With no operator part, the result is the entire input.
+///
+/// # Examples
+///
+/// ```
+/// use oxirush_utils::fields::{apn_network, fqdn_of};
+///
+/// let service = fqdn_of("ims.lab").unwrap();
+/// let full = fqdn_of("ims.lab.mnc093.mcc208.gprs").unwrap();
+/// assert_eq!(apn_network(&full).unwrap(), service);
+/// assert_eq!(apn_network(&service).unwrap(), service);
+/// ```
+///
+/// # Errors
+///
+/// The labels, the network identifier or the encoded length are invalid.
+pub fn apn_network(octets: &[u8]) -> Result<&[u8], &'static str> {
     let mut network_len = octets.len();
     if !(1..=100).contains(&network_len) {
         return Err("expected 1 to 100 encoded octets in the APN/DNN");
     }
     let mut last = [&[][..]; 5];
-    while !octets.is_empty() {
-        let label = next_label(&mut octets).ok_or("invalid length of an APN/DNN label")?;
+    let mut remaining = octets;
+    while !remaining.is_empty() {
+        let label = next_label(&mut remaining).ok_or("invalid length of an APN/DNN label")?;
         if label.starts_with(b"-")
             || label.ends_with(b"-")
             || !label
@@ -1555,8 +1576,7 @@ fn apn_has_operator(mut octets: &[u8]) -> Result<bool, &'static str> {
         last[4] = label;
     }
     let [before, mut network, first, second, suffix] = last;
-    let full = suffix.eq_ignore_ascii_case(b"gprs");
-    if full {
+    if suffix.eq_ignore_ascii_case(b"gprs") {
         if network.is_empty() {
             return Err(MISSING_OPERATOR);
         }
@@ -1578,7 +1598,7 @@ fn apn_has_operator(mut octets: &[u8]) -> Result<bool, &'static str> {
     if network_len > 63 {
         return Err("APN/DNN Network Identifier exceeds 63 encoded octets");
     }
-    Ok(full)
+    Ok(&octets[..network_len])
 }
 
 fn starts_with(label: &[u8], prefix: &[u8]) -> bool {

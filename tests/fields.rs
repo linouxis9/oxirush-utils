@@ -448,6 +448,39 @@ fn a_full_apn_has_two_valid_identifiers() {
 }
 
 #[test]
+fn the_apn_network_borrows_the_service_labels_only() {
+    use oxirush_utils::fields::{apn_network, check_apn, fqdn_of};
+
+    for (name, network) in [
+        ("ims", "ims"),
+        ("Data.Public", "Data.Public"),
+        ("ims.lab.mnc093.mcc208.gprs", "ims.lab"),
+        ("Data.lab.operator.example.GPRS", "Data.lab"),
+        ("ims.lab.NID000007ed9d5.MNC093.MCC208.GPRS", "ims.lab"),
+        (
+            "ims.nid000007ed9d5.operator.example.gprs",
+            "ims.nid000007ed9d5",
+        ),
+        ("ims.nid123.mnc093.mcc208.gprs", "ims.nid123"),
+    ] {
+        let labels = fqdn_of(name).unwrap();
+        let borrowed = apn_network(&labels).unwrap();
+        assert_eq!(borrowed, fqdn_of(network).unwrap(), "{name}");
+        assert_eq!(borrowed.as_ptr(), labels.as_ptr());
+    }
+    for invalid in [
+        vec![2, b'x'],
+        fqdn_of("x.-bad.example.gprs").unwrap(),
+        fqdn_of(&"a".repeat(63)).unwrap(),
+    ] {
+        assert_eq!(
+            apn_network(&invalid).unwrap_err(),
+            check_apn(&invalid).unwrap_err()
+        );
+    }
+}
+
+#[test]
 fn an_apn_can_omit_its_operator_on_some_interfaces() {
     use oxirush_utils::fields::{check_apn, check_full_apn, fqdn_name, fqdn_of};
     let missing = "no Operator Identifier in the APN/DNN, such as mnc001.mcc001.gprs";

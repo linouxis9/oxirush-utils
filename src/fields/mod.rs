@@ -19,7 +19,8 @@
 //!
 //! Use [`fqdn_of`] to encode an APN or DNN as length-prefixed labels.
 //! [`check_apn`] accepts a network identifier alone. [`check_full_apn`]
-//! requires an operator identifier too.
+//! requires an operator identifier too. [`apn_network`] borrows the
+//! network labels in either form.
 //!
 //! The macros generate code for other information elements:
 //!

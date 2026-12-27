@@ -340,10 +340,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Enable `fields`. Use `fields::check_apn` where a network identifier alone is
 valid. Use `check_full_apn` when the message requires an operator identifier too.
-Both functions take length-prefixed labels.
+Both functions take length-prefixed labels. `apn_network` checks the same
+labels and returns the service name without the operator part.
 
 ```rust
-use oxirush_utils::fields::{check_apn, check_full_apn, fqdn_of};
+use oxirush_utils::fields::{apn_network, check_apn, check_full_apn, fqdn_of};
 
 fn main() {
     let network = fqdn_of("internet").unwrap();
@@ -352,6 +353,7 @@ fn main() {
 
     let full = fqdn_of("internet.mnc093.mcc208.gprs").unwrap();
     assert!(check_full_apn(&full).is_ok());
+    assert_eq!(apn_network(&full).unwrap(), network);
 }
 ```
 
