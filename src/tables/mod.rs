@@ -324,8 +324,7 @@ pub trait Protocol: Debug + Sized + 'static {
     type Raw<'a>: Raw<'a, Key = Self::Key, Error = Self::Error>;
     /// The error of encoding.
     type Error: From<crate::fields::FieldError> + Debug;
-    /// A set written by [`interfaces!`](crate::interfaces), or
-    /// [`AnyInterface`].
+    /// A set defined by `interfaces!` or [`AnyInterface`].
     type Interfaces: Interfaces;
 
     /// The size of the header of an IE, in octets: at most 16.
@@ -380,7 +379,7 @@ pub trait Protocol: Debug + Sized + 'static {
     }
 
     /// Returns `true` if IEs of this type contain a secret, such as a key,
-    /// although they have no value in [`ies!`](crate::ies).
+    /// although they have no value in `ies!`.
     ///
     /// Errors and the `Debug` of a [`RawIe`] do not show their content. For an
     /// IE with a value, use a secret field instead, such as a
@@ -479,8 +478,7 @@ pub fn write_ie<P: Protocol>(
     P::write_header(key, &mut out[start..])
 }
 
-/// The error of octets that are not a list of IEs. `K` is the [`Key`](Protocol::Key) of the
-/// protocol.
+/// An error reading a list of IEs. `K` is the protocol's `Protocol::Key` type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IeFault<K = u16> {
@@ -649,7 +647,7 @@ impl<'a, P: Protocol> Raw<'a> for RawIe<'a, P> {
 /// The original order of the IEs of a scope. See [`Placed`].
 pub type Order<P> = Vec<Placed<<P as Protocol>::Key>>;
 
-/// What [`ies!`](crate::ies) writes for the type of a value: its IE type.
+/// The IE type that `ies!` assigns to a value.
 pub trait IeType {
     /// The number of the IE type.
     const IE_TYPE: u16;
@@ -661,13 +659,15 @@ pub trait IeType {
 
 /// The value of an IE: how it is decoded, encoded and checked.
 ///
-/// [`layout!`](crate::layout) and [`bits!`](crate::bits) implement it for a
-/// value, and [`table!`](crate::table) for a grouped IE. Implement it yourself
-/// for a value that they cannot describe, together with `Clone`, `Debug`,
-/// `PartialEq`, `Eq`, [`IntoOwned`](crate::fields::IntoOwned),
-/// [`Read`](crate::fields::Read) with [`reads_itself!`](crate::reads_itself) and,
-/// for trees, [`Tree`](crate::tree::Tree). If its tree is an object, write the
-/// names of its members in [`MEMBERS`](Self::MEMBERS).
+/// The `layout!` and `bits!` macros implement this trait for a value.
+/// The `table!` macro does so for a grouped IE.
+///
+/// For a custom value, also implement `Clone`, `Debug`, `PartialEq`, `Eq`,
+/// [`IntoOwned`](crate::fields::IntoOwned) and `fields::Read`. The
+/// `reads_itself!` macro can supply `fields::Read`.
+///
+/// With the `tree` feature, implement `tree::Tree`. If the tree is an
+/// object, list its members in [`MEMBERS`](Self::MEMBERS).
 ///
 /// Its tree cannot be a list or an object with the member `octets`. In the tree of
 /// a message, these are several IEs, and an IE kept as octets.
@@ -1256,7 +1256,7 @@ pub trait Scope<'a>: Default {
     type P: Checking;
     /// The table.
     const TABLE: &'static Table<Self::P>;
-    /// The rows with a mandatory role, as the bits of [`present`](Self::present).
+    /// The mandatory rows, using the same bit positions as `Scope::present`.
     const MANDATORY: u128 = mandatory_rows(Self::TABLE);
     /// Returns the index of the row for a key.
     fn position(key: <Self::P as Protocol>::Key) -> Option<usize>;

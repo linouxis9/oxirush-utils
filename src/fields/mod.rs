@@ -17,18 +17,24 @@
 
 //! Building blocks for the values of a TLV protocol.
 //!
-//! Most users need only the macros:
+//! Use [`fqdn_of`] to encode an APN or DNN as length-prefixed labels.
+//! [`check_apn`] accepts a network identifier alone. [`check_full_apn`]
+//! requires an operator identifier too.
+//!
+//! The macros generate code for other information elements:
 //!
 //! - [`bits!`](crate::bits) writes accessors for bit fields.
 //! - [`named_values!`](crate::named_values) writes an enum for a table of
 //!   values.
-//! - [`layout!`](crate::layout) writes a struct and its codec from a list of
-//!   fields.
+//! - With `tables`, `layout!` writes a struct and its codec from a list of fields.
 //!
 //! The
 //! [README](https://github.com/linouxis9/oxirush-utils#describe-bit-fields) has
-//! an example of the first two, and the [tables](crate::tables) module one of
-//! `layout!`.
+//! an example of the first two.
+#![cfg_attr(
+    feature = "tables",
+    doc = "The [`tables`](crate::tables) module demonstrates [`layout!`](crate::layout)."
+)]
 
 use core::fmt;
 
@@ -48,7 +54,7 @@ pub use octets::{Borrowing, Copying, Extra, MakeOctets, Octets, OwnedOctets, tog
 /// its implementation of this trait.
 ///
 /// The macros implement it. The value is the field of a [`bits!`](crate::bits) struct that
-/// has only one, or the field that `read` names in [`layout!`](crate::layout).
+/// has only one, or the field that `read` names in `layout!`.
 pub trait Read {
     /// The type that the accessor returns.
     type Value<'a>
@@ -137,8 +143,8 @@ crate::owned_as_itself!(
 
 /// Octets that hold bit fields: a single octet, an array or [`Octets`].
 pub trait Storage {
-    /// The number of octets, if it is fixed. With fewer octets than the bit
-    /// fields need, [`bits!`](crate::bits) does not compile.
+    /// The number of octets, if fixed. The `bits!` macro rejects storage
+    /// too short for the declared fields.
     const OCTETS: Option<usize> = None;
     /// Returns the octet at index `at`, or 0 if there is none.
     fn octet(&self, at: usize) -> u8;

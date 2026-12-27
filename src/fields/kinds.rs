@@ -13,7 +13,7 @@ use super::{octets_from_tree, text_from_tree};
 ///
 /// Numbers are in network byte order.
 ///
-/// A type of your own for [`layout!`](crate::layout) also implements `Clone`,
+/// A type of your own for `layout!` also implements `Clone`,
 /// `Debug`, `Default`, `PartialEq`, `Eq`, [`IntoOwned`](super::IntoOwned) and,
 /// for trees, [`FieldTree`].
 pub trait Field<'a>: Sized {
@@ -32,7 +32,7 @@ pub trait Field<'a>: Sized {
     fn read(octets: &mut &'a [u8]) -> Option<Self> {
         Self::read_with::<Borrowing>(octets)
     }
-    /// Writes the field, even if it does not [fit](Self::fits).
+    /// Writes the field even when [`Field::fits`](#method.fits) returns `false`.
     fn write(&self, out: &mut Vec<u8>);
     /// Returns the number of octets that `write` adds.
     fn size(&self) -> usize;
@@ -51,7 +51,7 @@ pub trait Field<'a>: Sized {
     /// Whether the field holds a secret, such as a key.
     ///
     /// Errors do not show the content of a value with such a field. The `Debug`
-    /// of a [`RawIe`](crate::tables::RawIe) of its IE type does not either.
+    /// of a `tables::RawIe` of its IE type does not either.
     ///
     /// The `Debug` of the value itself hides the secret and each field that can
     /// have a part of it if a length is wrong: `user: 3 octets`.
@@ -88,7 +88,7 @@ pub trait FieldTree<'a>: Field<'a> {
 
 /// Creates the constants `FIELDS` and `MEMBERS` from the names of the fields.
 ///
-/// Use it for a value that you do not write with [`layout!`](crate::layout).
+/// Use it for a value that you do not write with `layout!`.
 #[macro_export]
 macro_rules! field_names {
     ($($name:literal),* $(,)?) => {
@@ -1135,7 +1135,7 @@ impl PlmnId {
     ///
     /// # Errors
     ///
-    /// The errors of [`Plmn::new`](crate::identity::Plmn::new).
+    /// `mcc` must have three decimal digits and `mnc` two or three.
     pub fn new(mcc: &str, mnc: &str) -> Result<Self, crate::identity::Error> {
         crate::identity::Plmn::new(mcc, mnc).map(Self::from)
     }

@@ -80,8 +80,7 @@
 /// # The value of an IE
 ///
 /// With the feature `tables`, the macro can also write the struct and its
-/// [`Codec`](crate::tables::Codec). See the [tables](crate::tables) module for
-/// a complete protocol.
+/// `tables::Codec`. The `tables` module shows a complete protocol.
 ///
 /// ```text
 /// bits! {
@@ -97,7 +96,7 @@
 ///
 /// | Part | Meaning |
 /// |------|---------|
-/// | `protocol`, `tree` | Same as in [`table!`](crate::table) |
+/// | `protocol`, `tree` | Same as in `table!` |
 /// | `octets 2 min 1` | A value has 2 octets, and a receiver accepts 1. Without `min`, it needs all |
 /// | `if forward` | After a field: a check looks at its value only if this flag is set |
 /// | `check(...) { ... }` | Optional: code that adds deviations to `found` |
@@ -1237,7 +1236,7 @@ macro_rules! __layout {
 /// `tree "name"` after a row sets another name for the tree. The enum has a tree
 /// if oxirush-utils has the feature `tree`.
 ///
-/// In [`layout!`](crate::layout), a field of this type takes a whole octet. Use
+/// In `layout!`, a field of this type takes a whole octet. Use
 /// [`Narrow`](crate::fields::Narrow) for fewer bits.
 #[macro_export]
 macro_rules! named_values {

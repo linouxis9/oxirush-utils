@@ -930,9 +930,10 @@ macro_rules! __interfaces {
 /// A grouped IE can have several types, one for each kind of parent:
 /// `=> Session<'a>, SessionInUpdate<'a>`.
 ///
-/// If you write the [`Tree`](crate::tree::Tree) of a type by hand, it cannot be a
-/// list or an object with the member `octets`: these are several IEs, and an IE kept
-/// as octets.
+/// A manual `tree::Tree` implementation cannot return a list or an object
+/// with the member `octets`. A list represents several IEs. The `octets`
+/// member holds the raw bytes of one IE.
+///
 ///
 /// `protocol` and `tree` are the same as in [`table!`](crate::table).
 ///

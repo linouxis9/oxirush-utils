@@ -45,8 +45,8 @@ pub struct IeTypeInfo<P: Protocol> {
     pub fixed: Option<u16>,
     /// The clause or table that defines the IE.
     pub clause: &'static str,
-    /// Whether the value has a [secret field](crate::fields::Field::SECRET), such
-    /// as a [`SecretLv8`](crate::fields::SecretLv8), or an IE that has one.
+    /// Whether the value or a nested IE contains a field with `Field::SECRET`
+    /// set, such as `fields::SecretLv8`.
     pub secret: bool,
     /// The members that the tree of a value can have.
     ///

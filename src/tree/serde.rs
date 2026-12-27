@@ -17,7 +17,7 @@
 
 //! Implements serde's traits through the tree of a type.
 //!
-//! [`impl_serde!`](crate::impl_serde) does this for a type that implements
+//! Use `oxirush_utils::impl_serde!` for a type that implements
 //! [`Tree`]. Deserializing needs a self-describing format such as JSON or YAML.
 //!
 //! ```
@@ -65,7 +65,7 @@ use super::{Tree, from_value};
 use serde_core::de::Error as _;
 
 // Lets a crate use `impl_serde!` without its own dependency on serde.
-#[doc(hidden)]
+#[doc(hidden, no_inline)]
 pub use serde_core::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Serializes a value as its tree.

@@ -42,9 +42,9 @@
 //!
 //! | Module | Purpose | Feature |
 //! |--------|---------|---------|
-//! | [`identity`] | PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI | none |
-//! | [`tree`](mod@tree) | JSON trees of messages, with paths to select and edit values | `tree` |
-//! | [`fields`] | Bit fields, named values and other parts of an IE | `fields` |
+//! | [`identity`] | PLMN, IMSI, IMEI, IMEISV, GUTI and TAI | none |
+//! | `tree` | JSON trees of messages, with paths to select and edit values | `tree` |
+//! | [`fields`] | APN and DNN checks, bit fields and named values | `fields` |
 //! | [`tables`] | Messages and grouped IEs, written from their tables | `tables` |
 //!
 //! The [README](https://github.com/linouxis9/oxirush-utils#readme) has an
@@ -54,12 +54,10 @@
 //!
 //! No feature is enabled by default. Besides the modules above, there are:
 //!
-//! - `alloc`: [`Supi`](identity::Supi), [`Suci`](identity::Suci) and the other
-//!   identities that hold text, and the NAS octets of an IMSI, IMEI and
-//!   IMEISV.
-//! - `idna`: checks of internationalized realms and usernames. See
-//!   [`check_realm`](identity::nai::check_realm).
-
+//! - `alloc` adds `identity::Supi`, `identity::Suci` and the other identities
+//!   that hold text. It also adds the NAS octets of IMSI, IMEI and IMEISV.
+//! - `idna` checks internationalized realms and usernames.
+#![cfg_attr(feature = "alloc", doc = "  See [`identity::nai::check_realm`].")]
 #![no_std]
 // Links to a disabled module are plain text. docs.rs builds with every feature.
 #![cfg_attr(

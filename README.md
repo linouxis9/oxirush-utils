@@ -56,7 +56,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Installation
 
-Use Git for the unreleased 0.6 version. These features cover all the examples.
+The example above needs no features. The following dependency uses the public
+Git branch of the unreleased 0.6 series.
 
 ```toml
 [dependencies]
@@ -66,19 +67,21 @@ serde_json = "1"
 serde_norway = "0.9"
 ```
 
-If another OxiRush crate depends on this one, use the same Git revision in
-both manifests. Copy its `rev` field. Cargo treats different revisions as
-different crates, even when both say 0.6.0.
+Run `cargo test --all-features --doc` in the checkout containing this README
+to exercise its examples. Earlier Git revisions can lack the APN and TAC
+checks. For local documentation, run `cargo doc --all-features --open`.
 
-To read the documentation for this version, run
-`cargo doc -p oxirush-utils --all-features --open` in the crate checkout.
+If a protocol crate already re-exports `identity` or `tree`, use that module.
+For a direct dependency, copy the `git` and `rev` of its `oxirush-utils`
+dependency. Omitting `rev` can create a second copy with distinct Rust types
+even at the same commit. Check with `cargo tree -d`.
 
 | Feature | Adds | Needs |
 |---------|------|-------|
-| none | PLMN, IMSI, IMEI, GUTI, TAI | Nothing |
+| none | PLMN, IMSI, IMEI, IMEISV, GUTI, TAI | Nothing |
 | `alloc` | SUPI, SUCI, TBCD strings, and the NAS octets of an IMSI, IMEI and IMEISV | An allocator |
 | `tree` | JSON trees, paths, and serde support | `alloc` |
-| `fields` | Macros for bit fields and named values | `alloc` |
+| `fields` | APN and DNN checks, bit fields and named values | `alloc` |
 | `tables` | Macros for messages and grouped IEs | `fields` |
 | `idna` | Checks of internationalized realms and usernames | `alloc` |
 
@@ -86,7 +89,8 @@ No feature is enabled by default. The minimum supported Rust version is 1.88.
 
 ## Convert an identity
 
-Identity constructors check the format. The number of MNC digits matters.
+Enable `alloc` for the SUPI and SUCI in this example. Identity constructors
+check the format. The number of MNC digits matters.
 The networks `208-93` and `208-093` are different.
 
 A tracking area identity can contain a reserved tracking area code (TAC).
@@ -334,19 +338,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Check an APN or DNN
 
-Use `fields::check_apn` where a network identifier alone is valid. Use
-`check_full_apn` when the message requires an operator identifier too.
+Enable `fields`. Use `fields::check_apn` where a network identifier alone is
+valid. Use `check_full_apn` when the message requires an operator identifier too.
 Both functions take length-prefixed labels.
 
 ```rust
 use oxirush_utils::fields::{check_apn, check_full_apn, fqdn_of};
 
-let network = fqdn_of("internet").unwrap();
-assert!(check_apn(&network).is_ok());
-assert!(check_full_apn(&network).is_err());
+fn main() {
+    let network = fqdn_of("internet").unwrap();
+    assert!(check_apn(&network).is_ok());
+    assert!(check_full_apn(&network).is_err());
 
-let full = fqdn_of("internet.mnc093.mcc208.gprs").unwrap();
-assert!(check_full_apn(&full).is_ok());
+    let full = fqdn_of("internet.mnc093.mcc208.gprs").unwrap();
+    assert!(check_full_apn(&full).is_ok());
+}
 ```
 
 ## Describe bit fields
