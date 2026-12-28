@@ -18,13 +18,13 @@
 //! IEs whose headers have spare bits, which a receiver ignores.
 
 use core::fmt;
-use oxirush_utils::fields::{Borrowing, Copying, FieldError, Path};
+use oxirush_utils::fields::{Borrowing, Copying, FieldError, MakeOctets, Path};
 use oxirush_utils::tables::{
     self, AnyInterface, Checking, Deviation, IeFault, Protocol, Raw, RawIe, SpareMember, Table,
     TableFinding,
 };
-use oxirush_utils::tree::{Reading, Refused, Value};
-use oxirush_utils::{bits, ies, messages, table, tree};
+use oxirush_utils::tree::{Reading, Refused, Tree, Value};
+use oxirush_utils::{bits, ies, layout, messages, owned_as_itself, reads_itself, table, tree};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Failed(FieldError);
@@ -139,6 +139,52 @@ macro_rules! protocol {
                 protocol: Toy, tree: true;
                 1 "Level" fixed(1) "2.1" => Level;
                 2 "Group" grouped "Table 2" => Group<'a>;
+                3 "Pair" fixed(2) "2.3" => Pair;
+                4 "Digit" fixed(1) "2.4" => Digit;
+            }
+
+            layout! {
+                protocol: Toy, tree: true;
+                /// Two numbers.
+                pub struct Pair "2.3" { fields { first "First": u8, second "Second": u8 } }
+            }
+
+            /// A digit, whose tree has no member for it.
+            #[derive(Debug, Clone, PartialEq, Eq)]
+            pub struct Digit(pub char);
+            owned_as_itself!(Digit);
+            reads_itself!(Digit);
+
+            impl<'a> tables::Codec<'a> for Digit {
+                type P = Toy;
+
+                fn decode_with<'i, M: MakeOctets<'i, 'a>>(octets: &'i [u8]) -> Option<Self> {
+                    let [digit @ b'0'..=b'9'] = octets else {
+                        return None;
+                    };
+                    Some(Self(char::from(*digit)))
+                }
+                fn encode(&self, out: &mut Vec<u8>) -> Result<(), Failed> {
+                    out.push(self.0 as u8);
+                    Ok(())
+                }
+                fn encoded_len(&self) -> usize {
+                    1
+                }
+            }
+
+            impl Tree for Digit {
+                const NAME: &'static str = "Digit";
+
+                fn to_tree(&self) -> Value {
+                    self.0.to_string().into()
+                }
+                fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused> {
+                    match reading.text(value)?.chars().next() {
+                        Some(digit) => Ok(Self(digit)),
+                        None => Err(reading.mismatch("a digit", value)),
+                    }
+                }
             }
 
             bits! {
@@ -163,6 +209,8 @@ macro_rules! protocol {
                     second: "Second Level" O Level 1,
                     levels: "Levels" O* Level 2,
                     groups: "Groups" O* Group<'a> 0,
+                    pair: "Pair" O Pair 0,
+                    digit: "Digit" O Digit 0,
                 }
             }
 
@@ -251,11 +299,11 @@ macro_rules! protocol {
     };
 }
 
-/// Spare bits beside the IEs of a grouped IE.
+/// Spare bits beside the IEs or the fields of an IE.
 macro_rules! beside {
     () => {
         Some(SpareMember {
-            name: "Spare",
+            name: "Header Spare",
             max: 15,
             bits: |(_, octet)| (octet >> 4).into(),
             with: |(ie_type, octet), bits| (ie_type, octet | (bits as u8) << 4),
@@ -278,7 +326,7 @@ fn check_one(octets: &[u8]) {
 /// Every message of up to 3 IEs, each with and without spare bits.
 #[test]
 fn spare_bits_change_no_value() {
-    let ies: [&[u8]; 15] = [
+    let ies: [&[u8]; 17] = [
         // A Level of each instance, also of one that the table does not have
         &[1, 0x00, 1, 7],
         &[1, 0x10, 1, 8],
@@ -300,6 +348,9 @@ fn spare_bits_change_no_value() {
         // An unknown type
         &[9, 0x00, 1, 0],
         &[9, 0x10, 1, 0],
+        // A value with two fields, and one without a member
+        &[3, 0x10, 2, 1, 2],
+        &[4, 0x10, 1, b'7'],
     ];
     for first in ies {
         check_one(first);
@@ -312,7 +363,7 @@ fn spare_bits_change_no_value() {
     }
 }
 
-/// The tree shows the octets of an IE with spare bits, and the values around it as they are.
+/// Without a member for the bits, the tree shows the octets of such an IE, and the values around it as they are.
 #[test]
 fn a_tree_shows_the_spare_bits() {
     use in_wire_order::*;
@@ -323,12 +374,59 @@ fn a_tree_shows_the_spare_bits() {
     let expected =
         r#"{"Level":{"octets":"08","octet":16},"Levels":[1,{"octets":"02","octet":50}]}"#;
     assert_eq!(Body::from(request.clone()).ies_tree().to_string(), expected);
-    let spare = tables::with_spare(&request);
-    let spare = spare
-        .iter()
-        .map(|value| (value.row.name, value.header_key, value.position));
-    let spare: Vec<_> = spare.collect();
-    assert_eq!(spare, [("Level", (1, 0x10), 0), ("Levels", (1, 0x32), 1)]);
+}
+
+/// The spare bits of a header are beside the value, and a path goes into it.
+#[test]
+fn a_value_has_the_spare_bits_of_its_header_beside_it() {
+    use beside_in_wire_order::*;
+    let octets = [1, 0x10, 1, 8, 1, 0x02, 1, 1, 1, 0x32, 1, 2];
+    let pair = [3, 0x20, 2, 5, 6, 4, 0x30, 1, b'7'];
+    let octets = [&octets[..], &pair].concat();
+    let ies = Body::from(request(&octets)).ies_tree();
+    let expected = tree!({
+        "Level": {"Value": 8, "Header Spare": 1},
+        "Levels": [1, {"Value": 2, "Header Spare": 3}],
+        "Pair": {"First": 5, "Second": 6, "Header Spare": 2},
+        "Digit": {"value": "7", "Header Spare": 3},
+    });
+    assert_eq!(ies, expected);
+    assert_eq!(encoded(&read(&ies)), octets);
+
+    // The path of a value is the same with the bits and without them
+    let plain =
+        tree!({"Level": 8, "Levels": [1, 2], "Pair": {"First": 5, "Second": 6}, "Digit": "7"});
+    for ies in [ies, plain] {
+        let mut message = tree!({"message": "Request", "header": {}, "ies": ies});
+        for (path, value) in [
+            ("/toy/Level/Value", tree!(8)),
+            ("/toy/Levels/1/Value", tree!(2)),
+            ("/toy/Pair/Second", tree!(6)),
+            ("/toy/Digit/value", tree!("7")),
+        ] {
+            assert_eq!(
+                tables::select::<Toy>(&message, path).unwrap(),
+                [&value],
+                "{path}"
+            );
+        }
+        assert!(tables::select::<Toy>(&message, "/toy/Digit/Header Spare").is_ok());
+        assert!(tables::select::<Toy>(&message, "/toy/Digit/Spare").is_err());
+        assert!(tables::select::<Toy>(&message, "/toy/Level/values").is_err());
+
+        // An edit keeps the value, and the bits that it does not name
+        for (name, bits) in [("Level", 4), ("Levels/1", 0), ("Pair", 5), ("Digit", 6)] {
+            let path = format!("/toy/{name}/Header Spare");
+            tables::set::<Toy>(&mut message, &path, bits).unwrap();
+        }
+        tables::set::<Toy>(&mut message, "/toy/Pair/First", 9).unwrap();
+        let first = [1, 0x40, 1, 8, 1, 0x02, 1, 1, 1, 0x02, 1, 2];
+        let pair = [3, 0x50, 2, 9, 6, 4, 0x60, 1, b'7'];
+        assert_eq!(
+            encoded(&read(&message["ies"])),
+            [&first[..], &pair].concat()
+        );
+    }
 }
 
 /// A grouped IE can have the spare bits of its header beside its IEs. Then a path goes into it.
@@ -342,7 +440,8 @@ fn a_grouped_ie_has_its_spare_bits_beside_its_ies() {
 
     use beside_in_wire_order::*;
     let ies = Body::from(request(&octets)).ies_tree();
-    let expected = r#"{"Groups":[{"Level":5,"Spare":2},{"Level":{"octets":"06","octet":64}}]}"#;
+    let expected =
+        r#"{"Groups":[{"Level":5,"Header Spare":2},{"Level":{"Value":6,"Header Spare":4}}]}"#;
     assert_eq!(ies.to_string(), expected);
     assert_eq!(encoded(&read(&ies)), octets);
 
@@ -352,14 +451,14 @@ fn a_grouped_ie_has_its_spare_bits_beside_its_ies() {
         found.iter().map(|value| value.to_string()).collect()
     };
     assert_eq!(select(&message, "/toy/Groups/0/Level"), ["5"]);
-    assert_eq!(select(&message, "/toy/Groups/*/Spare"), ["2"]);
-    tables::set::<Toy>(&mut message, "/toy/Groups/1/Spare", 15).unwrap();
-    tables::set::<Toy>(&mut message, "/toy/Groups/0/spare", 0).unwrap();
+    assert_eq!(select(&message, "/toy/Groups/*/Header Spare"), ["2"]);
+    tables::set::<Toy>(&mut message, "/toy/Groups/1/Header Spare", 15).unwrap();
+    tables::set::<Toy>(&mut message, "/toy/Groups/0/header spare", 0).unwrap();
     let changed = [2, 0x00, 4, 1, 0x00, 1, 5, 2, 0xf0, 4, 1, 0x40, 1, 6];
     assert_eq!(encoded(&read(&message["ies"])), changed);
 
     // `null` is no member
-    let no_bits = tree!({"Groups": [{"Level": 5, "Spare": null}]});
+    let no_bits = tree!({"Groups": [{"Level": 5, "Header Spare": null}]});
     assert_eq!(encoded(&read(&no_bits)), [2, 0x00, 4, 1, 0x00, 1, 5]);
 
     // More than 4 bits, the bits of no IE, and an IE of another row
@@ -369,10 +468,13 @@ fn a_grouped_ie_has_its_spare_bits_beside_its_ies() {
         });
         body.unwrap_err().to_string()
     };
-    let error = refused(&tree!({"Groups": [{"Level": 5, "Spare": 16}]}));
-    assert!(error.ends_with("found 16 at /Groups/0/Spare"), "{error}");
-    let error = refused(&tree!({"Level": 5, "Spare": 1}));
-    assert!(error.contains("unknown IE \"Spare\""), "{error}");
+    let error = refused(&tree!({"Groups": [{"Level": 5, "Header Spare": 16}]}));
+    assert!(
+        error.ends_with("found 16 at /Groups/0/Header Spare"),
+        "{error}"
+    );
+    let error = refused(&tree!({"Level": 5, "Header Spare": 1}));
+    assert!(error.contains("unknown IE \"Header Spare\""), "{error}");
     let error = refused(&tree!({"Second Level": {"octets": "", "octet": 2}}));
     let expected = "expected the key (1, 1) of Second Level, found (1, 2)";
     assert!(error.contains(expected), "{error}");

@@ -1690,25 +1690,33 @@ pub fn has_null<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>) -> bool {
 
 /// An entry of a row in the tree of a scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Entry {
-    /// A value, with its index in the field.
-    Value(usize),
+pub enum Entry<K> {
+    /// A value.
+    Value {
+        /// The index of the value in its field.
+        nth: usize,
+        /// The key of its row, with the spare bits of the received header if it has some.
+        /// See [`Protocol::row_key`].
+        header_key: K,
+    },
     /// An IE kept as octets, with its index in the raw IEs.
     Kept(usize),
 }
 
 /// Calls `each` for every entry of a row, in the order of the tree.
-pub fn each_entry<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>, mut each: impl FnMut(Entry)) {
+pub fn each_entry<'a, S: Scope<'a>>(
+    scope: &S,
+    key: KeyOf<'a, S>,
+    mut each: impl FnMut(Entry<KeyOf<'a, S>>),
+) {
     let (raws, count) = (scope.raw(), scope.count(key));
-    // Fast path: no IE is kept as octets.
-    if raws.is_empty() {
-        return (0..count).for_each(|nth| each(Entry::Value(nth)));
-    }
+    let value = |nth, header_key| Entry::Value { nth, header_key };
     let (mut values, mut kept) = (0, 0);
+    // The usual scope has no order.
     for placed in scope.order() {
         match *placed {
             Placed::Field(of) if <S::P as Protocol>::row_key(of) == key && values < count => {
-                each(Entry::Value(values));
+                each(value(values, of));
                 values += 1;
             }
             Placed::Raw => {
@@ -1720,7 +1728,7 @@ pub fn each_entry<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>, mut each: impl
             Placed::Field(_) => {}
         }
     }
-    (values..count).for_each(|nth| each(Entry::Value(nth)));
+    (values..count).for_each(|nth| each(value(nth, key)));
     for (at, ie) in raws.iter().enumerate().skip(kept) {
         if ie.key() == key {
             each(Entry::Kept(at));
@@ -1743,63 +1751,11 @@ pub fn place<'a, S: Scope<'a>>(scope: &S, key: KeyOf<'a, S>, nth: usize) -> usiz
 pub fn value_positions<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>) -> Vec<usize> {
     let mut positions = Vec::new();
     positions_of(scope, row, |entry, position| {
-        if let Entry::Value(_) = entry {
+        if let Entry::Value { .. } = entry {
             positions.push(position);
         }
     });
     positions
-}
-
-/// A value of a scope whose IE has spare bits in its header.
-#[derive(Debug)]
-pub struct WithSpare<P: Protocol + 'static> {
-    /// The row of the value.
-    pub row: &'static Row<P>,
-    /// The key with the spare bits.
-    pub header_key: P::Key,
-    /// The index of the value in its field.
-    pub nth: usize,
-    /// The index of the value in the tree.
-    pub position: usize,
-}
-
-/// Returns the values whose IEs have spare bits in their headers, see
-/// [`Protocol::row_key`].
-pub fn with_spare<'a, S: Scope<'a>>(scope: &S) -> Vec<WithSpare<S::P>> {
-    let mut found = Vec::new();
-    let has_spare = |placed: &Placed<_>| match *placed {
-        Placed::Field(key) => <S::P as Protocol>::row_key(key) != key,
-        Placed::Raw => false,
-    };
-    if !scope.order().iter().any(has_spare) {
-        return found;
-    }
-    // For each row with values: how many were seen, and their positions.
-    let mut rows: alloc::collections::BTreeMap<usize, (usize, Vec<usize>)> = Default::default();
-    for placed in scope.order() {
-        let Placed::Field(header_key) = *placed else {
-            continue;
-        };
-        let key = <S::P as Protocol>::row_key(header_key);
-        let Some(at) = S::position(key) else {
-            continue;
-        };
-        let row = &S::TABLE.rows[at];
-        let seen = rows.entry(at);
-        let (nth, positions) = seen.or_insert_with(|| (0, value_positions(scope, row)));
-        if header_key != key
-            && let Some(&position) = positions.get(*nth)
-        {
-            found.push(WithSpare {
-                row,
-                header_key,
-                nth: *nth,
-                position,
-            });
-        }
-        *nth += 1;
-    }
-    found
 }
 
 /// Returns the index in the tree of each IE kept as octets.
@@ -1840,7 +1796,11 @@ pub fn kept_positions<'a, S: Scope<'a>>(scope: &S) -> Vec<Option<usize>> {
     positions
 }
 
-fn positions_of<'a, S: Scope<'a>>(scope: &S, row: &Row<S::P>, mut each: impl FnMut(Entry, usize)) {
+fn positions_of<'a, S: Scope<'a>>(
+    scope: &S,
+    row: &Row<S::P>,
+    mut each: impl FnMut(Entry<KeyOf<'a, S>>, usize),
+) {
     let mut position = 0;
     each_entry(scope, row.key, |entry| {
         each(entry, position);
