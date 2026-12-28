@@ -620,7 +620,7 @@ macro_rules! __table {
             }
 
             fn decode_push<'i, __M: $crate::fields::MakeOctets<'i, 'a>>(list: &mut impl $crate::tables::Entries<Self>, octets: &'i [u8]) -> bool {
-                list.push(Self::default());
+                $crate::tables::FieldValues::add(list, Self::default());
                 let last = list.len() - 1;
                 if $crate::tables::decode_scope_sized::<__M, Self>(&mut list[last], octets, false).is_err() {
                     list.pop();

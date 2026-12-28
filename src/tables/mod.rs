@@ -764,7 +764,7 @@ pub trait Codec<'a>: Sized {
     ) -> bool {
         match Self::decode_with::<M>(octets) {
             Some(value) => {
-                list.push(value);
+                list.add(value);
                 true
             }
             None => false,
@@ -1173,54 +1173,22 @@ impl<T> FieldValues<T> for crate::fields::List<T> {
 }
 
 /// A list of IEs: a [`List`](crate::fields::List) or a `Vec`.
-pub trait Entries<T>:
-    Default + core::ops::Deref<Target = [T]> + core::ops::DerefMut + FieldValues<T>
-{
-    /// Appends a value.
-    fn push(&mut self, value: T);
+pub trait Entries<T>: core::ops::DerefMut<Target = [T]> + FieldValues<T> {
     /// Removes the last value and returns it.
     fn pop(&mut self) -> Option<T>;
-    /// Returns the number of values that fit in the heap allocation.
-    fn capacity(&self) -> usize;
-    /// Reserves capacity for `additional` more values.
-    fn reserve_exact(&mut self, additional: usize);
 }
 
 impl<T> Entries<T> for Vec<T> {
     #[inline]
-    fn push(&mut self, value: T) {
-        Vec::push(self, value);
-    }
-    #[inline]
     fn pop(&mut self) -> Option<T> {
         Vec::pop(self)
-    }
-    #[inline]
-    fn capacity(&self) -> usize {
-        Vec::capacity(self)
-    }
-    #[inline]
-    fn reserve_exact(&mut self, additional: usize) {
-        Vec::reserve_exact(self, additional);
     }
 }
 
 impl<T> Entries<T> for crate::fields::List<T> {
     #[inline]
-    fn push(&mut self, value: T) {
-        crate::fields::List::push(self, value);
-    }
-    #[inline]
     fn pop(&mut self) -> Option<T> {
         crate::fields::List::pop(self)
-    }
-    #[inline]
-    fn capacity(&self) -> usize {
-        crate::fields::List::capacity(self)
-    }
-    #[inline]
-    fn reserve_exact(&mut self, additional: usize) {
-        crate::fields::List::reserve_exact(self, additional);
     }
 }
 
