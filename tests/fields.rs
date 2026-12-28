@@ -447,6 +447,38 @@ fn a_full_apn_has_two_valid_identifiers() {
     }
 }
 
+/// A two-digit MNC needs its leading zero in the default Operator
+/// Identifier (TS 23.003 clause 9.1.2).
+#[test]
+fn the_numeric_operator_codes_have_three_digits_each() {
+    use oxirush_utils::fields::{apn_network, check_apn, check_full_apn, fqdn_of, is_full_apn};
+    let service = fqdn_of("ims").unwrap();
+    for name in [
+        "ims.mnc093.mcc208.gprs",
+        "ims.operator.example.gprs",
+        "ims.mnc-lab.mcc-office.gprs",
+        "ims.nid000007ed9d5.MNC093.mcc208.GPRS",
+    ] {
+        let wire = fqdn_of(name).unwrap();
+        assert!(is_full_apn(&wire), "{name}");
+        assert_eq!(apn_network(&wire).unwrap(), service);
+    }
+    for name in [
+        "ims.mnc93.mcc208.gprs",
+        "ims.mnc093.mcc20.gprs",
+        "ims.mnc0093.mcc208.gprs",
+        "ims.MNC093.MCC0208.GPRS",
+        "ims.nid000007ed9d5.mnc93.mcc208.gprs",
+    ] {
+        let wire = fqdn_of(name).unwrap();
+        assert!(!is_full_apn(&wire), "{name}");
+        let reason = check_apn(&wire).unwrap_err();
+        assert_eq!(reason, check_full_apn(&wire).unwrap_err());
+        assert_eq!(reason, apn_network(&wire).unwrap_err());
+        assert!(reason.contains("three digits"), "{reason}");
+    }
+}
+
 #[test]
 fn the_apn_network_borrows_the_service_labels_only() {
     use oxirush_utils::fields::{apn_network, check_apn, fqdn_of};

@@ -1511,7 +1511,8 @@ pub fn check_apn(octets: &[u8]) -> Result<(), &'static str> {
 /// Checks a length-prefixed APN or DNN that requires an operator identifier.
 ///
 /// The operator identifier may be a PLMN, a human-readable name or an SNPN
-/// identifier. This checks syntax only.
+/// identifier. In the numeric form, `mnc093.mcc208.gprs`, the MNC and
+/// MCC have three digits each (TS 23.003 clause 9.1.2). This checks syntax only.
 ///
 /// # Errors
 ///
@@ -1580,13 +1581,18 @@ pub fn apn_network(octets: &[u8]) -> Result<&[u8], &'static str> {
         if network.is_empty() {
             return Err(MISSING_OPERATOR);
         }
+        // Human-readable operator names may also start with these
+        // letters. Only a pair of decimal codes has the fixed widths.
+        let numeric = decimal_label(first, b"mnc") && decimal_label(second, b"mcc");
+        if numeric && (first.len() != 6 || second.len() != 6) {
+            return Err("expected three digits each for the MNC and MCC in the APN/DNN");
+        }
         network_len -= first.len() + second.len() + suffix.len() + 3;
         // An SNPN has one extra label before the default operator identifier.
         if !before.is_empty()
             && starts_with(network, b"nid")
             && crate::identity::valid_nid(&network[3..])
-            && plmn_label(first, b"mnc")
-            && plmn_label(second, b"mcc")
+            && numeric
         {
             network_len -= network.len() + 1;
             network = before;
@@ -1607,8 +1613,10 @@ fn starts_with(label: &[u8], prefix: &[u8]) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
 }
 
-fn plmn_label(label: &[u8], prefix: &[u8]) -> bool {
-    label.len() == 6 && starts_with(label, prefix) && label[3..].iter().all(u8::is_ascii_digit)
+fn decimal_label(label: &[u8], prefix: &[u8]) -> bool {
+    label.len() > prefix.len()
+        && starts_with(label, prefix)
+        && label[prefix.len()..].iter().all(u8::is_ascii_digit)
 }
 
 /// Encodes a name such as `smf.example` as labels.

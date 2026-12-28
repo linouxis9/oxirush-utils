@@ -183,7 +183,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `Fault::SupiTypeMismatch` reports a mismatch between the SUPI type in the NAI
   and the format in the NAS header. Encoding an IMSI NAI still returns `Fault::Value`.
 - `is_full_apn` now checks the label characters, reserved network names and
-  encoded lengths of APNs and DNNs.
+  encoded lengths of APNs and DNNs. The numeric operator identifier requires
+  three digits for each of the MNC and MCC, including the leading zero of
+  a two-digit MNC.
 - Appending a repeated IE preserves the order of earlier occurrences, including
   empty and malformed IEs. A new value could precede the first one on the wire.
 - The size of a scope (`encoded_len`) counted 4 octets for each IE header. It now
