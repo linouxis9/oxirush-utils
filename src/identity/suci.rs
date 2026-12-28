@@ -22,8 +22,6 @@ use super::nai_suci::{
     MAC_TAG, NaiSuci, PROFILE_A_KEY, PROFILE_B_KEY, home_network_domain, number, octets,
 };
 use super::numbers::decimal;
-#[cfg(feature = "alloc")]
-use super::numbers::decimal_count;
 use super::plmn::FILLER;
 #[cfg(feature = "alloc")]
 use super::text::{Text, is_plain, pad, write_hex};
@@ -364,7 +362,19 @@ impl ImsiSuci {
     // The input of a scheme is the MSIN, two digits an octet (TS 33.501 annex
     // C.3.1).
     fn output_length(&self) -> Option<Error> {
-        output_length(self.plmn, self.scheme, self.output.len())
+        let input = self.plmn.msin_length().div_ceil(2);
+        let (shortest, longest) = match self.scheme {
+            ProtectionScheme::PROFILE_A => {
+                (PROFILE_A_KEY + 1 + MAC_TAG, PROFILE_A_KEY + input + MAC_TAG)
+            }
+            ProtectionScheme::PROFILE_B => {
+                (PROFILE_B_KEY + 1 + MAC_TAG, PROFILE_B_KEY + input + MAC_TAG)
+            }
+            _ => (1, 3000 + input),
+        };
+        let length = self.output.len();
+        (!(shortest..=longest).contains(&length))
+            .then(|| Error::length("scheme-output", "octets", length, shortest, longest))
     }
 
     /// Returns the PLMN of the home network.
@@ -459,14 +469,38 @@ impl ImsiSuci {
     ///
     /// `octets` is not the SUCI of an IMSI, or one of its parts is invalid.
     pub fn from_nas_octets_tolerant(octets: &[u8]) -> Result<Tolerated<Self>, Error> {
+        let member = "suci";
+        let short = Error::length(member, "octets", octets.len(), 9, usize::MAX);
+        let [first, p1, p2, p3, r1, r2, scheme, key_id, output @ ..] = octets else {
+            return Err(short);
+        };
+        if output.is_empty() {
+            return Err(short);
+        }
         let mut faults = Faults::new();
-        let Read {
-            plmn,
-            routing_indicator,
-            scheme,
-            key_id,
-            output,
-        } = Read::of(octets, &mut faults)?;
+        let (format, kind) = ((first >> 4) & 0x07, first & 0x07);
+        if kind != 1 || matches!(format, 1..=3) {
+            let fault = Fault::Octet {
+                given: *first,
+                expected: 0x01,
+            };
+            return Err(Error::new(member, fault));
+        }
+        if format != 0 {
+            let expected = "0 for an IMSI";
+            let given = format.into();
+            faults.push(Error::new("supi-format", Fault::Value { given, expected }));
+        }
+        if first & 0x88 != 0 {
+            faults.push(Error::new(member, Fault::Spare { given: *first }));
+        }
+        if scheme & 0xf0 != 0 {
+            let fault = Fault::Spare { given: *scheme };
+            faults.push(Error::new("protection-scheme", fault));
+        }
+        let plmn = Plmn::from_nas_octets([*p1, *p2, *p3])?;
+        let routing_indicator = RoutingIndicator::from_nas_octets([*r1, *r2])?;
+        let (scheme, key_id) = (ProtectionScheme::new(scheme & 0x0f)?, *key_id);
         let suci = match scheme.is_null() {
             true => {
                 null_key(key_id)?;
@@ -485,93 +519,6 @@ impl ImsiSuci {
             }
         };
         Ok((suci, faults))
-    }
-
-    /// Checks octets like
-    /// [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant), without
-    /// creating the SUCI.
-    ///
-    /// This does not allocate.
-    ///
-    /// # Errors
-    ///
-    /// Same as [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
-    pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
-        let mut faults = Faults::new();
-        let read = Read::of(octets, &mut faults)?;
-        match read.scheme.is_null() {
-            true => {
-                null_key(read.key_id)?;
-                let (mut length, mut other) = (0, None);
-                tbcd::each(read.output, |character| {
-                    length += 1;
-                    if !character.is_ascii_digit() && other.is_none() {
-                        other = Some(char::from(character));
-                    }
-                })
-                .map_err(|error| error.of("msin"))?;
-                decimal_count("msin", other, length, 1, read.plmn.msin_length())?;
-            }
-            false => {
-                concealing_key(read.key_id)?;
-                let length = read.output.len();
-                if let Some(fault) = output_length(read.plmn, read.scheme, length) {
-                    faults.push(fault);
-                }
-            }
-        }
-        Ok(faults)
-    }
-}
-
-#[cfg(feature = "alloc")]
-struct Read<'a> {
-    plmn: Plmn,
-    routing_indicator: RoutingIndicator,
-    scheme: ProtectionScheme,
-    key_id: u8,
-    output: &'a [u8],
-}
-
-#[cfg(feature = "alloc")]
-impl<'a> Read<'a> {
-    fn of(octets: &'a [u8], faults: &mut Faults) -> Result<Self, Error> {
-        let member = "suci";
-        let [first, p1, p2, p3, r1, r2, scheme, key_id, output @ ..] = octets else {
-            return Err(Error::length(member, "octets", octets.len(), 9, usize::MAX));
-        };
-        if output.is_empty() {
-            return Err(Error::length(member, "octets", octets.len(), 9, usize::MAX));
-        }
-        let (format, kind) = ((first >> 4) & 0x07, first & 0x07);
-        if kind != 1 || matches!(format, 1..=3) {
-            let fault = Fault::Octet {
-                given: *first,
-                expected: 0x01,
-            };
-            return Err(Error::new(member, fault));
-        }
-        if format != 0 {
-            let expected = "0 for an IMSI";
-            let given = format.into();
-            faults.push(Error::new("supi-format", Fault::Value { given, expected }));
-        }
-        if first & 0x88 != 0 {
-            faults.push(Error::new(member, Fault::Spare { given: *first }));
-        }
-        if scheme & 0xf0 != 0 {
-            faults.push(Error::new(
-                "protection-scheme",
-                Fault::Spare { given: *scheme },
-            ));
-        }
-        Ok(Self {
-            plmn: Plmn::from_nas_octets([*p1, *p2, *p3])?,
-            routing_indicator: RoutingIndicator::from_nas_octets([*r1, *r2])?,
-            scheme: ProtectionScheme::new(scheme & 0x0f)?,
-            key_id: *key_id,
-            output,
-        })
     }
 }
 
@@ -596,23 +543,6 @@ pub(super) fn concealing_key(key_id: u8) -> Result<(), Error> {
         return Err(Error::new("home-network-public-key-identifier", fault));
     }
     Ok(())
-}
-
-#[cfg(feature = "alloc")]
-fn output_length(plmn: Plmn, scheme: ProtectionScheme, length: usize) -> Option<Error> {
-    let input = plmn.msin_length().div_ceil(2);
-    let (shortest, longest) = match scheme {
-        ProtectionScheme::PROFILE_A => {
-            (PROFILE_A_KEY + 1 + MAC_TAG, PROFILE_A_KEY + input + MAC_TAG)
-        }
-        ProtectionScheme::PROFILE_B => {
-            (PROFILE_B_KEY + 1 + MAC_TAG, PROFILE_B_KEY + input + MAC_TAG)
-        }
-        _ => (1, 3000 + input),
-    };
-    let unit = "octets";
-    (!(shortest..=longest).contains(&length))
-        .then(|| Error::length("scheme-output", unit, length, shortest, longest))
 }
 
 #[cfg(feature = "alloc")]
@@ -809,31 +739,6 @@ impl Suci {
                 let (suci, faults) = ImsiSuci::from_nas_octets_tolerant(octets)?;
                 Ok((Self::Imsi(suci), faults))
             }
-        }
-    }
-
-    /// Checks octets like
-    /// [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant), without
-    /// returning the SUCI.
-    ///
-    /// This does not allocate for the SUCI of an IMSI.
-    ///
-    /// ```
-    /// use oxirush_utils::identity::Suci;
-    ///
-    /// // PLMN 208-93 and MSIN 0000000001, with the null scheme
-    /// let octets = [0x01, 0x02, 0xf8, 0x39, 0xf0, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10];
-    /// assert!(Suci::check_nas_octets_tolerant(&octets)?.is_empty());
-    /// # Ok::<(), oxirush_utils::identity::Error>(())
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// Same as [`from_nas_octets_tolerant`](Self::from_nas_octets_tolerant).
-    pub fn check_nas_octets_tolerant(octets: &[u8]) -> Result<Faults, Error> {
-        match octets.first().map(|first| (first >> 4) & 0x07) {
-            Some(1..=3) => NaiSuci::from_nas_octets_tolerant(octets).map(|(_, faults)| faults),
-            _ => ImsiSuci::check_nas_octets_tolerant(octets),
         }
     }
 

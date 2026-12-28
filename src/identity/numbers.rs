@@ -91,23 +91,18 @@ pub mod tbcd {
 
     pub(crate) fn characters(octets: &[u8]) -> Result<String, Error> {
         let mut text = Vec::with_capacity(2 * octets.len());
-        each(octets, |character| text.push(character))?;
-        Ok(ascii(text))
-    }
-
-    pub(crate) fn each(octets: &[u8], mut take: impl FnMut(u8)) -> Result<(), Error> {
         for (index, octet) in octets.iter().enumerate() {
             let (low, high) = (octet & 0x0f, octet >> 4);
             let last = index + 1 == octets.len();
             if low == FILLER || (high == FILLER && !last) {
                 return Err(Error::new("tbcd", Fault::Digit { given: FILLER }));
             }
-            take(CHARACTERS[usize::from(low)]);
+            text.push(CHARACTERS[usize::from(low)]);
             if high != FILLER {
-                take(CHARACTERS[usize::from(high)]);
+                text.push(CHARACTERS[usize::from(high)]);
             }
         }
-        Ok(())
+        Ok(ascii(text))
     }
 }
 
@@ -243,7 +238,7 @@ pub(crate) fn decimal(
     decimal_count(member, other, text.len(), min, max)
 }
 
-pub(crate) fn decimal_count(
+fn decimal_count(
     member: &'static str,
     other: Option<char>,
     length: usize,
