@@ -67,9 +67,7 @@ serde_json = "1"
 serde_norway = "0.9"
 ```
 
-Run `cargo test --all-features --doc` in the checkout containing this README
-to exercise its examples. Earlier Git revisions can lack the APN and TAC
-checks. For local documentation, run `cargo doc --all-features --open`.
+For local documentation, run `cargo doc --all-features --open` in a checkout.
 
 If a protocol crate already re-exports `identity` or `tree`, use that module.
 For a direct dependency, copy the `git` and `rev` of its `oxirush-utils`
@@ -196,7 +194,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Enable the `idna` feature to check internationalized realms and usernames.
 
-## Choose a NAS decoder
+## Which function to use
+
+A NAS identity has two decoders:
 
 | Function | Use it |
 |----------|--------|
@@ -466,13 +466,10 @@ the input buffer if you need to keep a borrowed value.
 and measure allocations for borrowed and owned values. The published figures
 describe an earlier revision.
 
-## Tests
+## License
 
-```sh
-cargo test --all-features
-```
-
-[CONTRIBUTING.md](CONTRIBUTING.md) explains the fuzz targets.
+Copyright 2025-2026 Valentin D'Emmanuele. Licensed under the Apache License,
+Version 2.0: see [LICENSE](LICENSE).
 
 ## Related crates
 
@@ -481,8 +478,3 @@ cargo test --all-features
 - [oxirush-gtpv2c](https://github.com/linouxis9/oxirush-gtpv2c) uses them for GTPv2-C.
 
 See [OxiRush](https://github.com/linouxis9/oxirush) for the full list.
-
-## License
-
-Copyright 2025-2026 Valentin D'Emmanuele. Licensed under the Apache License,
-Version 2.0: see [LICENSE](LICENSE).
