@@ -72,8 +72,8 @@ pub enum Value {
 /// The members of an object, in the order in which they were added.
 ///
 /// Members are found by a linear search, which is fast for the few members of a
-/// protocol value. An object that is parsed may have at most 65,536 members, one for
-/// each IE type of 16 bits.
+/// protocol value. An object that is parsed may have at most 16,384 members,
+/// as many as a message of 65,535 octets can have IEs with a header of 4 octets.
 #[derive(Clone, Default)]
 pub struct Map {
     members: Vec<(Cow<'static, str>, Value)>,
@@ -86,8 +86,8 @@ pub(crate) fn same(known: &str, name: &str) -> bool {
     known.len() == name.len() && known.as_bytes().last() == name.as_bytes().last() && known == name
 }
 
-// A message can have one member for each IE type of 16 bits.
-const MOST_MEMBERS: usize = 65_536;
+// The IEs with a header of 4 octets that fit in a message of 65,535 octets.
+const MOST_MEMBERS: usize = 16_384;
 
 impl Map {
     /// Creates an empty object.
@@ -121,6 +121,7 @@ impl Map {
         self.members.iter().position(|(known, _)| same(known, name))
     }
 
+    #[cfg(feature = "tables")]
     pub(crate) fn at_mut(&mut self, position: usize) -> &mut Value {
         &mut self.members[position].1
     }

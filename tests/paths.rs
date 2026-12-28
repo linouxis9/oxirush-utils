@@ -92,23 +92,13 @@ impl Family for Nas {
     ) -> Result<Step<InNas>, Error> {
         let of_an_ie = ["value", "octets"]
             .iter()
-            .find(|name| tree::same_name(name, segment));
-        let (InNas::Ie, Some(name), true) = (place.shape(), of_an_ie, next.is_last()) else {
-            return Ok(Step::Plain);
-        };
-        match next.edit() {
-            Some(Edit::Remove) => {
-                let reason = "an IE is removed, not its value or its octets";
-                Err(Error::new(ErrorKind::Refused, "", reason))
-            }
-            // An IE that the message does not have becomes one when its value or its
-            // octets are set.
-            Some(Edit::Set) if place.value().is_none_or(Value::is_null) => {
-                next.absent(name, InNas::Inside);
-                Ok(Step::Taken)
-            }
-            _ => Ok(Step::Plain),
+            .any(|name| tree::same_name(name, segment));
+        let removed = next.is_last() && next.edit() == Some(Edit::Remove);
+        if matches!(place.shape(), InNas::Ie) && of_an_ie && removed {
+            let reason = "an IE is removed, not its value or its octets";
+            return Err(Error::new(ErrorKind::Refused, "", reason));
         }
+        Ok(Step::Plain)
     }
 
     fn removal(&self, shape: &InNas) -> Removal {
@@ -268,16 +258,17 @@ fn a_view_is_edited_at_its_paths() {
         tree!([{"sst": 1}, {"sst": 2}, {"sst": 3, "sd": "0000ff"}])
     );
     assert_eq!(tree["ue-security-capability"]["octets"], tree!("f0f0"));
-    // An optional IE is added by its value or its octets, and one is taken out.
+    // An optional IE is added as a whole, and one is taken out.
     let mut tree = request.clone();
     tree::set_in(
         &Nas,
         &mut tree,
-        "/nas/mico-indication/value",
-        tree!({"raai": true}),
+        "/nas/mico-indication",
+        tree!({"value": {"raai": true}}),
     )
     .unwrap();
-    tree::set_in(&Nas, &mut tree, "/nas/5gmm-capability/octets", tree!("01")).unwrap();
+    let octets = tree!({"octets": "01"});
+    tree::set_in(&Nas, &mut tree, "/nas/5gmm-capability", octets).unwrap();
     tree::remove_in(&Nas, &mut tree, "/nas/requested-nssai").unwrap();
     tree::remove_in(&Nas, &mut tree, "/nas/ue-security-capability").unwrap();
     assert_eq!(tree["mico-indication"], tree!({"value": {"raai": true}}));
@@ -291,8 +282,8 @@ fn a_view_is_edited_at_its_paths() {
     tree::set_in(
         &Nas,
         &mut tree,
-        "/nas/requested-nssai/value",
-        tree!([{"sst": 5}]),
+        "/nas/requested-nssai",
+        tree!({"value": [{"sst": 5}]}),
     )
     .unwrap();
     assert_eq!(tree["requested-nssai"], tree!({"value": [{"sst": 5}]}));
@@ -1178,7 +1169,7 @@ fn an_edit_in_the_place_of_the_tree_is_put_back_whole() {
 }
 
 /// A family whose `each` selects a member that a list cannot have, then the member `a`,
-/// then the member `b` in a member that is absent. The last one is edited first.
+/// then the member `b`, which is absent. The last one is edited first.
 struct Three;
 
 impl Family for Three {
@@ -1197,7 +1188,7 @@ impl Family for Three {
             next.member("extra", inside.value().unwrap(), ());
         });
         next.member("a", &members["a"], ());
-        next.through(place, "new", (), |_, next| next.absent("b", ()));
+        next.absent("b", ());
         Ok(Step::Taken)
     }
 
@@ -1207,7 +1198,7 @@ impl Family for Three {
 }
 
 /// The edit of the first place fails after the others took it: a member that was
-/// replaced has its value again, and one that was added on the way is gone.
+/// replaced has its value again, and one that was added is gone.
 #[test]
 fn members_are_put_back_when_another_place_fails() {
     let before = tree!({"list": [], "a": {"x": 1}, "z": 2});
@@ -2752,18 +2743,4 @@ fn an_object_wildcard_preserves_skipped_members_and_calls_the_family_in_order() 
     assert_eq!(list, tree!([{"x": 5, "y": 5}, {"x": 5, "y": 5}]));
     tree::remove(&mut list, "/*/*").unwrap();
     assert_eq!(list, tree!([{}, {}]));
-}
-
-/// Every distinct IE type of a 16-bit protocol can have a member in one object.
-#[test]
-fn an_object_wildcard_edits_the_largest_supported_object() {
-    let names = (0..=u16::MAX).map(|id| format!(r#""{id}":0"#));
-    let json = format!("{{{}}}", names.collect::<Vec<_>>().join(","));
-    let mut object = json.parse::<Value>().unwrap();
-    tree::set(&mut object, "/*", 7).unwrap();
-    let members = object.as_object().unwrap();
-    assert_eq!(members.len(), 65_536);
-    assert!(members.values().all(|value| value.as_u64() == Some(7)));
-    tree::remove(&mut object, "/*").unwrap();
-    assert!(object.as_object().unwrap().is_empty());
 }

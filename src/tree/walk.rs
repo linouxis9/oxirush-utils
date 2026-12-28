@@ -168,15 +168,6 @@ impl Links {
         keys
     }
 
-    // The exact name of a member and the place of its object.
-    fn member(&self, at: Option<u32>) -> Option<(&str, Option<u32>)> {
-        let link = self.get(at)?;
-        let LinkKey::Name(start, end) = link.key else {
-            return None;
-        };
-        Some((&self.names[start..end], link.before))
-    }
-
     // The index of an entry, and the place of its list.
     fn entry(&self, at: Option<u32>) -> Option<(usize, Option<u32>)> {
         match self.get(at)? {
@@ -1198,8 +1189,6 @@ pub fn insert_in<F: Family, P: AsPath + ?Sized>(
 /// A misspelled last name adds a new member.
 /// [`from_value`](crate::tree::from_value) then reports it.
 ///
-/// A final `*` edits one object in time proportional to its number of members.
-///
 /// ```
 /// use oxirush_utils::tree;
 ///
@@ -1227,8 +1216,6 @@ pub fn set<P: AsPath + ?Sized>(
 }
 
 /// Removes the value at `path`.
-///
-/// A final `*` edits one object in time proportional to its number of members.
 ///
 /// ```
 /// use oxirush_utils::tree;
@@ -1339,12 +1326,6 @@ fn edit<F: Family>(
     };
     // Last place first, so that earlier indexes stay valid.
     let mut left = &places[..];
-    if left.len() > 1 && path.ends_with("/*") && matches!(operation, Edit::Set | Edit::Remove) {
-        write_keys(left[0].at, &mut keys);
-        if change.apply_to_members(tree, &keys, &links, left) {
-            left = &[];
-        }
-    }
     while let Some((place, before)) = left.split_last() {
         write_keys(place.at, &mut keys);
         let entries = entries_of_one_list(&links, left, operation);
@@ -1623,15 +1604,11 @@ struct Change<'p> {
 }
 
 impl Change<'_> {
-    fn did(&mut self, depth: usize, what: Done) {
-        let at = self.at;
-        self.undo.push(Undo { at, depth, what });
-    }
-
     // Nothing can fail after the last change, so it is not recorded.
     fn end(&mut self, depth: usize, what: Done) {
         if !self.last {
-            self.did(depth, what);
+            let at = self.at;
+            self.undo.push(Undo { at, depth, what });
         }
     }
 
@@ -1644,56 +1621,12 @@ impl Change<'_> {
         value.unwrap_or_default()
     }
 
-    // Turns `null` into an object or a list, as the key needs.
-    fn open(&mut self, holder: &mut Value, key: &Key, depth: usize) {
-        if !holder.is_null() {
-            return;
-        }
-        *holder = match key {
-            Key::Name(_) => Value::Object(Map::new()),
-            Key::Position(_) => Value::Array(Vec::new()),
-            Key::End => return,
-        };
-        self.did(depth, Done::Replaced(Value::Null));
-    }
-
-    // Finds the value that contains the last key, creating missing values on the
-    // way.
-    fn holder<'t>(&mut self, tree: &'t mut Value, keys: &[Key]) -> Result<&'t mut Value, Error> {
-        let mut holder = tree;
-        for (depth, key) in keys.iter().enumerate() {
-            self.open(holder, key, depth);
-            holder = match (key, holder) {
-                (Key::Name(name), Value::Object(members)) => {
-                    let position = members.position(name).unwrap_or_else(|| {
-                        self.did(depth, Done::Added);
-                        members.push(name.clone(), Value::Null);
-                        members.len() - 1
-                    });
-                    members.at_mut(position)
-                }
-                (Key::Position(position), Value::Array(entries)) => {
-                    if *position == entries.len() {
-                        self.did(depth, Done::Inserted(*position));
-                        entries.push(Value::Null);
-                    }
-                    entries.get_mut(*position).ok_or_else(|| gone(self.path))?
-                }
-                _ => return Err(gone(self.path)),
-            };
-        }
-        Ok(holder)
-    }
-
     fn apply(&mut self, tree: &mut Value, keys: &[Key], removal: Removal) -> Result<(), Error> {
         let Some((last, before)) = keys.split_last() else {
             return Err(gone(self.path));
         };
-        let holder = self.holder(tree, before)?;
+        let holder = at_mut(tree, before).ok_or_else(|| gone(self.path))?;
         let depth = before.len();
-        if self.operation == Edit::Set {
-            self.open(holder, last, depth);
-        }
         match (last, holder, self.operation) {
             (Key::Name(name), Value::Object(members), Edit::Set) => match members.get_mut(name) {
                 Some(value) => {
@@ -1753,52 +1686,6 @@ impl Change<'_> {
         Ok(())
     }
 
-    // If all selected names appear in order in one object, a single pass
-    // replaces repeated name searches. Check this before changing any value.
-    fn apply_to_members<S>(
-        &mut self,
-        tree: &mut Value,
-        keys: &[Key],
-        links: &Links,
-        places: &[Edited<S>],
-    ) -> bool {
-        let Some((_, parent)) = links.member(places[0].at) else {
-            return false;
-        };
-        let Some(Value::Object(members)) = at_mut(tree, &keys[..keys.len() - 1]) else {
-            return false;
-        };
-        {
-            let mut names = members.keys();
-            if !places.iter().all(|place| {
-                links
-                    .member(place.at)
-                    .is_some_and(|(name, of)| of == parent && names.any(|known| known == name))
-            }) {
-                return false;
-            }
-        }
-        let mut selected = places.iter().peekable();
-        members.retain(|name, value| {
-            let Some(place) =
-                selected.next_if(|place| links.member(place.at) == Some((name, parent)))
-            else {
-                return true;
-            };
-            if self.operation == Edit::Set {
-                self.last = selected.len() == 0;
-                *value = self.written();
-                return true;
-            }
-            if place.removal == Removal::Null {
-                *value = Value::Null;
-                return true;
-            }
-            false
-        });
-        true
-    }
-
     // Same result as editing each entry, from the last to the first. `keys` are
     // those of the last one, and `positions` is ascending.
     fn apply_to_entries(
@@ -1808,7 +1695,7 @@ impl Change<'_> {
         positions: Vec<usize>,
     ) -> Result<(), Error> {
         let depth = keys.len() - 1;
-        let Value::Array(entries) = self.holder(tree, &keys[..depth])? else {
+        let Some(Value::Array(entries)) = at_mut(tree, &keys[..depth]) else {
             return Err(gone(self.path));
         };
         // Fail before changing anything.
