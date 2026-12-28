@@ -695,15 +695,19 @@ pub struct Lv8<'a>(pub Octets<'a>);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lv16<'a>(pub Octets<'a>);
 
-// The tree is the octets in hexadecimal, or a name with `name(FIELDS, TAKES)`.
+// The codec of a type that has its octets after their length.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __length_value {
-    ($ty:ident $length:ty, $tree:ident $(($fields:expr, $takes:expr))?) => {
+macro_rules! __length_field {
+    ($ty:ident $length:ty, secret $secret:literal) => {
         impl<'a> $crate::fields::Field<'a> for $ty<'a> {
+            const SECRET: bool = $secret;
             #[inline]
-            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
-                let length = usize::from(<$length as $crate::fields::Field>::read_with::<M>(octets)?);
+            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(
+                octets: &mut &'i [u8],
+            ) -> Option<Self> {
+                let length =
+                    usize::from(<$length as $crate::fields::Field>::read_with::<M>(octets)?);
                 let (value, rest) = octets.split_at_checked(length)?;
                 *octets = rest;
                 Some(Self(M::octets(value)))
@@ -724,12 +728,30 @@ macro_rules! __length_value {
                 self.0.len() <= usize::from(<$length>::MAX)
             }
             #[inline]
-            fn check<D: $crate::fields::Deviate>(&self, path: &$crate::fields::Path<'_>, clause: &'static str, found: &mut $crate::__alloc::vec::Vec<D>) {
+            fn check<D: $crate::fields::Deviate>(
+                &self,
+                path: &$crate::fields::Path<'_>,
+                clause: &'static str,
+                found: &mut $crate::__alloc::vec::Vec<D>,
+            ) {
                 if !self.fits() {
-                    found.push(D::found(path, Some(clause), $crate::fields::Finding::Rule("too many octets for the length field")));
+                    found.push(D::found(
+                        path,
+                        Some(clause),
+                        $crate::fields::Finding::Rule("too many octets for the length field"),
+                    ));
                 }
             }
         }
+    };
+}
+
+// The codec, and a tree: the octets in hexadecimal, or a name with `name(FIELDS, TAKES)`.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __length_value {
+    ($ty:ident $length:ty, $tree:ident $(($fields:expr, $takes:expr))?) => {
+        $crate::__length_field!($ty $length, secret false);
 
         #[cfg(feature = "tree")]
         impl<'a> $crate::fields::FieldTree<'a> for $ty<'a> {
@@ -1524,11 +1546,6 @@ pub fn check_full_apn(octets: &[u8]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Returns `true` if [`check_full_apn`] accepts these labels.
-pub fn is_full_apn(octets: &[u8]) -> bool {
-    check_full_apn(octets).is_ok()
-}
-
 const MISSING_OPERATOR: &str = "no Operator Identifier in the APN/DNN, such as mnc001.mcc001.gprs";
 
 /// Checks an APN or DNN and borrows its Network Identifier (TS 23.003
@@ -1757,35 +1774,7 @@ impl fmt::Debug for SecretLv8<'_> {
     }
 }
 
-impl<'a> Field<'a> for SecretLv8<'a> {
-    const SECRET: bool = true;
-    #[inline]
-    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
-        Lv8::read_with::<M>(octets).map(|value| Self(value.0))
-    }
-    #[inline]
-    fn write(&self, out: &mut Vec<u8>) {
-        Lv8(Octets::borrowed(&self.0)).write(out);
-    }
-    #[inline]
-    fn size(&self) -> usize {
-        1 + self.0.len()
-    }
-    #[inline]
-    fn fits(&self) -> bool {
-        self.0.len() <= usize::from(u8::MAX)
-    }
-    #[inline]
-    fn check<D: Deviate>(&self, path: &Path<'_>, clause: &'static str, found: &mut Vec<D>) {
-        if !self.fits() {
-            found.push(D::found(
-                path,
-                Some(clause),
-                Finding::Rule("too many octets for the length field"),
-            ));
-        }
-    }
-}
+crate::__length_field!(SecretLv8 u8, secret true);
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretLv8<'a> {
@@ -1876,29 +1865,7 @@ impl fmt::Debug for SecretTextLv8<'_> {
     }
 }
 
-impl<'a> Field<'a> for SecretTextLv8<'a> {
-    const SECRET: bool = true;
-    #[inline]
-    fn read_with<'i, M: MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
-        Lv8::read_with::<M>(octets).map(|value| Self(value.0))
-    }
-    #[inline]
-    fn write(&self, out: &mut Vec<u8>) {
-        Lv8(Octets::borrowed(&self.0)).write(out);
-    }
-    #[inline]
-    fn size(&self) -> usize {
-        1 + self.0.len()
-    }
-    #[inline]
-    fn fits(&self) -> bool {
-        self.0.len() <= usize::from(u8::MAX)
-    }
-    #[inline]
-    fn check<D: Deviate>(&self, path: &Path<'_>, clause: &'static str, found: &mut Vec<D>) {
-        Lv8(Octets::borrowed(&self.0)).check(path, clause, found);
-    }
-}
+crate::__length_field!(SecretTextLv8 u8, secret true);
 
 #[cfg(feature = "tree")]
 impl<'a> FieldTree<'a> for SecretTextLv8<'a> {
@@ -2110,37 +2077,9 @@ impl<'a> TextLv8<'a> {
     }
 }
 
-macro_rules! identity_lv8 {
+macro_rules! text_or_octets {
     ($($ty:ident($length:ty) $as_text:ident $takes:ident $from_text:expr),*) => {$(
-        impl<'a> Field<'a> for $ty<'a> {
-            #[inline]
-            fn read_with<'i, M: $crate::fields::MakeOctets<'i, 'a>>(octets: &mut &'i [u8]) -> Option<Self> {
-                let length = usize::from(<$length as Field>::read_with::<M>(octets)?);
-                let (value, rest) = octets.split_at_checked(length)?;
-                *octets = rest;
-                Some(Self(M::octets(value)))
-            }
-            #[inline]
-            fn write(&self, out: &mut Vec<u8>) {
-                let length = <$length>::try_from(self.0.len()).unwrap_or(<$length>::MAX);
-                out.extend_from_slice(&length.to_be_bytes());
-                out.extend_from_slice(&self.0);
-            }
-            #[inline]
-            fn size(&self) -> usize {
-                core::mem::size_of::<$length>() + self.0.len()
-            }
-            #[inline]
-            fn fits(&self) -> bool {
-                self.0.len() <= usize::from(<$length>::MAX)
-            }
-            #[inline]
-            fn check<D: Deviate>(&self, path: &Path<'_>, clause: &'static str, found: &mut Vec<D>) {
-                if !self.fits() {
-                    found.push(D::found(path, Some(clause), Finding::Rule("too many octets for the length field")));
-                }
-            }
-        }
+        crate::__length_field!($ty $length, secret false);
 
         #[cfg(feature = "tree")]
         impl<'a> FieldTree<'a> for $ty<'a> {
@@ -2177,7 +2116,7 @@ macro_rules! identity_lv8 {
         }
     )*};
 }
-identity_lv8!(
+text_or_octets!(
     DigitsLv8(u8) digits Digits |text| crate::identity::tbcd::encode(text).ok(),
     TextLv8(u8) text_owned Text |text| Some(text.as_bytes().to_vec()),
     TextLv16(u16) text_owned Text |text| Some(text.as_bytes().to_vec())

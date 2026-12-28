@@ -405,11 +405,11 @@ fn values_are_created_from_octets_and_from_text() {
 /// TS 23.003 clauses 9 and 9A count the length octet of every label.
 #[test]
 fn a_full_apn_has_two_valid_identifiers() {
-    use oxirush_utils::fields::{fqdn_broken, fqdn_of, is_full_apn};
+    use oxirush_utils::fields::{check_full_apn, fqdn_broken, fqdn_of};
     let full = |name: &str| {
         let labels = fqdn_of(name).unwrap();
         assert_eq!(fqdn_broken(&labels), None);
-        is_full_apn(&labels)
+        check_full_apn(&labels).is_ok()
     };
     for name in [
         "internet.mnc093.mcc208.gprs",
@@ -451,7 +451,7 @@ fn a_full_apn_has_two_valid_identifiers() {
 /// Identifier (TS 23.003 clause 9.1.2).
 #[test]
 fn the_numeric_operator_codes_have_three_digits_each() {
-    use oxirush_utils::fields::{apn_network, check_apn, check_full_apn, fqdn_of, is_full_apn};
+    use oxirush_utils::fields::{apn_network, check_apn, check_full_apn, fqdn_of};
     let service = fqdn_of("ims").unwrap();
     for name in [
         "ims.mnc093.mcc208.gprs",
@@ -460,7 +460,7 @@ fn the_numeric_operator_codes_have_three_digits_each() {
         "ims.nid000007ed9d5.MNC093.mcc208.GPRS",
     ] {
         let wire = fqdn_of(name).unwrap();
-        assert!(is_full_apn(&wire), "{name}");
+        assert_eq!(check_full_apn(&wire), Ok(()), "{name}");
         assert_eq!(apn_network(&wire).unwrap(), service);
     }
     for name in [
@@ -471,7 +471,6 @@ fn the_numeric_operator_codes_have_three_digits_each() {
         "ims.nid000007ed9d5.mnc93.mcc208.gprs",
     ] {
         let wire = fqdn_of(name).unwrap();
-        assert!(!is_full_apn(&wire), "{name}");
         let reason = check_apn(&wire).unwrap_err();
         assert_eq!(reason, check_full_apn(&wire).unwrap_err());
         assert_eq!(reason, apn_network(&wire).unwrap_err());
