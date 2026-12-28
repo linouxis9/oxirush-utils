@@ -85,8 +85,9 @@
 //!
 //! An edit either succeeds completely or leaves the tree unchanged.
 //!
-//! A protocol can add rules of its own with [`Family`]. The functions whose
-//! names end in `_in` take a family.
+//! A protocol can change these rules with [`Family`]. For example, some of its
+//! lists may accept `-` for [`insert`] only: see the documentation of the
+//! protocol. The functions whose names end in `_in` take a family.
 //!
 //! # Order of members
 //!

@@ -61,14 +61,16 @@
 //! Encoding the result gives the same octets back. The one exception is a SUCI in
 //! NAI format, whose hexadecimal digits are written in lower case.
 //!
-//! `from_nas_octets_tolerant` also accepts some known errors of real equipment.
-//! It returns the value with a list of the errors found:
+//! `from_nas_octets_tolerant` also accepts what a receiver must accept, and some
+//! known errors of real equipment. It returns the value with a list of what a
+//! sender should have written otherwise:
 //!
-//! | Type | Also accepted |
-//! |------|---------------|
-//! | [`Imsi`], [`Imeisv`] | A wrong end mark after an even number of digits |
-//! | [`Guti5g`], [`STmsi5g`], [`NaiSuci`] | A spare bit set in the first octet |
-//! | [`ImsiSuci`] | A spare bit set, a reserved SUPI format (4 to 7), or a scheme output of an unexpected length |
+//! | Type | Also accepted | Clause |
+//! |------|---------------|--------|
+//! | [`Imsi`], [`Imeisv`] | A wrong end mark after an even number of digits | None: an error of equipment (TS 24.008 clause 10.5.1.4 requires `1111`) |
+//! | [`Guti5g`], [`STmsi5g`], [`NaiSuci`], [`ImsiSuci`] | A spare bit that is set | TS 24.007 clause 11.1.4 |
+//! | [`ImsiSuci`] | A reserved SUPI format (4 to 7), which is read as an IMSI | TS 24.501 table 9.11.3.4.1 |
+//! | [`ImsiSuci`] | A scheme output of an unexpected length | None: only the home network can judge the output |
 
 mod algorithm;
 #[cfg(feature = "tree")]
