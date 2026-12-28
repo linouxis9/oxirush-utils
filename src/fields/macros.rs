@@ -570,7 +570,7 @@ macro_rules! __bits {
     (@room $width:tt []) => { $width };
     (@room $width:tt [$kind:ident]) => { $crate::fields::width_for::<$kind>($width) };
     (@read 1 [] $integer:expr, $low:expr) => { $integer >> ($low - 1) & 1 == 1 };
-    (@read $width:tt [] $integer:expr, $low:expr) => { (u32::from($integer >> ($low - 1)) & ((1u32 << $width) - 1)) as u8 };
+    (@read $width:tt [] $integer:expr, $low:expr) => { (($integer >> ($low - 1)) as u32 & ((1u32 << $width) - 1)) as u8 };
     (@read $width:tt [$kind:ident] $integer:expr, $low:expr) => { $kind::from_value($crate::__bits!(@read $width [] $integer, $low)) };
     (@write 1 [] $int:ty, $value:expr, $low:expr) => { <$int>::from($value) << ($low - 1) };
     (@write $width:tt [] $int:ty, $value:expr, $low:expr) => { (<$int>::from($value) & (((1u32 << $width) - 1) as $int)) << ($low - 1) };

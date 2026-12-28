@@ -151,6 +151,7 @@ ies! {
     10 "Route" variable "Clause 7.10" => Route;
     11 "M" variable "Clause 7.11" => M<'a>;
     12 "Row" grouped "Table 7.12" => Row<'a>;
+    13 "Wide" variable "Clause 7.13" => Wide;
 }
 
 named_values! {
@@ -197,6 +198,11 @@ layout! {
         }
         /// The port of the peer.
         port "Port": u16 if has_port,
+    }
+
+    /// Fields in a word of 64 bits.
+    pub struct Wide "Clause 7.13" {
+        flags(u64) { low "Low": 1, priority "Priority": 37 / 6, sent "Sent": 62 / 2 as Sent }
     }
 
     /// A type with the name of a parameter that a macro could have.
@@ -318,6 +324,19 @@ fn only_an_ie_that_can_repeat_has_two_values() {
         read(&tree!({"Name": ["a", "b"]})).unwrap_err().to_string(),
         "invalid ies: expected one value, and {\"octets\": ...} for each repetition at /Name/1"
     );
+}
+
+/// A field can stand anywhere in 64 bits of flags.
+#[test]
+fn flags_of_64_bits_have_fields_of_several_bits() {
+    use oxirush_utils::tables::Codec as _;
+    let octets = [0x20, 0, 0x02, 0xb0, 0, 0, 0, 0x01];
+    let wide = Wide::decode(&octets).unwrap();
+    assert_eq!((wide.low, wide.priority, wide.spare), (true, 0x2b, 0));
+    assert_eq!(wide.sent, Sent::Once);
+    let mut encoded = Vec::new();
+    wide.encode(&mut encoded).unwrap();
+    assert_eq!(encoded, octets);
 }
 
 /// The IEs are encoded in the order of the tree, for a protocol that asks for it.
