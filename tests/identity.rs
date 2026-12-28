@@ -6,8 +6,8 @@
 //! 0000000008): each implementation sent them in a NAS message.
 
 use oxirush_utils::identity::{
-    Algorithm, Error, Fault, Guti5g, GutiEps, IdentityType, Imei, Imeisv, Imsi, ImsiSuci,
-    MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci, Plmn, ProtectionScheme,
+    Algorithm, Direction, Error, Fault, Guti5g, GutiEps, IdentityType, Imei, Imeisv, Imsi,
+    ImsiSuci, MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci, Plmn, ProtectionScheme,
     RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi, SupiType, Tai5gs, TaiEps, TypeOf, digits, nai,
     tbcd,
 };
@@ -2615,6 +2615,33 @@ fn an_algorithm_is_its_identity() {
             format!("invalid algorithm: expected at most 3, found {reserved}")
         );
     }
+}
+
+/// TS 33.501 annex D.2.1.1: the DIRECTION bit is 0 for uplink and 1 for downlink.
+#[test]
+fn a_direction_is_its_bit_and_its_name() {
+    let both = [
+        (Direction::Uplink, "uplink"),
+        (Direction::Downlink, "downlink"),
+    ];
+    for (bit, (direction, name)) in both.into_iter().enumerate() {
+        assert_eq!(u8::from(direction), bit as u8);
+        assert_eq!(Direction::try_from(bit as u8), Ok(direction));
+        #[cfg(feature = "tree")]
+        {
+            use oxirush_utils::tree::{self, Tree};
+            let shown = direction.to_tree();
+            assert_eq!(shown.as_str(), Some(name));
+            assert_eq!(tree::from_value(&shown), Ok(direction));
+        }
+        #[cfg(not(feature = "tree"))]
+        let _ = name;
+    }
+    let error = Direction::try_from(2).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid direction: expected at most 1, found 2"
+    );
 }
 
 /// The error has the number of digits that the caller gave.

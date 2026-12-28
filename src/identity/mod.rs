@@ -43,7 +43,8 @@
 //! ```
 //!
 //! With the feature `tree` of oxirush-utils, an identity is its text in a tree and in serde. A
-//! [`Suci`] has neither: use [`ImsiSuci`] or [`NaiSuci`].
+//! [`Suci`] has neither: use [`ImsiSuci`] or [`NaiSuci`]. A [`Direction`] is `"uplink"` or
+//! `"downlink"`.
 //!
 //! ```
 //! # #[cfg(feature = "tree")] {
@@ -75,6 +76,7 @@
 mod algorithm;
 #[cfg(feature = "tree")]
 mod as_text;
+mod direction;
 mod error;
 mod guti;
 mod nai_suci;
@@ -87,6 +89,7 @@ mod text;
 mod types;
 
 pub use algorithm::Algorithm;
+pub use direction::Direction;
 pub use error::{Error, Fault, Faults};
 pub use guti::{Guti5g, GutiEps, STmsi5g, STmsiEps};
 #[cfg(feature = "alloc")]

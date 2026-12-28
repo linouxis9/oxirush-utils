@@ -19,8 +19,8 @@
 use alloc::string::ToString;
 
 use super::{
-    Error, Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g,
-    STmsiEps, Supi, Tai5gs, TaiEps,
+    Direction, Error, Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn,
+    RoutingIndicator, STmsi5g, STmsiEps, Supi, Tai5gs, TaiEps,
 };
 use crate::tree::{self, ErrorKind, Reading, Refused, Tree, Value};
 
@@ -59,3 +59,23 @@ as_text!(
     Tai5gs "TAI",
     TaiEps "TAI",
 );
+
+const DIRECTIONS: [(&str, Direction); 2] = [
+    ("uplink", Direction::Uplink),
+    ("downlink", Direction::Downlink),
+];
+
+impl Tree for Direction {
+    const NAME: &'static str = "direction";
+
+    fn to_tree(&self) -> Value {
+        tree::text(DIRECTIONS[usize::from(u8::from(*self))].0)
+    }
+
+    fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused> {
+        let position = reading.named(value, &DIRECTIONS.map(|(name, _)| name))?;
+        Ok(DIRECTIONS[position].1)
+    }
+}
+
+crate::impl_serde!(Direction);
