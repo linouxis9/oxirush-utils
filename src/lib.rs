@@ -44,6 +44,7 @@
 //! |--------|---------|---------|
 //! | [`identity`] | PLMN, IMSI, IMEI, IMEISV, GUTI and TAI | none |
 //! | `tree` | JSON trees of messages, with paths to select and edit values | `tree` |
+//! | [`message`] | The struct of a message, read from a received message | none |
 //! | [`fields`] | APN and DNN checks, bit fields and named values | `fields` |
 //! | [`tables`] | Messages and grouped IEs, written from their tables | `tables` |
 //!
@@ -80,6 +81,7 @@ pub extern crate alloc as __alloc;
 #[cfg_attr(docsrs, doc(cfg(feature = "fields")))]
 pub mod fields;
 pub mod identity;
+pub mod message;
 #[cfg(any(feature = "tree", feature = "fields"))]
 mod names;
 #[cfg(feature = "tables")]

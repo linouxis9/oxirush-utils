@@ -24,9 +24,10 @@
 use oxirush_utils::fields::{
     Borrowing, FieldError, Finding, MakeOctets, Octets, Path, Rest, SecretTextLv8, U24, check_names,
 };
+use oxirush_utils::message::{MessageBody, WrongMessage};
 use oxirush_utils::tables::{
     self, Checking, Codec, Deviation, IeFault, Missing, Presence, Protocol, Raw, Repeat, Role, Row,
-    Table, TableFinding, WrongMessage,
+    Table, TableFinding,
 };
 use oxirush_utils::{bits, ies, interfaces, layout, messages, table};
 
@@ -251,7 +252,7 @@ table! {
     message Bare = 2, "Bare", "1.2" {}
 }
 
-struct Message<'a> {
+pub struct Message<'a> {
     body: Body<'a>,
 }
 
@@ -281,7 +282,7 @@ fn a_message_keeps_its_octets() {
     let message = Message {
         body: Body::decode::<Borrowing>(1, octets).unwrap(),
     };
-    let request = message.as_request().unwrap();
+    let request = message.body::<Request>().unwrap();
     assert_eq!(request.flags().unwrap().level, 7);
     assert_eq!(request.text[0].text.0.as_ref(), b"hi");
     assert_eq!(request.limits().unwrap().up, Some(U24(1)));
@@ -858,6 +859,35 @@ fn a_wrong_message_names_both() {
         wrong.to_string(),
         "expected Create Session Response, found an unknown message type"
     );
+}
+
+/// `body` and `body_mut` return the message of the type that the caller names, and
+/// the struct has the message type of the list.
+#[test]
+fn a_body_is_read_and_changed_by_its_type() {
+    fn number<B: MessageBody<MessageType = u8>>() -> u8 {
+        B::MESSAGE_TYPE
+    }
+    let mut message = Message {
+        body: Bare::default().into(),
+    };
+    assert_eq!(message.body::<Bare>(), Ok(&Bare::default()));
+    assert!(message.body_mut::<Bare>().is_ok());
+    let wrong = WrongMessage {
+        expected: "Request",
+        found: Some("Bare"),
+    };
+    assert_eq!(message.body::<Request>().unwrap_err(), wrong);
+    assert_eq!(message.body_mut::<Request>().unwrap_err(), wrong);
+    assert_eq!((number::<Request>(), number::<Bare>()), (1, 2));
+    // An unknown message type has no name
+    let octets = Octets::from(&[0u8][..]);
+    let message_type = 9;
+    let body = Body::Other {
+        message_type,
+        octets,
+    };
+    assert_eq!(Message { body }.body::<Bare>().unwrap_err().found, None);
 }
 
 /// A protocol whose IEs have a type and an instance, with the largest table.

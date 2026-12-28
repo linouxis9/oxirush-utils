@@ -1099,7 +1099,7 @@ macro_rules! __ies {
 /// [`table!`](crate::table), and optionally the interfaces that use the
 /// message. `protocol` and `tree` are the same as in `table!`.
 ///
-/// The module that calls the macro has a `Message<'a>` struct with a field
+/// The module that calls the macro has a public `Message<'a>` struct with a field
 /// `body: Body<'a>`, next to the header of the protocol.
 ///
 /// The macro writes these public items:
@@ -1107,7 +1107,7 @@ macro_rules! __ies {
 /// | Item | Use |
 /// |------|-----|
 /// | `Body<'a>` | An enum with a variant for each message, which holds a `Box`, and `Other` for an unknown type. `SessionRequest` converts into it |
-/// | `as_session_request()`, `as_session_request_mut()` | Return the message if it has this type. The methods of `Message` return a `Result` with [`WrongMessage`](crate::tables::WrongMessage), those of `Body` an `Option` |
+/// | `message.body::<SessionRequest>()`, `message.body_mut::<SessionRequest>()` | Return the message if it has this type, or [`WrongMessage`](crate::message::WrongMessage). Each struct implements [`MessageBody`](crate::message::MessageBody) |
 /// | `message_type()`, `name()`, `table()` | Methods of `Body` that describe its type |
 /// | `MESSAGE_TYPES` | The [`MessageTypeInfo`](crate::tables::MessageTypeInfo) of each message |
 ///
@@ -1193,28 +1193,58 @@ macro_rules! messages {
         /// A [`Body`] that owns its octets, for a struct that keeps it.
         pub type OwnedBody = Body<'static>;
 
-        impl<'a> Message<'a> {
-            $(
-                #[doc = concat!("Returns the `", stringify!($ty), "`, or an error for another message.")]
+        $(
+            impl<'a> $crate::message::MessageBody for $ty<'a> {
+                type Message = Message<'a>;
+                type MessageType = u8;
+                const MESSAGE_TYPE: u8 = $code;
+                const NAME: &'static str = <$ty<'_> as $crate::tables::Scope<'_>>::TABLE.name;
+
                 #[inline]
-                pub fn [<as_ $ty:snake>](&self) -> core::result::Result<&$ty<'a>, $crate::tables::WrongMessage> {
-                    let found = self.body.name();
-                    self.body.[<as_ $ty:snake>]().ok_or($crate::tables::WrongMessage {
-                        expected: <$ty<'_> as $crate::tables::Scope<'_>>::TABLE.name,
-                        found,
-                    })
+                fn __of(message: &Self::Message) -> Option<&Self> {
+                    match &message.body {
+                        Body::$ty(body) => Some(body),
+                        _ => None,
+                    }
                 }
 
-                #[doc = concat!("Returns the `", stringify!($ty), "` to change it, or an error for another message.")]
                 #[inline]
-                pub fn [<as_ $ty:snake _mut>](&mut self) -> core::result::Result<&mut $ty<'a>, $crate::tables::WrongMessage> {
-                    let found = self.body.name();
-                    self.body.[<as_ $ty:snake _mut>]().ok_or($crate::tables::WrongMessage {
-                        expected: <$ty<'_> as $crate::tables::Scope<'_>>::TABLE.name,
-                        found,
-                    })
+                fn __of_mut(message: &mut Self::Message) -> Option<&mut Self> {
+                    match &mut message.body {
+                        Body::$ty(body) => Some(body),
+                        _ => None,
+                    }
                 }
-            )*
+            }
+        )*
+
+        impl Message<'_> {
+            /// Returns the message of type `T`.
+            ///
+            /// # Errors
+            ///
+            /// It is another message.
+            #[inline]
+            pub fn body<T: $crate::message::MessageBody<Message = Self>>(&self) -> core::result::Result<&T, $crate::message::WrongMessage> {
+                T::__of(self).ok_or($crate::message::WrongMessage {
+                    expected: T::NAME,
+                    found: self.body.name(),
+                })
+            }
+
+            /// Returns the message of type `T`, to change it.
+            ///
+            /// # Errors
+            ///
+            /// It is another message.
+            #[inline]
+            pub fn body_mut<T: $crate::message::MessageBody<Message = Self>>(&mut self) -> core::result::Result<&mut T, $crate::message::WrongMessage> {
+                let found = self.body.name();
+                T::__of_mut(self).ok_or($crate::message::WrongMessage {
+                    expected: T::NAME,
+                    found,
+                })
+            }
         }
 
         #[allow(dead_code)]
@@ -1224,24 +1254,6 @@ macro_rules! messages {
             pub fn into_owned(self) -> Body<'static> {
                 $crate::fields::IntoOwned::into_owned(self)
             }
-
-            $(
-                #[doc = concat!("Returns the ", stringify!($ty), ", or `None` for another message.")]
-                pub fn [<as_ $ty:snake>](&self) -> Option<&$ty<'a>> {
-                    match self {
-                        Self::$ty(body) => Some(body),
-                        _ => None,
-                    }
-                }
-
-                #[doc = concat!("Returns the ", stringify!($ty), " to change it, or `None` for another message.")]
-                pub fn [<as_ $ty:snake _mut>](&mut self) -> Option<&mut $ty<'a>> {
-                    match self {
-                        Self::$ty(body) => Some(body),
-                        _ => None,
-                    }
-                }
-            )*
 
             /// Returns the message type.
             pub fn message_type(&self) -> u8 {

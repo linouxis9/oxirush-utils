@@ -347,14 +347,15 @@ operator identifier, write a two-digit MNC such as 93 as `mnc093`.
 ```rust
 use oxirush_utils::fields::{apn_network, check_apn, check_full_apn, fqdn_of};
 
-fn main() {
-    let network = fqdn_of("internet").unwrap();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let network = fqdn_of("internet").ok_or("a label is empty or too long")?;
     assert!(check_apn(&network).is_ok());
     assert!(check_full_apn(&network).is_err());
 
-    let full = fqdn_of("internet.mnc093.mcc208.gprs").unwrap();
+    let full = fqdn_of("internet.mnc093.mcc208.gprs").ok_or("a label is empty or too long")?;
     assert!(check_full_apn(&full).is_ok());
-    assert_eq!(apn_network(&full).unwrap(), network);
+    assert_eq!(apn_network(&full)?, network);
+    Ok(())
 }
 ```
 

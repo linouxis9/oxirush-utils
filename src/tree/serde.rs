@@ -51,13 +51,14 @@
 //! oxirush_utils::impl_serde!(Tai);
 //!
 //! let tai = Tai { plmn: "208-93".into(), tac: 1 };
-//! let text = serde_json::to_string(&tai).unwrap();
+//! let text = serde_json::to_string(&tai)?;
 //! assert_eq!(text, r#"{"plmn":"208-93","tac":1}"#);
-//! assert_eq!(serde_json::from_str::<Tai>(&text).unwrap(), tai);
+//! assert_eq!(serde_json::from_str::<Tai>(&text)?, tai);
 //!
 //! // Errors of the tree become errors of the format
 //! let error = serde_json::from_str::<Tai>(r#"{"plmn":"208-93","tac":"1"}"#).unwrap_err();
 //! assert!(error.to_string().starts_with("invalid TAI: expected a number from 0 to 16777215"));
+//! # Ok::<(), serde_json::Error>(())
 //! ```
 
 use super::value::Value;

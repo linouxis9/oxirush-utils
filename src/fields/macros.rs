@@ -18,11 +18,13 @@
 /// assert!(flags.urgent());
 /// assert_eq!(flags.level(), 2);
 ///
-/// flags.set_urgent(false).set_level(7).unwrap();
+/// flags.set_urgent(false).set_level(7)?;
 /// assert_eq!(flags.0, 0x07);
+/// assert_eq!(Flags(0).with_urgent(true).0, 0x80);
 ///
 /// // 8 does not fit in 3 bits
 /// assert!(flags.set_level(8).is_err());
+/// # Ok::<(), oxirush_utils::fields::OutOfRange>(())
 /// ```
 ///
 /// | Part | Meaning |
@@ -37,6 +39,7 @@
 /// | Item | Use |
 /// |------|-----|
 /// | `level()`, `set_level(value)` | Read and write a field. Fails with [`OutOfRange`](crate::fields::OutOfRange) if the value does not fit |
+/// | `with_urgent(value)` | Returns the value with a flag changed |
 /// | `level_raw()`, `set_level_raw(bits)` | The same as plain bits, for a field of 2 bits or more. Ignores bits that do not fit |
 /// | `spare_bits_are_zero()` | Checks the bits that no field uses |
 /// | `MASKS` | The bits that the fields use, for each octet |
@@ -425,6 +428,12 @@ macro_rules! __bits {
         pub fn [<set_ $field>](&mut self, value: bool) -> &mut Self {
             $crate::fields::storage_holds::<_, { $octet + 1 }>(&self.$storage);
             $crate::fields::set_bits(&mut self.$storage, $octet, $low, 1, u8::from(value));
+            self
+        }
+        #[doc = concat!("Returns the value with the flag \"", $name, "\" set to `value`.")]
+        #[must_use]
+        pub fn [<with_ $field>](mut self, value: bool) -> Self {
+            self.[<set_ $field>](value);
             self
         }
     }};

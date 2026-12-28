@@ -69,6 +69,17 @@
 //!     }
 //! }
 //!
+//! impl fmt::Display for Error {
+//!     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+//!         match self {
+//!             Self::TooLong { ie_type } => write!(f, "IE type {ie_type} is too long"),
+//!             Self::Field(error) => write!(f, "{error}"),
+//!         }
+//!     }
+//! }
+//!
+//! impl std::error::Error for Error {}
+//!
 //! // 1. How an IE looks on the wire.
 //! impl Protocol for Demo {
 //!     type Key = u16;
@@ -233,31 +244,32 @@
 //!     const HEADER_MEMBERS: &'static [&'static str] = &["sequence"];
 //! }
 //!
-//! fn main() {
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     // Create a message and encode it
 //!     let flow = Flow::new(Priority { level: 3, ..Default::default() });
 //!     let name = Name { name: "ue".into(), ..Default::default() };
 //!     let request = FlowRequest::new(name).with_flows(flow);
-//!     let octets = Message { sequence: 42, body: request.into() }.encode().unwrap();
+//!     let octets = Message { sequence: 42, body: request.into() }.encode()?;
 //!     assert_eq!(octets, [1, 42, 1, 3, 2, b'u', b'e', 3, 3, 2, 1, 0x03]);
 //!
 //!     // Decode it and check it against its table
-//!     let message = Message::decode(&octets).unwrap();
-//!     let request = message.as_flow_request().unwrap();
-//!     assert_eq!(request.name().unwrap().name.text(), Some("ue"));
-//!     assert_eq!(request.flows[0].priority().unwrap().level, 3);
+//!     let message = Message::decode(&octets)?;
+//!     let request = message.body::<FlowRequest>()?;
+//!     assert_eq!(request.name()?.name.text(), Some("ue"));
+//!     assert_eq!(request.flows[0].priority()?.level, 3);
 //!     assert!(message.check().is_empty());
 //!
 //!     // Read and edit its tree
 //!     let mut tree = message.to_tree();
-//!     let level = tables::select::<Demo>(&tree, "/demo/Flow/0/Priority/Level").unwrap();
+//!     let level = tables::select::<Demo>(&tree, "/demo/Flow/0/Priority/Level")?;
 //!     assert_eq!(level, [&tree!(3)]);
-//!     tables::set::<Demo>(&mut tree, "/demo/Flow/0/Priority/Urgent", true).unwrap();
+//!     tables::set::<Demo>(&mut tree, "/demo/Flow/0/Priority/Urgent", true)?;
 //!
 //!     // Read the message back. An urgent flow needs a name
-//!     let edited = Message::from_tree(&tree).unwrap();
+//!     let edited = Message::from_tree(&tree)?;
 //!     let found = edited.check();
 //!     assert_eq!(found[0].to_string(), "missing conditional IE type 1 at /demo/Flow/0/Name");
+//!     Ok(())
 //! }
 //! ```
 //!
@@ -1361,30 +1373,6 @@ impl core::fmt::Display for Missing {
 }
 
 impl core::error::Error for Missing {}
-
-/// The error of an accessor when a message has another type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WrongMessage {
-    /// The name of the expected message.
-    pub expected: &'static str,
-    /// The name of the actual message, or `None` if its type is unknown.
-    pub found: Option<&'static str>,
-}
-
-impl core::fmt::Display for WrongMessage {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.found {
-            Some(found) => write!(f, "expected {}, found {found}", self.expected),
-            None => write!(
-                f,
-                "expected {}, found an unknown message type",
-                self.expected
-            ),
-        }
-    }
-}
-
-impl core::error::Error for WrongMessage {}
 
 type KeyOf<'a, S> = <<S as Scope<'a>>::P as Protocol>::Key;
 type Error<'a, S> = <<S as Scope<'a>>::P as Protocol>::Error;

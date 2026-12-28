@@ -11,6 +11,12 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 ### Added
 
 - `identity::Direction`: uplink or downlink, for every protocol crate.
+- `identity::PduSessionId`, `EpsBearerId` and `Pti`: a type for each number, so that the
+  compiler refuses one in the place of another.
+- `identity::Rates { uplink, downlink }`: a bit rate for each direction, in kbps.
+- `message::MessageBody`: the struct of a message, with its message type and its name. The
+  macro `messages!` implements it for each message.
+- `with_<flag>(value)`: the macro `bits!` writes it for each field of one bit.
 - `TaiEps::is_assignable_tac` and `Tai5gs::is_assignable_tac` tell assignable tracking
   area codes from reserved ones.
 - `Tai5gs`, `TaiEps`, `STmsi5g` and `STmsiEps` can be parsed from their text. With the
@@ -34,6 +40,9 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 - **Breaking:** decoded types have a lifetime: `Octets<'a>`, `Lv8<'a>`. See [Migration
   from 0.5](#migration-from-05).
+- **Breaking:** `message.body::<T>()` and `body_mut::<T>()` replace the methods
+  `as_<message>()` and `as_<message>_mut()` that `messages!` wrote for `Message` and `Body`.
+- **Breaking:** `WrongMessage` is in the module `message`, not in `tables`.
 - **Breaking:** only the last segment of a path of `tree::set` can be new. Set a missing
   object or list as a whole.
 - **Breaking:** an absent required member has the kind `MissingMember`, not `Value`.
@@ -78,6 +87,10 @@ The examples use types of [oxirush-pfcp](https://github.com/linouxis9/oxirush-pf
 | `Octets::from(&slice)`, to keep a copy | `Octets::from(slice.to_vec())` |
 | `TextLv8::from(text)`, to keep a copy | `TextLv8::from(text).into_owned()` |
 | `extra: Octets::default()` | `extra: Extra::default()` |
+| `message.as_heartbeat_request()?` | `message.body::<HeartbeatRequest>()?` |
+| `message.as_heartbeat_request_mut()?` | `message.body_mut::<HeartbeatRequest>()?` |
+| `body.as_heartbeat_request()`, an `Option` | `match body { Body::HeartbeatRequest(request) => .. }` |
+| `tables::WrongMessage` | `message::WrongMessage` |
 | `scope.urr_id = vec![id]` | `scope.urr_id = [id].into()` |
 | `fields::full_apn(&labels)` | `fields::check_full_apn(&labels).is_ok()` |
 | `imei.to_nas_octets(2)` | `imei.to_nas_octets::<IdentityType>()` |

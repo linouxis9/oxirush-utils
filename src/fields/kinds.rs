@@ -1560,10 +1560,11 @@ const MISSING_OPERATOR: &str = "no Operator Identifier in the APN/DNN, such as m
 /// ```
 /// use oxirush_utils::fields::{apn_network, fqdn_of};
 ///
-/// let service = fqdn_of("ims.lab").unwrap();
-/// let full = fqdn_of("ims.lab.mnc093.mcc208.gprs").unwrap();
-/// assert_eq!(apn_network(&full).unwrap(), service);
-/// assert_eq!(apn_network(&service).unwrap(), service);
+/// let service = fqdn_of("ims.lab").ok_or("a label is empty or too long")?;
+/// let full = fqdn_of("ims.lab.mnc093.mcc208.gprs").ok_or("a label is empty or too long")?;
+/// assert_eq!(apn_network(&full)?, service);
+/// assert_eq!(apn_network(&service)?, service);
+/// # Ok::<(), &'static str>(())
 /// ```
 ///
 /// # Errors

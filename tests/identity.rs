@@ -6,10 +6,10 @@
 //! 0000000008): each implementation sent them in a NAS message.
 
 use oxirush_utils::identity::{
-    Algorithm, Direction, Error, Fault, Guti5g, GutiEps, IdentityType, Imei, Imeisv, Imsi,
-    ImsiSuci, MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci, Plmn, ProtectionScheme,
-    RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi, SupiType, Tai5gs, TaiEps, TypeOf, digits, nai,
-    tbcd,
+    Algorithm, Direction, EpsBearerId, Error, Fault, Guti5g, GutiEps, IdentityType, Imei, Imeisv,
+    Imsi, ImsiSuci, MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci, PduSessionId, Plmn,
+    ProtectionScheme, Pti, RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi, SupiType, Tai5gs,
+    TaiEps, TypeOf, digits, nai, tbcd,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -2819,4 +2819,29 @@ fn reserved_tracking_area_codes_are_read_but_cannot_be_assigned() {
         assert_eq!(Tai5gs::is_assignable_tac(tac), tac != 0 && tac != 0xff_fffe);
     }
     assert!(!Tai5gs::is_assignable_tac(0x100_0000));
+}
+
+/// A swap of two of the three numbers does not compile, so that only their value is tested here.
+#[test]
+fn the_numbers_of_a_session_are_shown_as_numbers() {
+    let numbers = (PduSessionId(5), EpsBearerId(6), Pti(1));
+    assert_eq!(
+        format!("{} {} {}", numbers.0, numbers.1, numbers.2),
+        "5 6 1"
+    );
+    assert_eq!(u8::from(numbers.1), 6);
+    #[cfg(feature = "tree")]
+    {
+        use oxirush_utils::tree::{self, Tree};
+        assert_eq!(numbers.0.to_tree(), oxirush_utils::tree!(5));
+        assert_eq!(
+            tree::from_value::<Pti>(&oxirush_utils::tree!(1)),
+            Ok(Pti(1))
+        );
+        let error = tree::from_value::<PduSessionId>(&oxirush_utils::tree!(256)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid PDU session identity: expected a number from 0 to 255, found 256"
+        );
+    }
 }

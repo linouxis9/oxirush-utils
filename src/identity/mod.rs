@@ -82,6 +82,8 @@ mod guti;
 mod nai_suci;
 mod numbers;
 mod plmn;
+mod rates;
+mod session;
 mod suci;
 mod supi;
 mod tai;
@@ -99,6 +101,8 @@ pub use nai_suci::NaiSuci;
 pub use numbers::tbcd;
 pub use numbers::{Imei, Imeisv, Imsi};
 pub use plmn::Plmn;
+pub use rates::Rates;
+pub use session::{EpsBearerId, PduSessionId, Pti};
 #[cfg(feature = "alloc")]
 pub use suci::{ImsiSuci, Suci};
 pub use suci::{ProtectionScheme, RoutingIndicator};
