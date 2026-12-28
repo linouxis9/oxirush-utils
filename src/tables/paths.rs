@@ -445,7 +445,7 @@ pub fn scope_from_tree<'a, P: TreeProtocol, S: TreeScope<'a> + Scope<'a, P = P>>
                 let before = before.unwrap_or(row);
                 let why =
                     alloc::format!("duplicate IE {row}, written as {before:?} and {written:?}");
-                return Err(reading.refuse(ErrorKind::Value, why));
+                return Err(reading.refuse_member(ErrorKind::Value, written, why));
             }
             rows_written |= 1 << at;
             next = at + 1;
@@ -548,8 +548,9 @@ fn written_ie<P: TreeProtocol>(
         .map(|at| table.rows[at].key.ie_type())
         .or_else(|| type_of_name::<P>(written))
     else {
-        return Err(reading.refuse(
+        return Err(reading.refuse_member(
             ErrorKind::NoSuchMember,
+            written,
             match reading.is_secret() {
                 true => alloc::format!("unknown IE in {}", table.name),
                 false => {
@@ -567,7 +568,7 @@ fn written_ie<P: TreeProtocol>(
             "expected the name {}, found the IE type {written:?}",
             row.name
         );
-        return Err(reading.refuse(ErrorKind::NoSuchMember, why));
+        return Err(reading.refuse_member(ErrorKind::NoSuchMember, written, why));
     }
     Ok((at, ie_type))
 }
@@ -834,7 +835,7 @@ impl<P: TreeProtocol> Paths<P> {
         };
         let Some(member) = member else {
             let reason = no_such_member::<P>(of, segment).unwrap_or_default();
-            return Err(tree::Error::new(ErrorKind::NoSuchMember, "", reason));
+            return Err(tree::Error::new(ErrorKind::NoSuchMember, "", reason).with_member(segment));
         };
         if is.is_some_and(|is| tree::same_name(is, segment)) {
             next.stay(place, Of::Takes(member));
@@ -969,9 +970,9 @@ impl<P: TreeProtocol> tree::Family for Paths<P> {
         };
         match (there, no_such_member::<P>(*shape, name)) {
             (true, _) => Absent::Optional(self.member(shape, name, None)),
-            (false, Some(reason)) => {
-                Absent::Refused(tree::Error::new(ErrorKind::NoSuchMember, "", reason))
-            }
+            (false, Some(reason)) => Absent::Refused(
+                tree::Error::new(ErrorKind::NoSuchMember, "", reason).with_member(name),
+            ),
             (false, None) => Absent::Unknown,
         }
     }

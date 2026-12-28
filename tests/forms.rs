@@ -461,7 +461,11 @@ fn a_refusal_says_the_member_and_why() {
     );
     assert_eq!(
         refused(&|tree| drop(tree.as_object_mut().unwrap().shift_remove("flag"))),
-        value("/flag", "missing member")
+        (
+            ErrorKind::MissingMember,
+            "/flag".into(),
+            "missing member".into()
+        )
     );
     assert_eq!(
         refused(&|tree| tree["FLAG"] = tree!(true)),

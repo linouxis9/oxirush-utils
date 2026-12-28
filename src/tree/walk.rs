@@ -650,7 +650,7 @@ fn no_member<F: Family>(
             not_a_member(part, &names)
         }
     };
-    Error::new(ErrorKind::NoSuchMember, path, reason)
+    Error::new(ErrorKind::NoSuchMember, path, reason).with_member(part)
 }
 
 fn plain<'v, F: Family>(

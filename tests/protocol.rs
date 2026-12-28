@@ -363,6 +363,11 @@ fn an_ie_that_a_tree_has_twice_is_an_error() {
         error(tree!({"name": null, "Mode": null, "NAME": null})),
         "invalid ies: duplicate IE Name, written as \"name\" and \"NAME\""
     );
+    // The error returns the name that the tree has.
+    let member = |ies: Value| read(&ies).unwrap_err().member().map(String::from);
+    let repeated = tree!({"Ports": null, "ports": null});
+    assert_eq!(member(repeated).as_deref(), Some("ports"));
+    assert_eq!(member(tree!({"Bogus": 1})).as_deref(), Some("Bogus"));
 }
 
 /// `octets` is found without regard to case and punctuation, as every name.

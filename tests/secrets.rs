@@ -20,7 +20,7 @@
 #![cfg(all(feature = "tree", feature = "fields"))]
 
 use oxirush_utils::fields::{self, FieldTree};
-use oxirush_utils::tree::{self, Reading, Refused, Value};
+use oxirush_utils::tree::{self, ErrorKind, Reading, Refused, Value};
 
 /// The secret of every tree below: a text, hexadecimal digits and a number.
 const MARKS: [&str; 3] = ["s3cret", "465b5ce8b199b49faa5f0a2ee238a6bc", "987654321"];
@@ -70,6 +70,7 @@ fn shows_nothing<T>(what: &str, read: impl Fn(&Value, &mut Reading) -> Result<T,
                 error.to_string(),
                 format!("{error:?}"),
                 error.reason().into(),
+                error.member().unwrap_or_default().into(),
             ] {
                 for mark in MARKS {
                     // Half of the mark is a leak too
@@ -259,4 +260,41 @@ fn the_members_of_a_secret_are_not_printed() {
         Ok(())
     })
     .unwrap();
+}
+
+/// `Error::member` returns the name that the tree has, but a secret has none to show.
+#[test]
+fn an_error_returns_the_name_of_the_member() {
+    let error_of = |value: Value, secret: bool| {
+        tree::read(&value, "Type", |value, reading| {
+            reading.secret_if(secret, |reading| {
+                let members = reading.members(value, &["a", "b"])?;
+                reading.member(&members, "a", |value, reading| reading.boolean(value))
+            })
+        })
+        .unwrap_err()
+    };
+    for (value, kind, name) in [
+        (
+            oxirush_utils::tree!({"c": 1}),
+            ErrorKind::NoSuchMember,
+            Some("c"),
+        ),
+        (
+            oxirush_utils::tree!({"a": true, "A": true}),
+            ErrorKind::Value,
+            Some("A"),
+        ),
+        (oxirush_utils::tree!({"a": 1}), ErrorKind::Value, None),
+    ] {
+        let error = error_of(value.clone(), false);
+        assert_eq!((error.kind(), error.member()), (kind, name));
+        assert_eq!(error_of(value, true).member(), None);
+    }
+    // The name of a missing member is the one of the type.
+    for secret in [false, true] {
+        let error = error_of(oxirush_utils::tree!({"b": 1}), secret);
+        assert_eq!(error.kind(), ErrorKind::MissingMember);
+        assert_eq!((error.member(), error.at()), (Some("a"), "/a"));
+    }
 }

@@ -31,8 +31,12 @@ pub enum ErrorKind {
     /// The path is longer than 4096 octets or 64 segments, or selects more than
     /// 65,536 values.
     Limit,
-    /// The value cannot have a member with this name.
+    /// The value cannot have a member with this name. [`Error::member`] returns it.
     NoSuchMember,
+    /// A required member is absent. [`Error::member`] returns its name.
+    MissingMember,
+    /// The value has no tree of its own: write it as octets.
+    OctetsOnly,
     /// The value is not a list, or a list needs an index here.
     NotAList,
     /// The path goes below a number, a string or a boolean.
@@ -54,6 +58,7 @@ pub enum ErrorKind {
 /// let error = tree::select(&tree, "/cause/valeu").unwrap_err();
 /// assert_eq!(error.kind(), ErrorKind::NoSuchMember);
 /// assert_eq!(error.at(), "/cause/valeu");
+/// assert_eq!(error.member(), Some("valeu"));
 /// assert_eq!(
 ///     error.to_string(),
 ///     "unknown member \"valeu\", expected value at /cause/valeu"
@@ -70,6 +75,7 @@ struct Inner {
     reason: String,
     type_name: Option<&'static str>,
     code: Option<u16>,
+    member: Option<String>,
 }
 
 impl Error {
@@ -81,12 +87,19 @@ impl Error {
             reason: reason.into(),
             type_name: None,
             code: None,
+            member: None,
         }))
     }
 
     /// Adds a code that is specific to the protocol.
     pub fn with_code(mut self, code: u16) -> Self {
         self.0.code = Some(code);
+        self
+    }
+
+    /// Adds the name of the member that is missing, unknown or repeated.
+    pub fn with_member(mut self, name: impl Into<String>) -> Self {
+        self.0.member = Some(name.into());
         self
     }
 
@@ -108,6 +121,29 @@ impl Error {
         self.0.code
     }
 
+    /// Returns the name of the member that is missing, unknown or repeated.
+    ///
+    /// This is `None` for any other error, and for an unknown name inside a
+    /// [secret](super::Reading::secret).
+    ///
+    /// ```
+    /// use oxirush_utils::{tree, tree::{ErrorKind, Tree}};
+    ///
+    /// let slice = tree!({"sd": "0000ff"});
+    /// let error = tree::read(&slice, "S-NSSAI", |value, reading| {
+    ///     let members = reading.members(value, &["sst", "sd"])?;
+    ///     reading.member(&members, "sst", u8::from_tree)
+    /// })
+    /// .unwrap_err();
+    ///
+    /// assert_eq!(error.kind(), ErrorKind::MissingMember);
+    /// assert_eq!(error.member(), Some("sst"));
+    /// assert_eq!(error.at(), "/sst");
+    /// ```
+    pub fn member(&self) -> Option<&str> {
+        self.0.member.as_deref()
+    }
+
     /// Returns the kind of the error.
     pub fn kind(&self) -> ErrorKind {
         self.0.kind
@@ -115,8 +151,9 @@ impl Error {
 
     /// Returns the place of the error, such as `/cause/value`.
     ///
-    /// This is empty for the root of the tree. For a path function, it is the
-    /// path that was given.
+    /// This is empty for the root of the tree. For a missing member, it is the path
+    /// that the member would have. For an unknown or repeated member, it is the path
+    /// of the object. For a path function, it is the path that was given.
     pub fn at(&self) -> &str {
         &self.0.at
     }

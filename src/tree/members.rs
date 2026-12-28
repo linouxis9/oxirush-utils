@@ -132,6 +132,7 @@ pub struct Refused;
 /// # Errors
 ///
 /// - `NoSuchMember`: the type has no member with this name.
+/// - `MissingMember`: a required member is absent.
 /// - `Value`: the tree does not have the form of the type.
 pub fn from_value<T: Tree>(value: &Value) -> Result<T, Error> {
     let mut reading = Reading::new();
@@ -302,8 +303,8 @@ impl Names {
 #[derive(Debug)]
 pub struct Reading {
     at: Names,
-    // The kind, the place and the reason of the first error.
-    refusal: Option<(ErrorKind, String, String)>,
+    // The first error.
+    refusal: Option<Error>,
     // Errors must not show the value.
     secret: bool,
 }
@@ -411,22 +412,35 @@ impl Reading {
     }
 
     fn refused(self, name: &'static str) -> Error {
-        let (kind, at, why) = self.refusal.unwrap_or_else(|| {
-            let why = "no reason given".to_string();
-            (ErrorKind::Value, String::new(), why)
-        });
-        Error::new(kind, at, why).with_type_name(name)
+        let refusal = self.refusal;
+        refusal
+            .unwrap_or_else(|| Error::new(ErrorKind::Value, "", "no reason given"))
+            .with_type_name(name)
     }
 
     /// Records an error. Only the first one is kept.
     pub fn refuse(&mut self, kind: ErrorKind, why: impl Into<String>) -> Refused {
+        self.record(kind, None, why.into())
+    }
+
+    // Records an error about the member that the tree names `name`.
+    pub(crate) fn refuse_member(&mut self, kind: ErrorKind, name: &str, why: String) -> Refused {
+        let shown = (!self.secret).then_some(name);
+        self.record(kind, shown, why)
+    }
+
+    fn record(&mut self, kind: ErrorKind, member: Option<&str>, why: String) -> Refused {
         if self.refusal.is_none() {
             let segment = |name: &Name| match name {
                 Name::Member(name) => format!("/{}", escape(name)),
                 Name::Entry(position) => format!("/{position}"),
             };
-            let at = self.at.iter().map(segment).collect();
-            self.refusal = Some((kind, at, why.into()));
+            let at: String = self.at.iter().map(segment).collect();
+            let error = Error::new(kind, at, why);
+            self.refusal = Some(match member {
+                Some(name) => error.with_member(name),
+                None => error,
+            });
         }
         Refused
     }
@@ -524,11 +538,11 @@ impl Reading {
                     }
                     true => format!("unknown member, expected {}", some_of(names, None)),
                 };
-                return Err(self.refuse(ErrorKind::NoSuchMember, why));
+                return Err(self.refuse_member(ErrorKind::NoSuchMember, written, why));
             };
             if values[position].replace(held).is_some() {
                 let why = format!("duplicate member {:?}", names[position]);
-                return Err(self.refuse(ErrorKind::Value, why));
+                return Err(self.refuse_member(ErrorKind::Value, written, why));
             }
             next = position + 1;
         }
@@ -551,7 +565,9 @@ impl Reading {
     ) -> Result<T, Refused> {
         self.at.push(Name::Member(name.into()));
         let Some(value) = of.value(name) else {
-            return Err(self.refuse(ErrorKind::Value, "missing member"));
+            // The name is one of the type, and so shows nothing of a secret.
+            let why = "missing member".to_string();
+            return Err(self.record(ErrorKind::MissingMember, Some(name), why));
         };
         let value = read(value, self)?;
         self.at.pop();
@@ -624,7 +640,7 @@ impl Reading {
         };
         let Some(position) = named(names, written) else {
             let why = self.unknown("alternative", written, names);
-            return Err(self.refuse(ErrorKind::NoSuchMember, why));
+            return Err(self.refuse_member(ErrorKind::NoSuchMember, written, why));
         };
         Ok((position, held))
     }
