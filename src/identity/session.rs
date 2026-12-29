@@ -22,7 +22,7 @@ use core::fmt;
 macro_rules! numbers {
     ($($(#[$meta:meta])* $name:ident $text:literal;)*) => {$(
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(pub u8);
 
         impl From<$name> for u8 {
@@ -34,6 +34,20 @@ macro_rules! numbers {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 fmt::Display::fmt(&self.0, f)
+            }
+        }
+
+        #[cfg(feature = "tree")]
+        impl From<$name> for crate::tree::Value {
+            fn from($name(number): $name) -> Self {
+                number.into()
+            }
+        }
+
+        #[cfg(feature = "tree")]
+        impl From<&$name> for crate::tree::Value {
+            fn from($name(number): &$name) -> Self {
+                number.into()
             }
         }
 

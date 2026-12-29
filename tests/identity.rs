@@ -2830,6 +2830,8 @@ fn the_numbers_of_a_session_are_shown_as_numbers() {
         "5 6 1"
     );
     assert_eq!(u8::from(numbers.1), 6);
+    // The default is the 0 of "no identity" (TS 24.007 §11.2.3.1a, §11.2.3.1b).
+    assert_eq!(Pti::default(), Pti(0));
     #[cfg(feature = "tree")]
     {
         use oxirush_utils::tree::{self, Tree};
@@ -2837,6 +2839,10 @@ fn the_numbers_of_a_session_are_shown_as_numbers() {
         assert_eq!(
             tree::from_value::<Pti>(&oxirush_utils::tree!(1)),
             Ok(Pti(1))
+        );
+        assert_eq!(
+            oxirush_utils::tree!({"session": numbers.0, "bearers": [numbers.1], "pti": &numbers.2}),
+            oxirush_utils::tree!({"session": 5, "bearers": [6], "pti": 1})
         );
         let error = tree::from_value::<PduSessionId>(&oxirush_utils::tree!(256)).unwrap_err();
         assert_eq!(

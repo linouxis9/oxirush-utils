@@ -12,7 +12,8 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 
 - `identity::Direction`: uplink or downlink, for every protocol crate.
 - `identity::PduSessionId`, `EpsBearerId` and `Pti`: a type for each number, so that the
-  compiler refuses one in the place of another.
+  compiler refuses one in the place of another. Their default is 0, which is for none. The
+  macro `tree!` takes them as numbers.
 - `identity::Rates { uplink, downlink }`: a bit rate for each direction, in kbps.
 - `message::MessageBody`: the struct of a message, with its message type and its name. The
   macro `messages!` implements it for each message.
