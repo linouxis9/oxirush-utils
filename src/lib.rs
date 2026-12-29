@@ -19,11 +19,11 @@
 //! macros for TLV codecs.
 //!
 //! ```rust
-//! use oxirush_utils::identity::{Guti5g, Plmn};
+//! use oxirush_utils::identity::{Guami, Guti5g, Plmn};
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let plmn: Plmn = "310-410".parse()?;
-//!     let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
+//!     let guti = Guti5g::new(Guami::new(plmn, 0xca, 0x3fe, 0x01)?, 0xdead_beef);
 //!
 //!     // The three octets of a PLMN in a NAS message, and in an NGAP or S1AP message
 //!     assert_eq!(plmn.to_string(), "310-410");
@@ -42,7 +42,7 @@
 //!
 //! | Module | Purpose | Feature |
 //! |--------|---------|---------|
-//! | [`identity`] | PLMN, IMSI, IMEI, IMEISV, GUTI and TAI | none |
+//! | [`identity`] | PLMN, IMSI, IMEI, IMEISV, GUAMI, GUMMEI, GUTI and TAI | none |
 //! | `tree` | JSON trees of messages, with paths to select and edit values | `tree` |
 //! | [`message`] | The struct of a message, read from a received message | none |
 //! | [`fields`] | APN and DNN checks, bit fields and named values | `fields` |

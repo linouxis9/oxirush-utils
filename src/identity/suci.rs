@@ -217,12 +217,6 @@ impl fmt::Display for RoutingIndicator {
     }
 }
 
-impl fmt::Debug for RoutingIndicator {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "RoutingIndicator({self})")
-    }
-}
-
 impl FromStr for RoutingIndicator {
     type Err = Error;
 
@@ -579,13 +573,6 @@ impl fmt::Display for ImsiSuci {
 }
 
 #[cfg(feature = "alloc")]
-impl fmt::Debug for ImsiSuci {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ImsiSuci({self})")
-    }
-}
-
-#[cfg(feature = "alloc")]
 impl FromStr for ImsiSuci {
     type Err = Error;
 
@@ -801,12 +788,5 @@ impl fmt::Display for Suci {
             (Some(clear), _) => f.write_str(clear),
             (None, output) => write_hex(f, output.unwrap_or_default()),
         }
-    }
-}
-
-#[cfg(feature = "alloc")]
-impl fmt::Debug for Suci {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Suci({self})")
     }
 }

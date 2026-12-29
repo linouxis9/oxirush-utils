@@ -15,25 +15,25 @@
    limitations under the License.
 */
 
-//! 3GPP identities: PLMN, IMSI, IMEI, SUPI, SUCI, GUTI and TAI.
+//! 3GPP identities: PLMN, IMSI, IMEI, SUPI, SUCI, GUAMI, GUMMEI, GUTI and TAI.
 //!
 //! If you use this module through another crate, such as oxirush-nas, write
 //! `oxirush_nas` for `oxirush_utils` in the examples.
 //!
 //! A value is checked when you create it. Encoding does not fail, except for the
-//! NAI form of an IMSI: see [`NaiSuci::to_nas_octets`]. `Display` prints the
-//! whole identity. Nothing is masked.
+//! NAI form of an IMSI: see [`NaiSuci::to_nas_octets`]. `Display` and `Debug` print
+//! the whole identity as text. Nothing is masked.
 //!
 //! The types that hold text or a list need the feature `alloc` of oxirush-utils:
 //! [`Supi`], [`Suci`], [`ImsiSuci`], [`NaiSuci`] and [`tbcd`]. So do the NAS octets
 //! of [`Imsi`], [`Imei`] and [`Imeisv`].
 //!
 //! ```
-//! use oxirush_utils::identity::{Guti5g, Imsi, Plmn};
+//! use oxirush_utils::identity::{Guami, Guti5g, Imsi, Plmn};
 //!
 //! let plmn: Plmn = "208-93".parse()?;
-//! // AMF region, AMF set, AMF pointer and 5G-TMSI
-//! let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
+//! // The AMF by its region, set and pointer, and a 5G-TMSI
+//! let guti = Guti5g::new(Guami::new(plmn, 0xca, 0x3fe, 0x01)?, 0xdead_beef);
 //! println!("{plmn} {guti} {}", Imsi::new("208930000000001")?);
 //! # Ok::<(), oxirush_utils::identity::Error>(())
 //! ```
@@ -44,7 +44,7 @@
 //!
 //! With the feature `tree` of oxirush-utils, an identity is its text in a tree and in serde. A
 //! [`Suci`] has neither: use [`ImsiSuci`] or [`NaiSuci`]. A [`Direction`] is `"uplink"` or
-//! `"downlink"`.
+//! `"downlink"`, and [`Rates`] are `{"dl-kbps": 200000, "ul-kbps": 100000}`.
 //!
 //! ```
 //! # #[cfg(feature = "tree")] {
@@ -93,7 +93,7 @@ mod types;
 pub use algorithm::Algorithm;
 pub use direction::Direction;
 pub use error::{Error, Fault, Faults};
-pub use guti::{Guti5g, GutiEps, STmsi5g, STmsiEps};
+pub use guti::{Guami, Gummei, Guti5g, GutiEps, STmsi5g, STmsiEps};
 #[cfg(feature = "alloc")]
 pub use nai_suci::NaiSuci;
 #[cfg(feature = "alloc")]

@@ -18,7 +18,7 @@
 //! The PLMN identity.
 
 use super::numbers::decimal;
-use super::text::Text;
+use super::text::{Text, hexadecimal};
 use super::{Error, Fault};
 use core::fmt;
 use core::str::FromStr;
@@ -202,12 +202,6 @@ impl fmt::Display for Plmn {
     }
 }
 
-impl fmt::Debug for Plmn {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Plmn({self})")
-    }
-}
-
 impl FromStr for Plmn {
     type Err = Error;
 
@@ -219,4 +213,33 @@ impl FromStr for Plmn {
             .ok_or(Error::new("plmn", Fault::Form { expected }))?;
         Self::new(mcc, mnc)
     }
+}
+
+// The text of an identity in a PLMN: the PLMN, a hyphen and `digits` hexadecimal digits.
+pub(super) fn write_in_plmn(
+    f: &mut fmt::Formatter<'_>,
+    plmn: Plmn,
+    number: u32,
+    digits: usize,
+) -> fmt::Result {
+    let mut text = Text::<14>::new();
+    let (mcc, mnc) = plmn.parts();
+    for part in [mcc, b"-", mnc, b"-"] {
+        text.push(part);
+    }
+    text.push_hex(number.into(), digits);
+    text.write(f)
+}
+
+// Reads the text of `write_in_plmn`.
+pub(super) fn read_in_plmn(
+    member: &'static str,
+    text: &str,
+    digits: usize,
+    expected: &'static str,
+) -> Result<(Plmn, u32), Error> {
+    let form = Error::new(member, Fault::Form { expected });
+    let (plmn, number) = text.rsplit_once('-').ok_or(form)?;
+    let number = hexadecimal(number, digits).ok_or(form)?;
+    Ok((plmn.parse()?, number as u32))
 }

@@ -694,13 +694,6 @@ impl fmt::Display for NaiSuci {
 }
 
 #[cfg(feature = "alloc")]
-impl fmt::Debug for NaiSuci {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "NaiSuci({self})")
-    }
-}
-
-#[cfg(feature = "alloc")]
 impl FromStr for NaiSuci {
     type Err = Error;
 

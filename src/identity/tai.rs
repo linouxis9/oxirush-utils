@@ -17,28 +17,10 @@
 
 //! The tracking area identities of 5GS and EPS.
 
-use super::text::{Text, hexadecimal};
+use super::plmn::{read_in_plmn, write_in_plmn};
 use super::{Error, Fault, Plmn};
 use core::fmt;
 use core::str::FromStr;
-
-// The PLMN, a hyphen and the TAC.
-fn write_tai(f: &mut fmt::Formatter<'_>, plmn: Plmn, tac: u32, digits: usize) -> fmt::Result {
-    let mut text = Text::<14>::new();
-    let (mcc, mnc) = plmn.parts();
-    for part in [mcc, b"-", mnc, b"-"] {
-        text.push(part);
-    }
-    text.push_hex(tac.into(), digits);
-    text.write(f)
-}
-
-fn read_tai(text: &str, digits: usize, expected: &'static str) -> Result<(Plmn, u64), Error> {
-    let form = Error::new("tai", Fault::Form { expected });
-    let (plmn, tac) = text.rsplit_once('-').ok_or(form)?;
-    let tac = hexadecimal(tac, digits).ok_or(form)?;
-    Ok((plmn.parse()?, tac))
-}
 
 /// A 5GS tracking area identity: a PLMN and a 24-bit tracking area code.
 ///
@@ -132,13 +114,7 @@ impl Tai5gs {
 
 impl fmt::Display for Tai5gs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_tai(f, self.plmn, self.tac, 6)
-    }
-}
-
-impl fmt::Debug for Tai5gs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Tai5gs({self})")
+        write_in_plmn(f, self.plmn, self.tac, 6)
     }
 }
 
@@ -146,8 +122,8 @@ impl FromStr for Tai5gs {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self, Error> {
-        let (plmn, tac) = read_tai(text, 6, "the form of 208-93-000001")?;
-        Self::new(plmn, tac as u32)
+        let (plmn, tac) = read_in_plmn("tai", text, 6, "the form of 208-93-000001")?;
+        Self::new(plmn, tac)
     }
 }
 
@@ -214,13 +190,7 @@ impl TaiEps {
 
 impl fmt::Display for TaiEps {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_tai(f, self.plmn, self.tac.into(), 4)
-    }
-}
-
-impl fmt::Debug for TaiEps {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TaiEps({self})")
+        write_in_plmn(f, self.plmn, self.tac.into(), 4)
     }
 }
 
@@ -228,7 +198,7 @@ impl FromStr for TaiEps {
     type Err = Error;
 
     fn from_str(text: &str) -> Result<Self, Error> {
-        let (plmn, tac) = read_tai(text, 4, "the form of 208-93-0001")?;
+        let (plmn, tac) = read_in_plmn("tai", text, 4, "the form of 208-93-0001")?;
         Ok(Self::new(plmn, tac as u16))
     }
 }

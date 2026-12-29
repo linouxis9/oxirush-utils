@@ -331,8 +331,8 @@ fn a_tree_reads_the_numbers_of_128_bits_and_the_options_of_a_format() {
 #[test]
 fn an_identity_is_its_text() {
     use oxirush_utils::identity::{
-        Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn, RoutingIndicator, STmsi5g,
-        STmsiEps, Supi, Tai5gs, TaiEps,
+        Guami, Gummei, Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn,
+        RoutingIndicator, STmsi5g, STmsiEps, Supi, Tai5gs, TaiEps,
     };
 
     fn there_and_back<T>(text: &str)
@@ -355,6 +355,8 @@ fn an_identity_is_its_text() {
     there_and_back::<RoutingIndicator>("678");
     there_and_back::<ImsiSuci>("suci-0-208-93-0-0-0-0000000001");
     there_and_back::<NaiSuci>("type1.rid678.schid0.useriduser17@example.com");
+    there_and_back::<Guami>("208-93-caff81");
+    there_and_back::<Gummei>("208-93-000201");
     there_and_back::<Guti5g>("5g-guti-20893caff81deadbeef");
     there_and_back::<GutiEps>("4g-guti-20893000201deadbeef");
     there_and_back::<STmsi5g>("5g-s-tmsi-ff81deadbeef");
@@ -372,6 +374,26 @@ fn an_identity_is_its_text() {
         error.to_string(),
         "invalid IMSI: expected a string, found 1"
     );
+}
+
+/// The names of the rates keep the two directions apart in a tree and in serde too.
+#[test]
+fn the_rates_are_an_object() {
+    use oxirush_utils::identity::Rates;
+
+    let rates = Rates {
+        uplink: 100_000,
+        downlink: 200_000,
+    };
+    let tree = oxirush_utils::tree!({"dl-kbps": 200_000, "ul-kbps": 100_000});
+    assert_eq!(rates.to_tree(), tree);
+    assert_eq!(tree::from_value(&tree), Ok(rates));
+    let json = r#"{"dl-kbps":200000,"ul-kbps":100000}"#;
+    assert_eq!(serde_json::to_string(&rates).unwrap(), json);
+    assert_eq!(serde_json::from_str::<Rates>(json).unwrap(), rates);
+    let one = oxirush_utils::tree!({"dl-kbps": 1});
+    let error = tree::from_value::<Rates>(&one).unwrap_err();
+    assert_eq!(error.member(), Some("ul-kbps"));
 }
 
 /// serde_json gives a number as an object with one member if a crate of the build enables

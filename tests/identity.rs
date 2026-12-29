@@ -6,10 +6,10 @@
 //! 0000000008): each implementation sent them in a NAS message.
 
 use oxirush_utils::identity::{
-    Algorithm, Direction, EpsBearerId, Error, Fault, Guti5g, GutiEps, IdentityType, Imei, Imeisv,
-    Imsi, ImsiSuci, MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci, PduSessionId, Plmn,
-    ProtectionScheme, Pti, RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi, SupiType, Tai5gs,
-    TaiEps, TypeOf, digits, nai, tbcd,
+    Algorithm, Direction, EpsBearerId, Error, Fault, Guami, Gummei, Guti5g, GutiEps, IdentityType,
+    Imei, Imeisv, Imsi, ImsiSuci, MobileIdentityType5gs, MobileIdentityTypeEps, NaiSuci,
+    PduSessionId, Plmn, ProtectionScheme, Pti, RoutingIndicator, STmsi5g, STmsiEps, Suci, Supi,
+    SupiType, Tai5gs, TaiEps, TypeOf, digits, nai, tbcd,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -57,7 +57,7 @@ fn a_plmn_has_the_octets_of_each_clause() {
         assert_eq!(Plmn::from_nas_octets(nas), Ok(plmn), "{text}");
         assert_eq!(Plmn::from_ap_octets(ap), Ok(plmn), "{text}");
         assert_eq!(plmn.to_string(), text);
-        assert_eq!(format!("{plmn:?}"), format!("Plmn({text})"));
+        assert_eq!(format!("{plmn:?}"), text);
     }
 }
 
@@ -315,7 +315,7 @@ fn an_imsi_has_its_plmn_and_its_msin_by_the_length_of_the_mnc() {
     assert!(imsi.plmn(4).is_err() && imsi.msin(1).is_err());
     assert_eq!(
         (imsi.to_string(), format!("{imsi:?}")),
-        ("208930000000001".into(), "Imsi(208930000000001)".into())
+        ("208930000000001".into(), "208930000000001".into())
     );
     // TS 23.003 clause 2.3: 15 digits at most, and an MCC, an MNC and one digit at least.
     assert_eq!(Imsi::new("208931").unwrap().msin(2).unwrap(), "1");
@@ -372,7 +372,7 @@ fn an_imei_has_a_spare_digit_or_its_check_digit() {
     );
     assert_eq!(
         format!("{imeisv} {imeisv:?}"),
-        "4901542032375101 Imeisv(4901542032375101)"
+        "4901542032375101 4901542032375101"
     );
     assert!(Imeisv::new("490154203237510").is_err());
     // A character that is no digit is refused as such, and not counted as a digit.
@@ -531,14 +531,15 @@ fn the_gutis_that_other_implementations_sent_are_read_and_written_back() {
 
 #[test]
 fn a_guti_and_an_s_tmsi_have_the_octets_and_the_text_of_their_parts() {
-    let guti = Guti5g::new(plmn("310-410"), 0xca, 0x3fe, 0x01, 0xdead_beef).unwrap();
+    let amf = Guami::new(plmn("310-410"), 0xca, 0x3fe, 0x01).unwrap();
+    let guti = Guti5g::new(amf, 0xdead_beef);
     let octets = [
         0xf2, 0x13, 0x00, 0x14, 0xca, 0xff, 0x81, 0xde, 0xad, 0xbe, 0xef,
     ];
     assert_eq!(guti.to_nas_octets(), octets);
     assert_eq!(Guti5g::from_nas_octets(&octets), Ok(guti));
     assert_eq!(guti.to_string(), "5g-guti-310410caff81deadbeef");
-    assert_eq!(format!("{guti:?}"), "Guti5g(5g-guti-310410caff81deadbeef)");
+    assert_eq!(format!("{guti:?}"), "5g-guti-310410caff81deadbeef");
     let s_tmsi = guti.s_tmsi();
     assert_eq!(s_tmsi, STmsi5g::new(0x3fe, 0x01, 0xdead_beef).unwrap());
     assert_eq!(
@@ -553,19 +554,10 @@ fn a_guti_and_an_s_tmsi_have_the_octets_and_the_text_of_their_parts() {
     assert_eq!(STmsi5g::from_u64(0xff81_dead_beef), Ok(s_tmsi));
     assert_eq!(
         format!("{s_tmsi} {s_tmsi:?}"),
-        "5g-s-tmsi-ff81deadbeef STmsi5g(5g-s-tmsi-ff81deadbeef)"
+        "5g-s-tmsi-ff81deadbeef 5g-s-tmsi-ff81deadbeef"
     );
 
     let error = |result: Result<Guti5g, Error>| result.unwrap_err().to_string();
-    let new = |set, pointer| Guti5g::new(plmn("208-93"), 0, set, pointer, 0);
-    assert_eq!(
-        error(new(1024, 0)),
-        "invalid amf-set-id: expected at most 1023, found 1024"
-    );
-    assert_eq!(
-        error(new(0, 64)),
-        "invalid amf-pointer: expected at most 63, found 64"
-    );
     assert_eq!(
         error(Guti5g::from_nas_octets(&octets[..10])),
         "invalid 5g-guti: expected 11 octets, found 10"
@@ -583,16 +575,72 @@ fn a_guti_and_an_s_tmsi_have_the_octets_and_the_text_of_their_parts() {
         error("5g-guti-20893".parse()),
         "invalid 5g-guti: expected the form of 5g-guti-20893caff81deadbeef"
     );
-    let eps = GutiEps::new(plmn("310-410"), 0x8001, 0x02, 7);
+    let eps = GutiEps::new(Gummei::new(plmn("310-410"), 0x8001, 0x02), 7);
     assert_eq!(
         eps.to_nas_octets(),
         [0xf6, 0x13, 0x00, 0x14, 0x80, 0x01, 0x02, 0, 0, 0, 7]
     );
     assert_eq!(
         format!("{eps} {eps:?}"),
-        "4g-guti-31041080010200000007 GutiEps(4g-guti-31041080010200000007)"
+        "4g-guti-31041080010200000007 4g-guti-31041080010200000007"
     );
-    assert_eq!(format!("{:?}", eps.s_tmsi()), "STmsiEps(s-tmsi-0200000007)");
+    assert_eq!(format!("{:?}", eps.s_tmsi()), "s-tmsi-0200000007");
+}
+
+/// The GUAMI and the GUMMEI are the first part of a GUTI, and are read from their text. Their
+/// last 24 bits are the AMF Identifier (TS 23.003 clause 2.10.1) and the MME Identifier
+/// (clause 2.8.1).
+#[test]
+fn a_guami_and_a_gummei_have_the_text_of_their_parts() {
+    let amf = Guami::new(plmn("310-410"), 0xca, 0x3fe, 0x01).unwrap();
+    assert_eq!((amf.plmn(), amf.amf_region_id()), (plmn("310-410"), 0xca));
+    assert_eq!((amf.amf_set_id(), amf.amf_pointer()), (0x3fe, 0x01));
+    assert_eq!(format!("{amf} {amf:?}"), "310-410-caff81 310-410-caff81");
+    assert_eq!("310-410-CAFF81".parse(), Ok(amf));
+    let mme = Gummei::new(plmn("208-93"), 0xcaff, 0x81);
+    assert_eq!(
+        (mme.plmn(), mme.mme_group_id(), mme.mme_code()),
+        (plmn("208-93"), 0xcaff, 0x81)
+    );
+    assert_eq!(format!("{mme} {mme:?}"), "208-93-caff81 208-93-caff81");
+    assert_eq!("208-93-caff81".parse(), Ok(mme));
+
+    let error = |set, pointer| {
+        let amf = Guami::new(plmn("208-93"), 0, set, pointer);
+        amf.unwrap_err().to_string()
+    };
+    assert_eq!(
+        error(1024, 0),
+        "invalid amf-set-id: expected at most 1023, found 1024"
+    );
+    assert_eq!(
+        error(0, 64),
+        "invalid amf-pointer: expected at most 63, found 64"
+    );
+    for text in [
+        "",
+        "caff81",
+        "208-93",
+        "208-93-caff8",
+        "208-93-caff811",
+        "208-93-caff8g",
+    ] {
+        assert_eq!(
+            text.parse::<Guami>().unwrap_err().to_string(),
+            "invalid guami: expected the form of 208-93-caff81",
+            "{text}"
+        );
+        assert_eq!(
+            text.parse::<Gummei>().unwrap_err().to_string(),
+            "invalid gummei: expected the form of 208-93-000201",
+            "{text}"
+        );
+    }
+    let error = "208-9-caff81".parse::<Guami>().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "invalid mnc: expected 2 or 3 digits, found 1"
+    );
 }
 
 /// TS 23.003 clause 2.10.2.1.2: the AMF Region ID is bits 15 to 8 of the MME Group ID,
@@ -616,8 +664,8 @@ fn a_5g_guti_and_a_guti_map_to_each_other_bit_by_bit() {
         (0xca, 0x3fe, 0x01, 0xcaff, 0x81),
     ] {
         for (plmn, tmsi) in [(plmn("310-410"), 0xdead_beef), (plmn("208-93"), 1)] {
-            let guti = Guti5g::new(plmn, region, set, pointer, tmsi).unwrap();
-            let eps = GutiEps::new(plmn, group, code, tmsi);
+            let guti = Guti5g::new(Guami::new(plmn, region, set, pointer).unwrap(), tmsi);
+            let eps = GutiEps::new(Gummei::new(plmn, group, code), tmsi);
             assert_eq!(guti.to_mapped_eps(), eps, "{guti}");
             assert_eq!(eps.to_mapped_5g(), guti, "{eps}");
         }
@@ -632,7 +680,7 @@ fn a_5g_guti_and_a_guti_map_to_each_other_bit_by_bit() {
             (amfi >> 6) as u16 & 0x3ff,
             amfi as u8 & 0x3f,
         );
-        let guti = Guti5g::new(home, region, set, pointer, tmsi).unwrap();
+        let guti = Guti5g::new(Guami::new(home, region, set, pointer).unwrap(), tmsi);
         let eps = guti.to_mapped_eps();
         let parts = (eps.plmn(), eps.mme_group_id(), eps.mme_code(), eps.m_tmsi());
         assert_eq!(parts, (home, (amfi >> 8) as u16, amfi as u8, tmsi));
@@ -704,12 +752,16 @@ fn any_guti_is_read_from_what_it_writes() {
             (next >> 8) as u16 & 0x3ff,
             (next >> 24) as u8 & 0x3f,
         );
-        let guti = Guti5g::new(plmn, region, set, pointer, (next >> 32) as u32).unwrap();
+        let amf = Guami::new(plmn, region, set, pointer).unwrap();
+        let guti = Guti5g::new(amf, (next >> 32) as u32);
+        assert_eq!((guti.guami(), amf.to_string().parse()), (amf, Ok(amf)));
         assert_eq!(Guti5g::from_nas_octets(&guti.to_nas_octets()), Ok(guti));
         assert_eq!(guti.to_string().parse(), Ok(guti));
         assert_eq!(STmsi5g::from_u64(guti.s_tmsi().to_u64()), Ok(guti.s_tmsi()));
         assert_eq!(guti.s_tmsi().to_string().parse(), Ok(guti.s_tmsi()));
-        let eps = GutiEps::new(plmn, next as u16, (next >> 16) as u8, (next >> 32) as u32);
+        let mme = Gummei::new(plmn, next as u16, (next >> 16) as u8);
+        let eps = GutiEps::new(mme, (next >> 32) as u32);
+        assert_eq!((eps.gummei(), mme.to_string().parse()), (mme, Ok(mme)));
         assert_eq!(GutiEps::from_nas_octets(&eps.to_nas_octets()), Ok(eps));
         assert_eq!(eps.to_string().parse(), Ok(eps));
         assert_eq!(eps.s_tmsi().to_string().parse(), Ok(eps.s_tmsi()));
@@ -811,10 +863,7 @@ fn two_sucis_can_have_the_same_text() {
 fn a_tracking_area_identity_is_a_plmn_and_a_code() {
     let tai = Tai5gs::new(plmn("310-410"), 0x00_1234).unwrap();
     assert_eq!(tai.to_nas_octets(), [0x13, 0x00, 0x14, 0x00, 0x12, 0x34]);
-    assert_eq!(
-        format!("{tai} {tai:?}"),
-        "310-410-001234 Tai5gs(310-410-001234)"
-    );
+    assert_eq!(format!("{tai} {tai:?}"), "310-410-001234 310-410-001234");
     assert_eq!((tai.plmn(), tai.tac()), (plmn("310-410"), 0x1234));
     let error = Tai5gs::new(plmn("208-93"), 1 << 24)
         .unwrap_err()
@@ -828,7 +877,7 @@ fn a_tracking_area_identity_is_a_plmn_and_a_code() {
     assert!(Tai5gs::from_nas_octets([0xff, 0xff, 0xff, 0, 0, 1]).is_err());
     let eps = TaiEps::new(plmn("208-93"), 1);
     assert_eq!(eps.to_nas_octets(), [0x02, 0xf8, 0x39, 0x00, 0x01]);
-    assert_eq!(format!("{eps} {eps:?}"), "208-93-0001 TaiEps(208-93-0001)");
+    assert_eq!(format!("{eps} {eps:?}"), "208-93-0001 208-93-0001");
     assert!(TaiEps::from_nas_octets([0x02, 0xf8, 0xf9, 0, 1]).is_err());
 }
 
@@ -934,7 +983,7 @@ fn a_supi_is_written_with_its_type() {
     assert_eq!(imsi.as_imsi(), Some(Imsi::new("208930000000001").unwrap()));
     assert_eq!(
         format!("{imsi} {imsi:?}"),
-        "imsi-208930000000001 Supi(imsi-208930000000001)"
+        "imsi-208930000000001 imsi-208930000000001"
     );
     assert_eq!(Supi::imsi("208930000000001"), Ok(imsi.clone()));
     assert_eq!(Supi::from(Imsi::new("208930000000001").unwrap()), imsi);
@@ -999,7 +1048,7 @@ fn a_routing_indicator_is_one_to_four_digits_which_all_count() {
         assert_eq!(RoutingIndicator::from_nas_octets(octets), Ok(indicator));
         assert_eq!(
             format!("{indicator} {indicator:?}"),
-            format!("{digits} RoutingIndicator({digits})")
+            format!("{digits} {digits}")
         );
     }
     assert_eq!(
@@ -1098,10 +1147,7 @@ fn the_suci_of_an_imsi_has_the_parts_and_the_octets_of_its_clauses() {
     )
     .unwrap();
     assert_eq!(suci.to_string(), "suci-0-234-15-678-0-0-0999999999");
-    assert_eq!(
-        format!("{suci:?}"),
-        "ImsiSuci(suci-0-234-15-678-0-0-0999999999)"
-    );
+    assert_eq!(format!("{suci:?}"), "suci-0-234-15-678-0-0-0999999999");
     assert_eq!(suci.imsi().unwrap().as_str(), "234150999999999");
     assert_eq!(
         (suci.msin(), suci.concealed_output()),
@@ -1594,7 +1640,7 @@ fn a_suci_in_the_form_of_a_nai_is_read_and_written_back() {
     );
     assert_eq!((suci.concealed_output(), suci.ecies()), (None, None));
     assert_eq!(suci.to_string(), text);
-    assert_eq!(format!("{suci:?}"), format!("NaiSuci({text})"));
+    assert_eq!(format!("{suci:?}"), text);
     assert_eq!(suci.to_nas_octets().unwrap(), nas(1, text));
     assert_eq!(NaiSuci::from_nas_octets(&nas(1, text)).unwrap(), suci);
 
@@ -2434,7 +2480,7 @@ fn a_scheme_output_of_a_profile_has_a_ciphertext_of_1_to_253_octets() {
 /// one type and other identities, which hash apart.
 #[test]
 fn the_parts_of_an_eps_guti_and_of_a_supi() {
-    let guti = GutiEps::new(Plmn::new("310", "410").unwrap(), 0x8001, 0x02, 7);
+    let guti = GutiEps::new(Gummei::new(plmn("310-410"), 0x8001, 0x02), 7);
     assert_eq!(
         (guti.mme_group_id(), guti.mme_code(), guti.m_tmsi()),
         (0x8001, 0x02, 7)
@@ -2465,7 +2511,7 @@ fn the_check_digit_of_an_imei_doubles_each_second_digit() {
 /// The AMF pointer of a 5G-GUTI, and a username of 253 octets, the longest.
 #[test]
 fn a_guti_has_its_amf_pointer_and_a_username_253_octets() {
-    let guti = Guti5g::new(Plmn::new("208", "93").unwrap(), 0xca, 0x3f8, 0x25, 1).unwrap();
+    let guti = Guti5g::new(Guami::new(plmn("208-93"), 0xca, 0x3f8, 0x25).unwrap(), 1);
     assert_eq!(guti.amf_pointer(), 0x25);
     assert!(nai::check_username(&"a".repeat(253)).is_ok());
     assert!(nai::check_username(&"a".repeat(254)).is_err());
@@ -2483,7 +2529,7 @@ fn a_suci_is_read_in_the_form_that_its_supi_format_says() {
     assert_eq!(read, Suci::Imsi(ImsiSuci::from_nas_octets(&imsi).unwrap()));
     assert_eq!(read.to_nas_octets(), Ok(imsi.clone()));
     assert_eq!(read.to_string(), "suci-0-208-93-0-0-0-01");
-    assert_eq!(format!("{read:?}"), "Suci(suci-0-208-93-0-0-0-01)");
+    assert_eq!(format!("{read:?}"), "suci-0-208-93-0-0-0-01");
     let text = "type1.rid678.schid0.useriduser17@example.com";
     for (format, kind) in [
         (1, SupiType::NetworkSpecific),
@@ -2669,12 +2715,15 @@ fn a_misplaced_tbcd_filler_is_an_error() {
     }
 }
 
-/// `Display` takes the width and the side of the formatter, as an address of std does.
+/// `Display` takes the width and the side of the formatter, and `Debug` is the same text, as
+/// for an address of std.
 #[test]
 fn an_identity_is_aligned_in_a_table() {
+    trait Shown: std::fmt::Display + std::fmt::Debug {}
+    impl<T: std::fmt::Display + std::fmt::Debug> Shown for T {}
     let plmn = Plmn::new("208", "93").unwrap();
     let imsi = Imsi::new("208930000000001").unwrap();
-    let guti = Guti5g::new(plmn, 0xca, 0x3fe, 1, 0xdead_beef).unwrap();
+    let guti = Guti5g::new(Guami::new(plmn, 0xca, 0x3fe, 1).unwrap(), 0xdead_beef);
     let null = ImsiSuci::null(plmn, RoutingIndicator::default(), "0000000001").unwrap();
     let nai: NaiSuci = "type1.rid678.schid0.useriduser17@example.com"
         .parse()
@@ -2682,8 +2731,16 @@ fn an_identity_is_aligned_in_a_table() {
     let scheme = ProtectionScheme::new(1).unwrap();
     let output = vec![7; 32 + 5 + 8];
     let concealed = ImsiSuci::concealed(plmn, RoutingIndicator::default(), scheme, 1, output);
-    let identities: [&dyn std::fmt::Display; 12] = [
+    let identities: [&dyn Shown; 20] = [
         &plmn,
+        &guti.guami(),
+        &guti.to_mapped_eps(),
+        &guti.to_mapped_eps().gummei(),
+        &guti.to_mapped_eps().s_tmsi(),
+        &TaiEps::new(plmn, 1),
+        &Imeisv::new("4901542032375101").unwrap(),
+        &RoutingIndicator::default(),
+        &PduSessionId(5),
         &imsi,
         &Imei::new("490154203237518").unwrap(),
         &guti,
@@ -2701,6 +2758,7 @@ fn an_identity_is_aligned_in_a_table() {
         assert_eq!(format!("{identity:>200}"), format!("{text:>200}"));
         assert_eq!(format!("{identity:-<200}"), format!("{text:-<200}"));
         assert_eq!(format!("{identity:1}"), text);
+        assert_eq!(format!("{identity:?}"), text);
     }
 }
 
@@ -2829,6 +2887,9 @@ fn the_numbers_of_a_session_are_shown_as_numbers() {
         format!("{} {} {}", numbers.0, numbers.1, numbers.2),
         "5 6 1"
     );
+    assert_eq!(format!("{numbers:?}"), "(5, 6, 1)");
+    let sessions = std::collections::BTreeSet::from([PduSessionId(5), PduSessionId(1)]);
+    assert_eq!(format!("{sessions:?}"), "{1, 5}");
     assert_eq!(u8::from(numbers.1), 6);
     // The default is the 0 of "no identity" (TS 24.007 §11.2.3.1a, §11.2.3.1b).
     assert_eq!(Pti::default(), Pti(0));

@@ -19,6 +19,39 @@
 
 use core::fmt;
 
+// `Debug` of an identity is its text too, as for an address of std: a list of
+// identities is printed without the name of the type at each.
+macro_rules! debug_as_text {
+    ($($name:ident),+ $(,)?) => {$(
+        impl fmt::Debug for super::$name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(self, f)
+            }
+        }
+    )+};
+}
+
+debug_as_text!(
+    EpsBearerId,
+    Guami,
+    Gummei,
+    Guti5g,
+    GutiEps,
+    Imei,
+    Imeisv,
+    Imsi,
+    PduSessionId,
+    Plmn,
+    Pti,
+    RoutingIndicator,
+    STmsi5g,
+    STmsiEps,
+    Tai5gs,
+    TaiEps,
+);
+#[cfg(feature = "alloc")]
+debug_as_text!(ImsiSuci, NaiSuci, Suci, Supi);
+
 // Text of at most `N` octets. A formatter that takes one string is several times
 // faster than one that takes a string and numbers.
 pub(crate) struct Text<const N: usize> {

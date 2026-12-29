@@ -22,7 +22,7 @@ use core::fmt;
 macro_rules! numbers {
     ($($(#[$meta:meta])* $name:ident $text:literal;)*) => {$(
         $(#[$meta])*
-        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(pub u8);
 
         impl From<$name> for u8 {

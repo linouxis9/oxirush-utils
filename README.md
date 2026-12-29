@@ -12,12 +12,12 @@ in different orders. Use `to_nas_octets()` for NAS and `to_ap_octets()` for
 NGAP or S1AP.
 
 ```rust
-use oxirush_utils::identity::{Guti5g, Plmn};
+use oxirush_utils::identity::{Guami, Guti5g, Plmn};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let plmn: Plmn = "310-410".parse()?;
-    // AMF region, AMF set, AMF pointer and 5G-TMSI
-    let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
+    // The AMF by its region, set and pointer, and a 5G-TMSI
+    let guti = Guti5g::new(Guami::new(plmn, 0xca, 0x3fe, 0x01)?, 0xdead_beef);
 
     assert_eq!(plmn.to_string(), "310-410");
     assert_eq!(plmn.to_nas_octets(), [0x13, 0x00, 0x14]);
@@ -32,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - **Identities**: PLMN, IMSI, IMEI, SUCI, GUTI and TAI, as NAS octets and as text. A
-  SUPI as text, and a PLMN also as NGAP/S1AP octets.
+  SUPI, a GUAMI and a GUMMEI as text, and a PLMN also as NGAP/S1AP octets.
 - **Trees**: messages as JSON, with paths to select and edit values.
 - **Codecs**: macros that write the codec of a message from its table of fields.
 - `no_std`, no `unsafe`, and no dependency unless you enable a feature.
@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | IMSI, SUPI | The permanent identity of a subscriber. The IMSI is the PLMN and the number of the subscriber (MSIN). In 5G, the SUPI is an IMSI or an NAI such as `user@example.com` |
 | SUCI | A SUPI as a phone sends it over the radio in 5G. The phone can encrypt it for its home network |
 | GUTI | A temporary identity that the network gives to a phone |
+| GUAMI, GUMMEI | The identity of an AMF or an MME, the node of the core network that gives the GUTI |
 | IMEI, IMEISV | The identity of the phone itself |
 | TAI | A tracking area: a group of cells that the network searches to reach a phone |
 | S-NSSAI | A network slice: a type (SST) and an optional number (SD) |
@@ -76,7 +77,7 @@ even at the same commit. Check with `cargo tree -d`.
 
 | Feature | Adds | Needs |
 |---------|------|-------|
-| none | PLMN, IMSI, IMEI, IMEISV, GUTI, TAI | Nothing |
+| none | PLMN, IMSI, IMEI, IMEISV, GUAMI, GUMMEI, GUTI, TAI | Nothing |
 | `alloc` | SUPI, SUCI, TBCD strings, and the NAS octets of an IMSI, IMEI and IMEISV | An allocator |
 | `tree` | JSON trees, paths, and serde support | `alloc` |
 | `fields` | APN and DNN checks, bit fields and named values | `alloc` |
@@ -95,7 +96,7 @@ A tracking area identity can contain a reserved tracking area code (TAC).
 Before assigning a TAC, call `TaiEps::is_assignable_tac` or `Tai5gs::is_assignable_tac`.
 
 ```rust
-use oxirush_utils::identity::{Guti5g, Imsi, ImsiSuci, Plmn, RoutingIndicator, Supi};
+use oxirush_utils::identity::{Guami, Guti5g, Imsi, ImsiSuci, Plmn, RoutingIndicator, Supi};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Split an IMSI whose MNC has three digits
@@ -115,8 +116,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let supi = Supi::from(suci.imsi().ok_or("a concealed MSIN")?);
     assert_eq!(supi.to_string(), "imsi-310410123456789");
 
-    // A 5G-GUTI: AMF region, AMF set, AMF pointer and 5G-TMSI
-    let guti = Guti5g::new(plmn, 0xca, 0x3fe, 0x01, 0xdead_beef)?;
+    // An AMF by its region, set and pointer, and a 5G-GUTI that it gives
+    let amf = Guami::new(plmn, 0xca, 0x3fe, 0x01)?;
+    let guti = Guti5g::new(amf, 0xdead_beef);
     let read = Guti5g::from_nas_octets(&guti.to_nas_octets())?;
     assert_eq!(read.s_tmsi().to_string(), "5g-s-tmsi-ff81deadbeef");
 
@@ -136,7 +138,7 @@ and [oxirush-s1ap](https://github.com/linouxis9/oxirush-s1ap).
 
 ```rust
 use oxirush_utils::identity::{
-    GutiEps, Imei, Imeisv, Imsi, MobileIdentityTypeEps, Plmn, Tai5gs, TaiEps,
+    Gummei, GutiEps, Imei, Imeisv, Imsi, MobileIdentityTypeEps, Plmn, Tai5gs, TaiEps,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -154,9 +156,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The software version of an IMEISV
     assert_eq!(Imeisv::new("4901542032375101")?.svn().to_string(), "01");
 
-    // A GUTI of EPS: MME group, MME code and M-TMSI
+    // An MME by its group and code, and a GUTI that it gives
     let plmn = Plmn::new("208", "93")?;
-    let guti = GutiEps::new(plmn, 0x0002, 0x01, 0xc000_04f4);
+    let mme = Gummei::new(plmn, 0x0002, 0x01);
+    let guti = GutiEps::new(mme, 0xc000_04f4);
     assert_eq!(guti.to_string(), "4g-guti-20893000201c00004f4");
 
     // The tracking areas of 5GS and EPS

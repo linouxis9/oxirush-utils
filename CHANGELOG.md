@@ -14,7 +14,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - `identity::PduSessionId`, `EpsBearerId` and `Pti`: a type for each number, so that the
   compiler refuses one in the place of another. Their default is 0, which is for none. The
   macro `tree!` takes them as numbers.
-- `identity::Rates { uplink, downlink }`: a bit rate for each direction, in kbps.
+- `identity::Rates { uplink, downlink }`: a bit rate for each direction, in kbps. In a tree
+  and in serde it is `{"dl-kbps": .., "ul-kbps": ..}`.
+- `identity::Guami` and `Gummei`: the identity of an AMF and of an MME. `guti.guami()` and
+  `guti.gummei()` return it.
 - `message::MessageBody`: the struct of a message, with its message type and its name. The
   macro `messages!` implements it for each message.
 - `with_<flag>(value)`: the macro `bits!` writes it for each field of one bit.
@@ -55,6 +58,10 @@ If several of your dependencies use oxirush-utils, update them together. Types o
 - **Breaking:** `to_nas_octets` and `from_nas_octets` of `Imsi`, `Imei` and `Imeisv` take
   the information element as a type. `Imei::from_nas_octets_tolerant` is gone:
   `from_nas_octets` accepts the same octets.
+- **Breaking:** `Guti5g::new` takes a `Guami` and the 5G-TMSI, and no longer fails.
+  `GutiEps::new` takes a `Gummei` and the M-TMSI.
+- **Breaking:** `Debug` of an identity prints its text, without the name of the type:
+  `208-93`, not `Plmn(208-93)`.
 - **Breaking:** `Algorithm::try_from` returns an `identity::Error`, not the number, and
   `MobileIdentityType5gs::of` the type, not a `Result`.
 - **Breaking:** `Fqdn::new` returns a `Result` with the reason. `fields::base64`, `url`,
@@ -95,6 +102,8 @@ The examples use types of [oxirush-pfcp](https://github.com/linouxis9/oxirush-pf
 | `scope.urr_id = vec![id]` | `scope.urr_id = [id].into()` |
 | `fields::full_apn(&labels)` | `fields::check_full_apn(&labels).is_ok()` |
 | `imei.to_nas_octets(2)` | `imei.to_nas_octets::<IdentityType>()` |
+| `Guti5g::new(plmn, region, set, pointer, tmsi)?` | `Guti5g::new(Guami::new(plmn, region, set, pointer)?, tmsi)` |
+| `GutiEps::new(plmn, group, code, m_tmsi)` | `GutiEps::new(Gummei::new(plmn, group, code), m_tmsi)` |
 | `Supi::parse(text)`, `NaiSuci::parse(text)` | `text.parse()` |
 | `identity::digits::Imsi`, `identity::nai::NaiSuci` | `identity::Imsi`, `identity::NaiSuci` |
 

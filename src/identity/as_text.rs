@@ -14,13 +14,13 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 */
-//! Identities in a tree and in serde: as their text.
+//! Identities in a tree and in serde: as their text. The rates have members.
 
 use alloc::string::ToString;
 
 use super::{
-    Direction, Error, Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn,
-    RoutingIndicator, STmsi5g, STmsiEps, Supi, Tai5gs, TaiEps,
+    Direction, Error, Guami, Gummei, Guti5g, GutiEps, Imei, Imeisv, Imsi, ImsiSuci, NaiSuci, Plmn,
+    Rates, RoutingIndicator, STmsi5g, STmsiEps, Supi, Tai5gs, TaiEps,
 };
 use crate::tree::{self, ErrorKind, Reading, Refused, Tree, Value};
 
@@ -52,6 +52,8 @@ as_text!(
     RoutingIndicator "routing indicator",
     ImsiSuci "SUCI",
     NaiSuci "SUCI in NAI format",
+    Guami "GUAMI",
+    Gummei "GUMMEI",
     Guti5g "5G-GUTI",
     GutiEps "GUTI",
     STmsi5g "5G-S-TMSI",
@@ -79,3 +81,21 @@ impl Tree for Direction {
 }
 
 crate::impl_serde!(Direction);
+
+impl Tree for Rates {
+    const NAME: &'static str = "rates";
+
+    fn to_tree(&self) -> Value {
+        crate::tree!({"dl-kbps": self.downlink, "ul-kbps": self.uplink})
+    }
+
+    fn from_tree(value: &Value, reading: &mut Reading) -> Result<Self, Refused> {
+        let members = reading.members(value, &["dl-kbps", "ul-kbps"])?;
+        Ok(Self {
+            downlink: reading.member(&members, "dl-kbps", u64::from_tree)?,
+            uplink: reading.member(&members, "ul-kbps", u64::from_tree)?,
+        })
+    }
+}
+
+crate::impl_serde!(Rates);

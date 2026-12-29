@@ -259,13 +259,6 @@ impl fmt::Display for Supi {
 }
 
 #[cfg(feature = "alloc")]
-impl fmt::Debug for Supi {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Supi({self})")
-    }
-}
-
-#[cfg(feature = "alloc")]
 impl FromStr for Supi {
     type Err = Error;
 

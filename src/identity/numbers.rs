@@ -376,12 +376,6 @@ macro_rules! digits_identity {
             }
         }
 
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(f, concat!(stringify!($name), "({})"), self.as_str())
-            }
-        }
-
         impl FromStr for $name {
             type Err = Error;
 
